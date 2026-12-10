@@ -3,8 +3,8 @@
 This document records the **decisions** taken during the multi-round production-readiness audit
 (security → operations → business-logic/concurrency → performance/data-integrity), so the rationale
 behind each "we did / deliberately did not do X" is discoverable rather than living only in PR
-history. It also specifies the **seat-entitlement policy** in full, since that policy spans the
-`billing` and `tenancy` domains and is not obvious from either domain alone.
+history. Its first section once specified the **seat-entitlement policy**; that policy is retired
+(change-flowdm-no-limits — plans carry no seats) and the section now records why.
 
 > Scope note: the security and concurrency fixes themselves are documented inline in the code
 > (`sec-new-*`, `audit-*`, `reaudit-*` comment tags) and in the relevant domain docs. This file
@@ -12,112 +12,28 @@ history. It also specifies the **seat-entitlement policy** in full, since that p
 
 ---
 
-## 1. Seat-entitlement policy (billing × tenancy)
+## 1. Seat-entitlement policy (billing × tenancy) — retired
 
-An organization's **seat ceiling** — the maximum number of seats it may consume (a seat is consumed by
-each `active` + `invited` membership) — is a function of its **billing entitlement**, not just its
-current plan row. Three states were previously under-specified; the policy below closes them.
+**Retired by change-flowdm-no-limits (R4, decision D15).** A plan is a flat price and a team has any
+number of members, so nothing reads a seat ceiling, refuses a member add for seats or bills per seat:
 
-### 1.1 Seat-ceiling resolution
+- **No seat ceiling.** `SubscriptionService.reserveSeatCeilingForMemberAdd`, the entitlement module's
+  delegate of the same name, `requiresFreeSeatCeiling`, `PlanRepository.findFreePlanSeatCeiling`,
+  `SubscriptionRepository.findActiveSeatStateByOrganizationForUpdate` and tenancy's
+  `assertSeatAvailableForMemberAdd` (with its `MEMBERSHIP_SEAT` advisory lock) are gone; the
+  `409 seat_limit_reached` refusal and its `limit` / `used` error fields left with them (EN6, MB1).
+- **No downgrade suspension.** The over-cap downgrade auto-suspend (F2) had already been retired by
+  feat-instagram-dm-sending BL9; a plan change suspends nobody.
+- **No seat sync.** The Stripe quantity is the constant `STRIPE_SUBSCRIPTION_QUANTITY` (1) on create
+  and on a scheduled move down's next phase; the seat-sync queue, its worker, the hourly reconcile and
+  the `updateSubscriptionQuantity` port method are gone (SB2, SB3). The Stripe webhook no longer
+  copies the item quantity into `subscriptions.seats` (SW2).
+- **No seat counters.** Subscription answers carry no `seats_total` / `seats_used`, and
+  `GET /billing/entitlements` has no `limits.seats` (SB4, EN7).
 
-Resolved in `SubscriptionService.reserveSeatCeilingForMemberAdd`
-(`src/domains/billing/sub-domains/subscription/subscription.service.ts`), under the active-subscription
-`FOR UPDATE` row lock so it serializes against concurrent member adds. On the **free-tier / no-subscription
-branch there is no subscription row to lock**, so `MembershipService.assertSeatAvailableForMemberAdd`
-additionally takes a per-organization advisory xact lock (`RESOURCE_QUOTA_LOCK_NAMESPACE.MEMBERSHIP_SEAT`) before the
-count+insert — audit-#M1. This closes a TOCTOU where two concurrent adds could both pass `used < ceiling`
-and overshoot a free/entry plan with `included_seats > 1`; the cap no longer relies on the free ceiling
-happening to be 1.
-
-Seat-ceiling table by billing state:
-
-| Org billing state | Seat ceiling |
-| ----------------- | ------------ |
-| Active entitlement — `ACTIVE` / `TRIALING` (or a dunning status still **within** grace) | plan `included_seats` (`null` ⇒ unlimited) |
-| **No subscription** (never subscribed, or `CANCELED` / `INCOMPLETE_EXPIRED`) | **Free-tier ceiling** — the `included_seats` of the cheapest active plan (the "Free" plan) |
-| **Unpaid** — `INCOMPLETE` (first payment pending) / `PAUSED` (trial ended without a payment method) | **Free-tier ceiling** until payment lands |
-| **Dunning past grace** — `PAST_DUE` / `UNPAID` and `now > current_period_end + BILLING_DUNNING_GRACE_DAYS` | **Free-tier ceiling** (entitlement lapses to free) |
-
-`subscriptions.seats` is **not** an allowance: it is the quantity billed in Stripe, which seat sync keeps
-equal to the ACTIVE + INVITED member count. Reading it as the ceiling capped every organization at its
-current headcount after the first sync, so the next invite returned `409 seat_limit_reached`.
-
-- **F3 — unsubscribed organizations are capped at the Free tier** (decision: *cap at Free-tier seats*). Previously
-  an organization with no active subscription resolved to `null` (unlimited), so a brand-new team organization or a
-  canceled organization could add members without bound. It now resolves to the cheapest active plan's
-  `included_seats`. Resolving "cheapest active plan" (rather than hard-coding a name/flag) means the
-  floor entitlement tracks whatever the catalog's entry tier is.
-- **F4 — dunning grace window** (decision: *grace window, then restrict*). A subscription in a dunning
-  status keeps its full plan ceiling until `current_period_end + BILLING_DUNNING_GRACE_DAYS`, after
-  which it falls to the Free-tier ceiling. This preserves the standard dunning UX (a failed payment
-  does not instantly revoke collaborators) while preventing indefinite premium headcount on an unpaid
-  subscription. Stripe's own dunning continues in parallel and eventually moves the subscription to
-  `CANCELED`, at which point the "no subscription" row applies.
-- `BILLING_DUNNING_GRACE_DAYS` — env knob, default **14** days.
-- **`seats` is never the ceiling on its own** (launch ROUTE #165, D82). `subscriptions.seats` is the
-  billed Stripe quantity, and the seat sync sets it to the member count after every add or removal.
-  The ceiling used to be `seats ?? included_seats`, so one add plus its sync capped a subscribed
-  organization at its current size (and an unlimited plan at its headcount). The plan's
-  `included_seats` is the allowance; a quantity bought above it in Stripe raises it — until the next
-  seat sync lowers the quantity to the member count again, since there is no separate record of
-  seats bought beyond the plan.
-
-### 1.2 Over-cap on downgrade — auto-suspend (decision: *auto-suspend excess members*)
-
-When `changePlan` moves an organization to a plan whose `included_seats` is **below** its current active member
-count, the **excess members are auto-suspended to fit the new ceiling** rather than the downgrade being
-rejected (the previous F2 behavior was a `409 seat_limit_exceeded_for_plan` block).
-
-- **Selection:** `active`, non-owner memberships, ordered by `joined_at` **descending** (most-recently
-  joined are suspended first; longest-tenured members are kept), limited to `activeCount - ceiling`.
-- **Owner is never suspended** (`organizations.owner_user_id` is always excluded), so an organization can never
-  lock itself out by downgrading.
-- Suspension sets membership `status = 'suspended'`. A suspended seat is **not** counted toward the cap
-  (consistent with the existing admin suspend/reactivate flow), so the organization immediately fits its new
-  ceiling. Re-activating a suspended member re-consumes a seat and is re-checked against the ceiling
-  (the F1 reactivation guard), so members can be restored after an upgrade.
-- **Cross-domain wiring:** billing owns the plan change; the suspend is a `tenancy` write. To avoid a
-  hard import cycle (tenancy's `MembershipService` already depends on billing for the seat check),
-  billing calls it through the structural `MembershipSeatUsagePort` (the same port that exposes
-  `countActiveMembers`), implemented by `MembershipService`. The suspend runs in the organization DB context +
-  transaction so RLS and atomicity hold.
-
-> **Why auto-suspend over block:** the product owner chose to let the downgrade always succeed and
-> absorb the excess as suspended (recoverable) members, rather than forcing manual member removal
-> before a downgrade. The trade-off — some members silently lose access on downgrade — is mitigated by
-> owner-protection, longest-tenured-kept ordering, and full reversibility on upgrade.
-
-### 1.3 Display vs enforcement
-
-The enforced ceiling (above) and the `seats_total` shown on the subscription serializer should stay
-consistent; the serializer's `seats_total` is derived from the same resolution.
-
-### 1.4 Implementation status & resolved considerations
-
-**Status: shipped.** F3 (Free-tier cap) and F4 (dunning grace) landed in PR #773; F2 (over-cap-downgrade
-auto-suspend) in PR #774. The two considerations flagged before implementation were resolved as follows:
-
-1. **Free plan stays at 1 seat (solo) — confirmed.** "Cap unsubscribed organizations at the Free tier" therefore
-   means a subscription-less team organization holds **only its owner** — i.e. no members until it subscribes.
-   This is the deliberate product decision (the alternative — raising the Free plan's `included_seats`
-   to allow a few free collaborators — was considered and declined). The ceiling is still derived from
-   the cheapest active plan, so bumping the Free tier later changes the allowance with no code change.
-2. **Test ripple was smaller than feared.** F3 enforcement only bites when a plan catalog exists; the
-   integration tests that add members to subscription-less organizations don't seed one, so the Free-tier ceiling
-   resolves to `null` (unlimited) there and the suite stayed green. A dedicated F3 integration case was
-   added that *does* seed a catalog (plan + no subscription → `409 seat_limit_reached`), distinct from
-   the no-catalog-unlimited case.
-
-**Implementation (shipped):**
-
-- `PlanRepository.findFreePlanSeatCeiling()` — `included_seats` of the cheapest active plan.
-- `SubscriptionRepository.findActiveSeatStateByOrganizationForUpdate` — projection extended to return
-  `status` + `current_period_end` so the service evaluates the dunning-grace window.
-- `SubscriptionService.reserveSeatCeilingForMemberAdd` applies §1.1; `changePlan` replaced the F2
-  409-block (`assertDowngradeWithinSeatAllowance`) with the §1.2 auto-suspend (best-effort, post-commit).
-- `MembershipSeatUsagePort` gained `suspendExcessActiveMembersToFitCeiling({ organizationPublicId, ceiling })`,
-  implemented by `MembershipService` (owner-excluded, `joined_at DESC`, in the organization tx; permission-cache
-  invalidation runs **post-commit**, outside the organization context, per the audit-R11 policy).
+The stored columns `plans.included_seats` and `subscriptions.seats` (and their checks) stay until the
+second release drops them (D12, expand / contract); no code reads or writes them. The F4 dunning
+grace is unaffected: it still decides the plan state (`resolvePlanAccess`).
 
 ---
 

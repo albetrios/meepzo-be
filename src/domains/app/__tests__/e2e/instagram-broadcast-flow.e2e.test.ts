@@ -3,7 +3,6 @@ import type { Queue } from 'bullmq';
 import type { FastifyInstance } from 'fastify';
 import nock from 'nock';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
-import { PRINCIPAL_SCOPE } from '@/infrastructure/database/contexts/database-context.js';
 import { seedAllPermissions } from '@/domains/tenancy/__tests__/factories/permission.factory.js';
 import { broadcastSendQueue } from '@/domains/app/app.tasks.js';
 import { runBroadcastEndDuty } from '@/domains/app/sub-domains/broadcast/workers/broadcast-end.processor.js';
@@ -58,7 +57,7 @@ const VIP = { op: 'and', items: [{ field: 'tags', match: 'any', values: ['vip'] 
  * `broadcast-audience` task (500 a piece, chained), each message sent by the app's real send core
  * in the broadcast lane (Meta via nock), the checks again just before each send, the scheduled
  * start and the end duties, "when her chat opens" through the real webhook intake and the run
- * engine, the month limit and "too fast" — and the in-app "Broadcast done" note.
+ * engine, no month limit (change-flowdm-no-limits) and "too fast" — and the in-app "Broadcast done" note.
  */
 describe('Flow — a broadcast from draft to done (R56)', () => {
   let app: FastifyInstance;
@@ -66,7 +65,6 @@ describe('Flow — a broadcast from draft to done (R56)', () => {
   let team: ConnectedInstagramTeam;
   let account: FlowAccount;
 
-  const scope = () => PRINCIPAL_SCOPE.JOB({ organizationPublicId: team.organization.public_id });
   const repairContext = (now = new Date()) => ({ now, isBudgetSpent: () => false });
   const endServices = () => ({
     recipientService: app.appDomain.broadcastRecipientService,
@@ -495,33 +493,31 @@ describe('Flow — a broadcast from draft to done (R56)', () => {
     ).toBe(true);
   });
 
-  it('the month limit reached mid-broadcast stops the broadcast lane with the others; its waiting recipients wait (AC-21.9)', async () => {
+  it('a broadcast never stops on the month: past the old Free 1,000 DMs every recipient is sent and no lane stops (change-flowdm-no-limits IS1, BR1)', async () => {
     const { bodies } = mockInstagramSends();
     await insertAudience({ team, account, count: 3, tags: ['vip'], openHoursAgo: 1 });
     const publicId = await sendBroadcastOverRoutes({
       app,
       token: team.ownerToken,
       account,
-      name: 'Limit',
+      name: 'No limit',
       audience: { conditions: VIP },
       send: { mode: 'now' },
     });
     await workDatabaseTasks({ app, queue: queues[0]! });
-    const limit = await app.appDomain.messageMonthCountService.readMonthLimit(scope());
-    await setMonthCount({ organizationId: team.organization.id, count: limit! - 1 });
+    await setMonthCount({ organizationId: team.organization.id, count: 1000 });
 
     await sendTheBroadcastLane(5);
 
-    expect(bodies).toHaveLength(1);
-    expect(await monthUsed(team.organization.id)).toBe(limit!);
+    expect(bodies).toHaveLength(3);
+    expect(await monthUsed(team.organization.id)).toBe(1003);
     const broadcast = await readBroadcast(publicId);
-    const statuses = (await readRecipients(broadcast.id)).map((row) => row.status).sort();
-    expect(statuses).toEqual(['sent', 'waiting', 'waiting']);
+    const statuses = (await readRecipients(broadcast.id)).map((row) => row.status);
+    expect(statuses).toEqual(['sent', 'sent', 'sent']);
     const [planStop] = await operatorQuery<Array<{ plan_stop_reason: string | null }>>`
       SELECT plan_stop_reason FROM app.channel_accounts WHERE id = ${account.channelAccountId}`;
-    expect(planStop?.plan_stop_reason).toBe('plan_limit');
-    expect((await readLane({ account, lane: 'broadcast' })).state).toBe('stopped');
-    expect(broadcast.status).toBe('sending');
+    expect(planStop?.plan_stop_reason).toBeNull();
+    expect((await readLane({ account, lane: 'broadcast' })).state).not.toBe('stopped');
   });
 
   /**

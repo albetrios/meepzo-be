@@ -25,7 +25,7 @@ import { MEMBERSHIP_INVITATION_EXPIRY_QUEUE_NAME } from './membership-invitation
  *   for due memberships and calls `endExpiredInvitation` for each.
  * - **Failure modes:** per-membership failures are counted inside the job; scan errors propagate
  *   to BullMQ retry / DLQ; `stalled` events are warn-logged.
- * - **Side effects:** revokes invitations, ends memberships and syncs seat counts.
+ * - **Side effects:** revokes invitations and ends memberships.
  * - **Notes:** retention concurrency; the daily schedule is registered in
  *   `infrastructure/queue/scheduler.ts`.
  */

@@ -321,7 +321,7 @@ sequenceDiagram
 
 - `subscriptions.status` transitions: `active` → `past_due` (and back, or onward to `canceled`).
 - Each transition is a `subscription.updated` (the final one a `subscription.cancelled`) to the organization's subscribed webhooks.
-- **Losing the paid entitlement keeps the team.** Once a cancel, expiry, pause or never-paid status commits, `billing.entitlement_lost` is logged and no member is suspended (owner decision, 2026-10-17: suspending everyone past the Free allowance locked an organization's team out mid-day). The end of a dunning grace (`current_period_end + BILLING_DUNNING_GRACE_DAYS`) has no Stripe event, so the 15-minute plan-state check (`subscription-plan-state-check`, feat-instagram-dm-sending R52, WC-59) emits `plan_ended` for it, and the app's plan-change task stops every channel account with `plan_ended`. The seat sync and its hourly reconcile are off (`BILLING_SEAT_SYNC_ENABLED`, BL9, WC-65): members are unlimited and no plan change suspends anyone.
+- **Losing the paid entitlement keeps the team.** Once a cancel, expiry, pause or never-paid status commits, `billing.entitlement_lost` is logged and no member is suspended (owner decision, 2026-10-17: suspending everyone past the Free allowance locked an organization's team out mid-day). The end of a dunning grace (`current_period_end + BILLING_DUNNING_GRACE_DAYS`) has no Stripe event, so the 15-minute plan-state check (`subscription-plan-state-check`, feat-instagram-dm-sending R52, WC-59) emits `plan_ended` for it, and the app's plan-change task stops every channel account with `plan_ended`. Seats were removed by change-flowdm-no-limits (SB3, D15): members are unlimited, nothing pushes a member count to Stripe, and no plan change suspends anyone.
 - **Then read-only, not lock-out.** With `LAPSED_PLAN_READ_ONLY_ENABLED` on, an organization whose entitlement has lapsed keeps writing until `current_period_end + BILLING_DUNNING_GRACE_DAYS`, then turns read-only — see [unpaid-organization-read-only-flow](#unpaid-organization-read-only-flow).
 
 ### Failure modes
@@ -360,7 +360,7 @@ sequenceDiagram
     Guard-->>Client: 403 error.reason organization_read_only (buildPlanRefusal)
   else active or grace
     Guard->>Guard: request.entitlementSnapshot → route permission gate → idempotency claim → handler
-    Note over Guard: the controller passes the snapshot to its service — go-live's and the send's month and feature checks read it, no second plan read (change-plan-gates RG5)
+    Note over Guard: the controller passes the snapshot to its service — go-live's and the send's feature checks read it, no second plan read (change-plan-gates RG5; no month check since change-flowdm-no-limits)
   end
 ```
 
@@ -390,7 +390,7 @@ A write changes one of the public resources the webhook catalog (`GET /api/v1/no
 | `organization.created` | `POST /tenancy/organizations` |
 | `organization.updated` | `PATCH /tenancy/organization`, logo upload / delete |
 | `membership.created` | `POST /tenancy/organization/memberships` (the INVITED membership) |
-| `membership.updated` | membership PATCH (role, suspend, reactivate), invitation accept, downgrade auto-suspend |
+| `membership.updated` | membership PATCH (role, suspend, reactivate), invitation accept |
 | `membership.deleted` | membership DELETE, leave, invitation revoke |
 | `subscription.created` | `POST /billing/subscriptions`, the Stripe `.created` fallback insert |
 | `subscription.updated` | change-plan, cancel at period end, resume, a Stripe sync that changes a customer-visible field (status, cancel at period end, cancelled at, periods, plan) |
@@ -432,7 +432,7 @@ sequenceDiagram
 - **A Stripe event replayed, or a sync that changes nothing customer-visible** (the same-second reconciliation after an HTTP mutation) → no event: the watermark refuses a replay, and a sync is compared with the row's state before it.
 - **The organization is deleted** → organization offboarding emits no `subscription.cancelled` (nothing could deliver it); `webhook-delivery-reclaim` skips its pending attempts, and a delivery job already queued completes as skipped (`attempt_missing`).
 - **`organization.created`** → cannot reach a webhook: the new organization has none yet. It is emitted for completeness.
-- **Ownership transfer, organization settings, seat-quantity sync** → no event: the organization's public JSON does not change, settings are another resource, and Stripe's quantity update returns as a `customer.subscription.updated` that emits `subscription.updated`.
+- **Ownership transfer, organization settings** → no event: the organization's public JSON does not change, and settings are another resource. A `customer.subscription.updated` whose only change is the Stripe quantity emits nothing either: the subscription's public JSON does not change (change-flowdm-no-limits SW4 — there is no seat sync, SB3).
 
 ## instagram-account-connect-flow
 
@@ -440,9 +440,9 @@ sequenceDiagram
 
 A team member holding `channel-account:manage` clicks "Connect Instagram" in the frontend: `POST /api/v1/app/social/channel-connections/meta/start` (route 1) answers Meta's Unified Login address with a one-use `state`; the person logs in to Meta, picks the business portfolio and its Instagram accounts, and lands on the frontend's return page (`META_REDIRECT_URI`), which posts `POST …/meta/callback { code, state }` with `X-Idempotency-Key: channel-connect:<state>` (route 2), shows the picker, then posts `POST …/{channel_connection_id}/accounts { channel, provider_account_ids }` with a key (route 3). The connections screen's Reconnect starts with `POST …/{channel_connection_id}/reconnect` (route 40) instead of route 1. Built by ROUTE row R3 of `iterations/feat-instagram-dm-sending-2026-11-23-oxak/` (routes-final § 1 MC4–MC7, MC17); the launch's Instagram Login connect (`POST /app/social/instagram/connect`) is gone (RC-6). `iterations/feat-meta-connect-flow-2026-11-26-bqmw/` (ROUTE rows R3–R5) added every outcome of the callback, the screen's reads before and after it, and the account's capability read:
 
-- **Before the login** — `GET …/meta/connect-options` (route 152): `is_configured`, `is_page_login_offered`, `can_manage`, `plan_room`; never a `503`.
+- **Before the login** — `GET …/meta/connect-options` (route 152): `is_configured`, `is_page_login_offered`, `can_manage`; never a `503`. No plan room: every plan connects any number of accounts (change-flowdm-no-limits CC2).
 - **The callback's `outcome`** — `cancelled` (Meta's own `{state, error, error_reason?, error_description?}` instead of `code`: the state is spent, nothing saved, no audit), `connected`, `reconnected`, or `no_accounts_shared` (a reconnect sharing none: the token kept, this connection's accounts marked); a **first** connect sharing none is `422 provider_no_accounts_shared`, nothing saved. When Meta's list is complete, this connection's accounts no longer shared are broken with the `account_not_shared` stop and named in `marked_not_shared_account_ids`.
-- **The picker, again later** — `GET …/{channel_connection_id}/shared-assets` (route 151): Meta re-read each time, each asset `free` · `connected_here` · `connected_elsewhere` · `not_shared_any_more`, with `meta.is_complete` and `meta.plan_room`.
+- **The picker, again later** — `GET …/{channel_connection_id}/shared-assets` (route 151): Meta re-read each time, each asset `free` · `connected_here` · `connected_elsewhere` · `not_shared_any_more`, with `meta.is_complete`.
 - **What an account can do** — `GET /app/social/channel-accounts/{channel_account_id}/capabilities` (route 153): every feature through the one feature check (reason, Meta `permission`, `plan_switch`, `fix`) and the stored blockers, never Meta.
 - **"Allow access to messages"** — `POST /app/social/instagram/accounts/{channel_account_id}/message-access-checks` (route 154): see instagram-account-health-flow.
 
@@ -469,14 +469,14 @@ sequenceDiagram
   Service->>DB: BEGIN — upsert the connection (connected, scopes, provider_user_id); store the encrypted token
   Service->>Accounts: reconnect every not-revoked account of the organization still assigned (moved accounts too)
   Service->>DB: revoke a connection a move left empty, with its token; COMMIT
-  Service-->>Client: 200 { is_reconnect, channel_connection, accounts (free / here / elsewhere), plan_room }
+  Service-->>Client: 200 { is_reconnect, channel_connection, accounts (free / here / elsewhere) }
   Client->>Gate: POST …/{channel_connection_id}/accounts {channel, provider_account_ids} + X-Idempotency-Key
   Service->>Meta: re-read the assigned accounts; one profile read per pick (3 s, fails open)
-  Service->>DB: BEGIN — pg_advisory_xact_lock(organization); count the not-revoked accounts
-  Service->>Accounts: over channel_accounts_max → 409; else each pick a connected account with default settings
+  Service->>DB: BEGIN — pg_advisory_xact_lock(organization); re-check the connection
+  Service->>Accounts: each pick a connected account with default settings — no account cap
   Service->>DB: COMMIT
   Service->>Accounts: after the commit, one instagram-account-setup task per account (WC-30, R40)
-  Service-->>Client: 200 { results (connected / already_connected / connected_elsewhere / not_assigned), plan_room }
+  Service-->>Client: 200 { results (connected / already_connected / connected_elsewhere / not_assigned) }
 ```
 
 No Meta call runs inside the database context: read, close the unit of work, call Meta, then write in a new one.
@@ -499,7 +499,7 @@ No Meta call runs inside the database context: read, close the unit of work, cal
 - **The state is missing, used, older than 10 minutes, or another person's, organization's or provider's** → `400 channel_connect_state_invalid`; nothing is saved.
 - **Meta refuses the code** → `422 provider_code_invalid`; **a required permission not granted** → `422 provider_permissions_missing` + `missing_permissions`; **a reconnect from another business** → `409 channel_connection_business_mismatch` + `expected_client_business_id`; **a first connect sharing no account** → `422 provider_no_accounts_shared`. Nothing is saved. **The person cancels at Meta** → `200 outcome: cancelled`, nothing saved.
 - **Meta down or throttling on the code exchange** → `503 instagram_unavailable` with `Retry-After`; **once the one-time code is spent** → `409 instagram_connect_restart_required` (D56); **a `META_*` setting unset** → `503 instagram_not_configured`.
-- **The picks exceed the plan's `channel_accounts_max`** → `409 plan_account_limit` + `limit`, `used`, `plan_room`, nothing saved; two picks at once in one organization are serialized by the organization lock. **A pick live in another organization** → `connected_elsewhere` for that pick, the others connect; a race with another organization at the same moment → `409 instagram_account_connected_elsewhere`.
+- **No account cap** (change-flowdm-no-limits CC1): any number of accounts connects, 1–10 per request (`CHANNEL_ACCOUNT_PICK_MAX`, a request bound); two picks at once in one organization are serialized by the organization lock. **A pick live in another organization** → `connected_elsewhere` for that pick, the others connect; a race with another organization at the same moment → `409 instagram_account_connected_elsewhere`.
 - **The connection is `error` or `revoked`, or Meta refuses its token on the pick** → `409 channel_connection_not_connected`: reconnect first.
 - **The set-up fails after the pick's commit** → never fails the pick: the `instagram-account-setup` task (seven webhook fields, starter questions, message-access probe) tries again after 1, 5, 15, 60 minutes, then hourly, and emails the owners once after the 60-minute try; the account shows `is_webhook_subscribed: false` meanwhile, and the 10-minute subscription check starts the set-up again (feat-instagram-dm-sending R40, P409).
 - **No `channel-account:manage`** → `403 missing_permission`; **a personal organization** → `422`; **a missing or reused `X-Idempotency-Key`** on the callback or the pick → `422`.
@@ -1101,17 +1101,17 @@ sequenceDiagram
 
 ## notification-notices-flow
 
-Notices and emails of the Instagram app (feat-instagram-dm-sending § 11.D, WC-56–WC-58, WC-63; ROUTE row R53). Domains: app (the facts and its two read ports, UN1), notify (recipients, choices, the inbox, the outbox, the weekly and grouped jobs), tenancy (memberships by permission code, the organization's language and time zone).
+Notices and emails of the Instagram app (feat-instagram-dm-sending § 11.D, WC-57, WC-58, WC-63; ROUTE row R53; the month's 80 % / 100 % notices and their backup check, WC-56, are gone — change-flowdm-no-limits IS4). Domains: app (the facts and its two read ports, UN1), notify (recipients, choices, the inbox, the outbox, the weekly and grouped jobs), tenancy (memberships by permission code, the organization's language and time zone).
 
 ### Trigger
 
-The send's claim moving the month over 80 % or 100 %; every minute, the owners' problem check and the month backup check (intake queue); every hour, the weekly summary's sweep (notification queue); an email or phone answer saved; a past-comments read ending `done`; a missed-comment look finding comments; an unmatched Meta callback.
+Every minute, the owners' problem check (intake queue); every hour, the weekly summary's sweep (notification queue); an email or phone answer saved; a past-comments read ending `done`; a missed-comment look finding comments; an unmatched Meta callback.
 
 ### Sequence
 
 ```mermaid
 sequenceDiagram
-  participant App as app (claim / sweeps / run engine)
+  participant App as app (sweeps / run engine)
   participant Notice as notify notifyOrganizationKind
   participant Members as tenancy MembershipService
   participant DB as Postgres
@@ -1130,7 +1130,6 @@ sequenceDiagram
 
 ### Failure modes
 
-- **A lost after-commit month notice** → the every-minute backup check tells the line (`month-limit:<month>:<line>` keeps it once).
-- **Two servers crossing one line** → the key's transaction lock: one notice, one email.
+- **Two servers telling one notice** → the key's transaction lock: one notice, one email.
 - **A replayed or restarted job** → the once keys and job ids keep every notice once; a quiet week sends nothing.
 - **A stop that ended before its email was due** → nothing; one email of a kind per account in 6 hours.

@@ -35,7 +35,7 @@ One code set (launch T8): `membership:read|create|update|delete`; every `POST` t
 | `GET /tenancy/organization/memberships/{membership_id}` | `membership:read` | live or ended (D58) |
 | `PATCH /tenancy/organization/memberships/{membership_id}` | `membership:update` | live: `status` `active` ↔ `suspended` (T10), `role_ids`, profile; ended: `display_name` only (K6, D58); `expected_updated_at` (T14) |
 | `DELETE /tenancy/organization/memberships/{membership_id}?reason=&note=` | `membership:delete` | soft delete with `delete_reason` (+ `delete_note` for `other`) |
-| `POST /tenancy/organization/memberships/{membership_id}/restore` | `membership:delete` | undo a manager's removal; 409 when live, rejoined or no seat, and `membership_not_restorable` when the person left, deleted their account or declined, or the invite expired or was revoked; 403 when the roles hold a code you lack; API keys stay revoked |
+| `POST /tenancy/organization/memberships/{membership_id}/restore` | `membership:delete` | undo a manager's removal; 409 when live or rejoined, and `membership_not_restorable` when the person left, deleted their account or declined, or the invite expired or was revoked; 403 when the roles hold a code you lack; API keys stay revoked |
 | `GET /tenancy/organization/memberships/{membership_id}/permissions` | `membership:read` | `{ permission_codes }` — every code of every role held (T15) |
 | `DELETE /tenancy/organization/memberships/{membership_id}/invitation` | `membership:delete` | revoke the pending invite; the invited membership ends (`not_needed`); role ordering as for a removal |
 | `POST /tenancy/organization/memberships/{membership_id}/invitation/resend` | `membership:update` | new token and expiry, an expired invite too (T11); returns the invitation (+ the dev-only `debug_invitation_token`, ROUTE #164) |
@@ -71,8 +71,8 @@ from the row; other rows have `invitation: null`. Status values are lowercase (T
   their previous main role stays as an extra — and moves the former owner to Admin (or the optional
   `former_owner_role_id`, never the Owner role), in one transaction; both permission caches are
   purged after commit (B2-1).
-- **A refused add provisions nothing**: the team, role, grant and seat checks run before the
-  invitee's login is found or created, and again inside the write (B2-7).
+- **A refused add provisions nothing**: the team, role and grant checks run before the invitee's
+  login is found or created, and again inside the write (B2-7).
 - **Restore is a manager's undo only**: it runs role ordering and the grant guard over the roles it
   brings back (B2-2) and refuses an end only the person can undo (B2-6).
 - **Accept is gated on proven email control**: the accept route requires authentication, an email
@@ -111,7 +111,7 @@ stateDiagram-v2
   invited --> active: invite accepted
   invited --> ended: invite revoked (not_needed)
   active --> suspended: PATCH status
-  suspended --> active: PATCH status (seat check)
+  suspended --> active: PATCH status
   active --> ended: leave step (removed with a reason, left, or account deleted)
   suspended --> ended: leave step
   ended --> invited: the same login added again (K7)
@@ -131,9 +131,8 @@ stateDiagram-v2
   whoever made the change); notify turns them into `membership.role_changed` / `membership.removed`
   (feat-instagram-dm-sending UN8). Kept apart from the webhook resource events below.
 - Emits `MEMBERSHIP_EVENT.CREATED` (a member added), `.UPDATED` (status or roles changed, an invite
-  accepted, a member suspended to fit the seat ceiling) and `.DELETED` (the leave step, a revoked
-  invite included) with the membership's public JSON — the notify domain fans each out to the
-  organization's subscribed webhooks.
+  accepted) and `.DELETED` (the leave step, a revoked invite included) with the membership's public
+  JSON — the notify domain fans each out to the organization's subscribed webhooks.
 
 ## External integrations
 

@@ -63,7 +63,6 @@ export function createDomainContainers(
   });
   const billingDomain = createBillingContainer({
     organizationService: tenancyDomain.organizationService,
-    membershipSeatUsage: tenancyDomain.membershipService,
   });
   const notifyDomain = createNotifyContainer({
     organizationService: tenancyDomain.organizationService,
@@ -137,17 +136,6 @@ export function createDomainContainers(
     uploadService: uploadDomain.uploadService,
     subscriptionService: billingDomain.subscriptionService,
     instagramErasureService: appDomain.instagramAccountErasureService,
-  });
-
-  // REQ-4: late-wire billing into the membership service so seat enforcement + Stripe seat
-  // reconciliation work in the worker process too (membership↔subscription cycle). The locked seat
-  // ceiling comes through the entitlement module (change-plan-gates SE1, K3); the Stripe seat sync
-  // stays with subscription.
-  tenancyDomain.membershipService.wireSeatEnforcement({
-    reserveSeatCeilingForMemberAdd: (organizationId) =>
-      billingDomain.entitlementService.reserveSeatCeilingForMemberAdd(organizationId),
-    enqueueSeatQuantitySync: (options) =>
-      billingDomain.subscriptionService.enqueueSeatQuantitySync(options),
   });
 
   userDomain.userDataExportService.wireCrossDomainServices({

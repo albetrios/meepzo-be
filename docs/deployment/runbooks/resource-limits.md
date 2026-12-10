@@ -76,7 +76,7 @@ cluster at **its own** pool size (process count × its own `DATABASE_POOL_MAX +
 DATABASE_MAINTENANCE_POOL_MAX`), so the service with the largest pool decides: lowering
 `DATABASE_POOL_MAX` on the API service alone still leaves the worker refusing to boot. Before scaling
 past five, either lower `DATABASE_POOL_MAX` on **every** service — at six processes to at most `63`
-(`6 × 73 = 438`), which still covers the worker's demand of 54 but not its burst headroom of 68, so
+(`6 × 73 = 438`), which still covers the worker's demand of 53 but not its burst headroom of 67, so
 the worker boot warns (see [Worker Postgres pool demand](#worker-postgres-pool-demand-per-process)
 below); seven processes cannot cover it — or raise the Neon compute size so `max_connections` grows.
 CI boots get the same arithmetic against the service Postgres (`100 − 10 = 90`):
@@ -126,7 +126,7 @@ Each entry in [`worker-registration.registry.ts`](../../../src/infrastructure/qu
 | `criticality`                     | `throughput` / `maintenance` / `observability` — surfaced in `worker.queue_families.selected` and pool alerts so operators can correlate latency-critical workloads with pool pressure                                         |
 | `holdsConnectionDuringExternalIo` | `true` when the Postgres checkout is held during an outbound HTTP/S3/Resend call — these workers turn slow externals into pool starvation, so their concurrency is also reported as `peakPostgresConcurrencyHoldingExternalIo` |
 
-#### Per-family registry breakdown (46 workers; 43 use Postgres)
+#### Per-family registry breakdown (45 workers; 42 use Postgres)
 
 With default concurrency (`WORKER_CONCURRENCY=4`):
 
@@ -135,12 +135,12 @@ With default concurrency (`WORKER_CONCURRENCY=4`):
 | `mail`                 | `mail` (throughput), `mail-outbox-sweeper` (1), `commit-dispatch-recovery` (Redis-only)                                                                                | 2 / 3    | `4 + 1 = 5`     | `0`                                                                                    |
 | `notify`               | `notification` (throughput — also the weekly summary's hourly sweep and jobs and the grouped contact-details notes, R53), `instagram-reconnect-notice` (throughput), `user-data-export` (throughput) | 3 / 3    | `4 + 4 + 4 = 12` | `0` (the export uploads between two short contexts)                                    |
 | `webhook`              | `webhook-delivery` (throughput), `webhook-delivery-reclaim` (1)                                                                                                        | 2 / 2    | `4 + 1 = 5`     | `0` (short transactions around the POST, not across it; the reclaim adds jobs after its read) |
-| `stripe`               | `stripe-webhook` (throughput), `subscription-seat-sync` (1 while the seat sync is off — it only drains, BL9; the family's 4 once on), `stripe-webhook-event-retention` (1), `stripe-webhook-event-reclaim` (1), `stripe-webhook-event-catchup` (1) | 5 / 5    | `4 + 1 + 1 + 1 + 1 = 8` | `0`                                                                                    |
+| `stripe`               | `stripe-webhook` (throughput), `stripe-webhook-event-retention` (1), `stripe-webhook-event-reclaim` (1), `stripe-webhook-event-catchup` (1) | 4 / 4    | `4 + 1 + 1 + 1 = 7` | `0`                                                                                    |
 | `instagram`            | `instagram-webhook` (throughput — intake per kind and tag intake, R38; its every-minute stuck-event pick-up, the 30-minute missed-comment sweep, the hourly insight snapshot sweep and the automations' past-comments watch and "next post" linking sweep ride the queue; the launch's `instagram-webhook-event-retention` is retired — events expire by day-part drops, R49), `instagram-database-tasks` (throughput — the bulk contact changes, segment counts, broadcast audiences and retries, S19; on with sending off too), `instagram-sending-repair` (R52's two duties, R48's three watches, R47's twelve repairs with the inbox upkeep (feat-instagram-inbox R11) and fix-dm-engine-hardening's tag-count fold, canary, bulk-action resume, audience resume, 7-day run expiry and missed-comment sweep, and change-instagram-ux-polish's mention text repair and reply settle, one job place each — 25 — R47 × R48 merge) — every unit of work of all three takes a slot of the Instagram database limiter | 3 / 3    | `3` (the limiter, once) | `0` (one transaction per event, no Meta call inside it; short organization contexts around every Instagram call) |
 | `instagram` (sending on) | + `instagram-send-slow`, `instagram-send-fast`, `instagram-tasks` (throughput — off unless `SENDING_ENABLED`; their units of work take slots of the same Instagram database limiter) | 6 / 6 | `3` (the limiter, once — not 4 + 50 + 100 + 20 + 4 + 25 places) | `0` (a send holds a connection only for its claim and its save; no context is held across a Meta call) |
 | `retention`            | 24 single-concurrency workers (audit retention/export/drain, session cleanup, notification retention, 2 offboarding reconcilers, 11 tombstone/retention/sweep workers, the membership invitation expiry sweep, the channel connection token check (which also carries the 10-minute webhook subscription sweep — the launch Instagram account daily check is retired), the subscription plan-state check, the automation run wait expiry, the deleted-automation purge and the app partition upkeep — whose one make pass at worker start may briefly hold a second maintenance connection) | 24 / 24  | `24 × 1 = 24`   | `0` (the audit export, the upload sweep and both S3 retention purges keep S3 calls outside their short contexts; the token check calls Meta between two short contexts) |
 | `observability`        | `idempotency-cardinality`, `dlq-depth` (Redis-only), `dlq-auto-retry` (1)                                                                                              | 1 / 3    | `1`             | `0`                                                                                    |
-| **Total (monolithic)** | **46**                                                                                                                                                                 | **43**   | **`58`** with the default 3 slots, sending on or off (the limiter is counted once; R51's token check and R52's plan-state check added 1 each, R48 moved the repair queue onto the limiter and the off seat sync to 1, the R40 × R51 merge retired the launch daily check, R38 moved intake onto the limiter (−4) — 73 of the 80-connection pool with the 25 % margin) | **`0`**                                                                                |
+| **Total (monolithic)** | **45**                                                                                                                                                                 | **42**   | **`57`** with the default 3 slots, sending on or off (the limiter is counted once; R51's token check and R52's plan-state check added 1 each, R48 moved the repair queue onto the limiter and the off seat sync to 1, change-flowdm-no-limits R4 removed the seat sync (−1), the R40 × R51 merge retired the launch daily check, R38 moved intake onto the limiter (−4) — 72 of the 80-connection pool with the 25 % margin) | **`0`**                                                                                |
 
 The `External-IO holding` column is the **at-risk slice** of the Postgres budget — these are the slots that can starve when Stripe, Resend, or S3 latency spikes. Watch the `workerPeakPostgresConcurrencyHoldingExternalIo` extra in the `database.pool.exhaustion.*` Sentry alerts.
 
@@ -153,14 +153,14 @@ registry outgrows the template pool, or the template budget no longer fits the C
 
 | Mode                                                 | Trigger                                | Enforcement                                                                                                                                                                                              |
 | ---------------------------------------------------- | -------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| **Monolithic**                                       | `WORKER_QUEUE_FAMILIES` unset or `all` | **Fails fast** at startup when peak Postgres demand exceeds `DATABASE_POOL_MAX` (peak demand 58 with every optional queue on at the default concurrency and the default 3 database slots, sending on or off; a pool lowered to 30 or 20 fails here — the 2026-10-13 production incident), and warns (`database.connection_budget.worker_demand_no_burst_headroom`) when demand fits but demand + 25% burst headroom (78) does not. The default pool of **80** covers the demand with that headroom — the automation clean-ups (launch R11) and the Instagram event processing worker (launch R14) included — so the next queue raises it again: raise `DATABASE_POOL_MAX` on the worker service, or split services. CI's API boots share one small Postgres and allow no default above 80 (`ci-boot-connection-budget.policy.unit.test.ts`). |
+| **Monolithic**                                       | `WORKER_QUEUE_FAMILIES` unset or `all` | **Fails fast** at startup when peak Postgres demand exceeds `DATABASE_POOL_MAX` (peak demand 57 with every optional queue on at the default concurrency and the default 3 database slots, sending on or off; a pool lowered to 30 or 20 fails here — the 2026-10-13 production incident), and warns (`database.connection_budget.worker_demand_no_burst_headroom`) when demand fits but demand + 25% burst headroom (78) does not. The default pool of **80** covers the demand with that headroom — the automation clean-ups (launch R11) and the Instagram event processing worker (launch R14) included — so the next queue raises it again: raise `DATABASE_POOL_MAX` on the worker service, or split services. CI's API boots share one small Postgres and allow no default above 80 (`ci-boot-connection-budget.policy.unit.test.ts`). |
 | **Split** (e.g. `WORKER_QUEUE_FAMILIES=mail,notify`) | Explicit subset                        | **Fails fast** at startup when the subset's computed Postgres demand exceeds `DATABASE_POOL_MAX`; warns on missing burst headroom the same way. |
 
 #### Example Railway split (same image, different env per service)
 
 | Service              | `WORKER_QUEUE_FAMILIES`      | `SCHEDULER_ENABLED` | Postgres demand      | Suggested `DATABASE_POOL_MAX`                           |
 | -------------------- | ---------------------------- | ------------------- | -------------------- | ------------------------------------------------------- |
-| Worker throughput    | `mail,notify,webhook,stripe,instagram` | `true`              | `5 + 12 + 5 + 11 + 5 = 38`, `+ slots` with sending on (the Instagram limiter, once) | `48`–`68`                                               |
+| Worker throughput    | `mail,notify,webhook,stripe,instagram` | `true`              | `5 + 12 + 5 + 10 + 5 = 37`, `+ slots` with sending on (the Instagram limiter, once) | `48`–`68`                                               |
 | Worker retention     | `retention`                  | `true`              | `22`                 | `24`–`28`                                               |
 | Worker observability | `observability`              | `true`              | `1`                  | `4` (mostly Redis-only; `dlq-auto-retry` uses Postgres) |
 
@@ -184,9 +184,9 @@ tickets go back for want of a slot.
 **Every queue runs in the existing `worker` service** (owner, P140 — superseding P91's send service
 and P408's split layout): the send queues and `instagram-tasks` are family `instagram`, so the one
 deployed, monolithic `worker` runs them with `SENDING_ENABLED=true` and `SENDING_ENVIRONMENT_ID` —
-no third Railway service, no `RAILWAY_SEND_WORKER_SERVICE_ID`. Its demand is `59 + slots`, and the
-pool must hold that with the 25 % burst headroom: `DATABASE_POOL_MAX ≥ ceil((59 + slots) × 1.25)`.
-The defaults fit — 3 slots, `55 + 3 = 58`, headroom 73 ≤ the default pool of 80
+no third Railway service, no `RAILWAY_SEND_WORKER_SERVICE_ID`. Its demand is `58 + slots`, and the
+pool must hold that with the 25 % burst headroom: `DATABASE_POOL_MAX ≥ ceil((58 + slots) × 1.25)`.
+The defaults fit — 3 slots, `54 + 3 = 57`, headroom 72 ≤ the default pool of 80
 (`src/tests/unit/ci/worker-pool-budget.policy.unit.test.ts` holds both the template and the schema
 defaults to it). Raise the slots, raise the pool with them.
 
@@ -197,7 +197,7 @@ largest pool decides:
 | Process | Slots | Pool (primary + maintenance) | Demand | Its boot check (3 processes) |
 | --- | --- | --- | --- | --- |
 | API × 2 | — | `80 + 10` | — | `3 × 90 = 270 ≤ 440` |
-| Worker (monolithic, sending on) | 16 | `100 + 10` | `60 + 16 = 76` (25 % headroom: 95) | `3 × 110 = 330 ≤ 440` |
+| Worker (monolithic, sending on) | 16 | `100 + 10` | `59 + 16 = 75` (25 % headroom: 94) | `3 × 110 = 330 ≤ 440` |
 | **Connections in use at most** | | **`2 × 90 + 110 = 290 ≤ 440`** | | |
 
 200 accounts at the default 600 opening messages an hour each is about 33 messages a second. The
@@ -211,7 +211,7 @@ messages: still one worker, with more slots and a larger pool:
 | Process | Slots | Pool (primary + maintenance) | Demand | Its boot check (3 processes) |
 | --- | --- | --- | --- | --- |
 | API × 2 | — | `80 + 10` | — | `3 × 90 = 270 ≤ 440` |
-| Worker | 24 | `110 + 10` | `60 + 24 = 84` (headroom: 105) | `3 × 120 = 360 ≤ 440` |
+| Worker | 24 | `110 + 10` | `59 + 24 = 83` (headroom: 104) | `3 × 120 = 360 ≤ 440` |
 | **Connections in use at most** | | **`2 × 90 + 120 = 300 ≤ 440`** | | |
 
 Past that — more send places than one process carries, or more API replicas — the per-process check

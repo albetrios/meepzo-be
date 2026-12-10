@@ -88,7 +88,7 @@ These patterns are implemented identically across the codebase. See [src/PATTERN
 - **`tenant-isolation`** — every read/write under an organization scope is filtered by `organization_id`, with Postgres RLS as defense-in-depth.
 - **`audit-emission`** — security- and governance-relevant writes stage a row in `audit.outbox` (drained into `audit.logs`); failures never fail the originating request.
 - **`idempotency`** — mutating endpoints accept (and some require) an `X-Idempotency-Key` header backed by a 24 h Redis cache.
-- **`plan-gates`** — every write route declares `config.planGate` (its plan gates or a one-line `open` reason); one guard, attached by one route hook, refuses a read-only organization; `feature:` / `limit:` gates are enforced where the work happens; the billing entitlement module is the one plan reader.
+- **`plan-gates`** — every write route declares `config.planGate` (its plan gates or a one-line `open` reason); one guard, attached by one route hook, refuses a read-only organization; `feature:` gates are enforced where the work happens; the billing entitlement module is the one plan reader.
 - **`soft-delete`** — most user/organization-owned tables tombstone with `deleted_at`; immutable ledgers (audit, billing) hard-delete only after retention windows.
 - **`rls-context`** — workers and request handlers wrap DB I/O in context helpers that `SET LOCAL app.current_organization_public_id`. Workers must not import request-scoped DB context.
 - **`transactional-outbox`** — outbound side effects (mail, webhook delivery) are written to an outbox table inside the originating transaction and dispatched by a separate worker with at-least-once semantics.

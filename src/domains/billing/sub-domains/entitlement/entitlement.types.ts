@@ -3,23 +3,16 @@ import type {
   PlanAccess,
   PlanAccessState,
 } from '@/domains/billing/sub-domains/subscription/subscription.types.js';
-import type {
-  EntitlementKey,
-  EntitlementLimitKey,
-  EntitlementOverrideKey,
-  EntitlementSwitchKey,
-} from './entitlement.constants.js';
+import type { EntitlementSwitchKey } from './entitlement.constants.js';
 
 /**
  * One plan gate a write route declares (change-plan-gates RG1) — typed from the registry, so an
  * unknown key fails to compile: `read_only` (the one route guard refuses a read-only organization,
- * `403 organization_read_only`), `feature:<switch key>` (a plan feature switch the route's work
- * needs) or `limit:<limit key>` (a plan limit it counts against).
+ * `403 organization_read_only`) or `feature:<switch key>` (a plan feature switch the route's work
+ * needs). The `limit:<limit key>` kind left with the last limit key, `seats`
+ * (change-flowdm-no-limits EN1, K5): a route that counted against a limit declares `open`.
  */
-export type PlanGate =
-  | 'read_only'
-  | `feature:${EntitlementSwitchKey}`
-  | `limit:${EntitlementLimitKey}`;
+export type PlanGate = 'read_only' | `feature:${EntitlementSwitchKey}`;
 
 /**
  * A write route's plan-gate declaration (change-plan-gates RG1) — `config.planGate` on every
@@ -44,19 +37,17 @@ export interface EntitlementResolvedValue<Value> {
 }
 
 /**
- * Every registry key resolved (EN2): a switch is on or off; a limit is a whole number, or `null` for
- * unlimited (seats by default, D55; and every limit with no plan in the catalog).
+ * Every registry key resolved (EN2): each one a switch, on or off — the registry holds no limit
+ * (change-flowdm-no-limits EN1).
  */
 export type EntitlementSnapshotValues = {
   [Key in EntitlementSwitchKey]: EntitlementResolvedValue<boolean>;
-} & {
-  [Key in EntitlementLimitKey]: EntitlementResolvedValue<number | null>;
 };
 
 /**
  * An organization's resolved entitlement (change-plan-gates EN2, P24) — what `resolve` answers from
  * the one plan read: the plan state and its dates, the plan, and every registry key with its source.
- * `can` and `limit` read it; a caller with several gates passes it on instead of reading again (K2).
+ * `can` reads it; a caller with several gates passes it on instead of reading again (K2).
  */
 export interface EntitlementSnapshot {
   state: PlanAccessState;
@@ -73,7 +64,7 @@ export interface EntitlementSnapshot {
 }
 
 /** The source of every registry key, keyed by key — `sources` on `GET /billing/entitlements` (EN6). */
-export type EntitlementSourcesOutput = Record<EntitlementKey, EntitlementSource>;
+export type EntitlementSourcesOutput = Record<EntitlementSwitchKey, EntitlementSource>;
 
 /**
  * Public body of one organization entitlement override (plan-gating close, P270) — the admin
@@ -84,8 +75,12 @@ export interface EntitlementOverrideOutput {
   id: string;
   /** The organization's `org_…` id. */
   organization_id: string;
-  key: EntitlementOverrideKey;
-  /** A boolean for a plan feature switch, an integer for a limit. */
+  key: EntitlementSwitchKey;
+  /**
+   * A boolean — every settable key is a switch (change-flowdm-no-limits EN5). A number only on a
+   * row the previous release stored for a retired limit key during the rollout (EN4); the plan read
+   * skips such a row.
+   */
   value: boolean | number;
   /** ISO 8601; `null` = no end. */
   expires_at: string | null;
@@ -96,17 +91,10 @@ export interface EntitlementOverrideOutput {
   updated_at: string;
 }
 
-/** One limit with what the organization uses of it (`GET /billing/entitlements`, P271). */
-export interface EntitlementLimitOutput {
-  used: number;
-  /** The plan's limit after overrides; `null` = unlimited (or no plan in the catalog). */
-  limit: number | null;
-}
-
 /**
  * Public body of `GET /api/v1/billing/entitlements` (plan-gating close, P271): the organization's
- * plan state, the plan, its features after overrides, each limit with its usage, the dates and the
- * overrides in force.
+ * plan state, the plan, its features after overrides, its usage (`limits` — counts only, no plan
+ * limit remains, change-flowdm-no-limits EN7), the dates and the overrides in force.
  */
 export interface EntitlementsOutput {
   state: PlanAccessState;
@@ -116,14 +104,16 @@ export interface EntitlementsOutput {
   features: PlanFeatures | null;
   limits: {
     /**
-     * This period's DMs; `resets_on` (`YYYY-MM-DD`) is the next 1st of the organization's month, or
-     * the billing period's end with `BILLING_PERIOD_COUNTERS_ENABLED`.
+     * This period's DMs — the count only, sending has no month limit (change-flowdm-no-limits EN7,
+     * D9); `resets_on` (`YYYY-MM-DD`) is the next 1st of the organization's month, or the billing
+     * period's end with `BILLING_PERIOD_COUNTERS_ENABLED`.
      */
-    direct_messages: EntitlementLimitOutput & { resets_on: string };
-    /** Channel accounts in the plan against `channel_accounts_max`. */
-    channel_accounts: EntitlementLimitOutput;
-    /** Members (active + invited) against the plan's seats (`null` = unlimited, D55). */
-    seats: EntitlementLimitOutput;
+    direct_messages: { used: number; resets_on: string };
+    /**
+     * The active channel accounts — the count only, there is no account cap
+     * (change-flowdm-no-limits EN7).
+     */
+    channel_accounts: { used: number };
   };
   /** ISO 8601 — while a trial runs; `null` otherwise. */
   trial_ends_at: string | null;
@@ -131,10 +121,11 @@ export interface EntitlementsOutput {
   grace_ends_at: string | null;
   is_plan_choice_required: boolean;
   /** The overrides in force now (their keys are already in `features`). */
-  overrides: { key: EntitlementOverrideKey; expires_at: string | null }[];
+  overrides: { key: EntitlementSwitchKey; expires_at: string | null }[];
   /**
    * Where each registry key's value came from (change-plan-gates EN6): `override`, `plan` or
-   * `default` — the 11 switches, `message_month_limit`, `channel_accounts_max` and `seats`.
+   * `default` — the 12 switches (`audit_log` among them); `seats` left with the seat limit
+   * (change-flowdm-no-limits EN7).
    */
   sources: EntitlementSourcesOutput;
 }
@@ -148,6 +139,9 @@ export interface EntitlementPlanUsage {
    * `BILLING_PERIOD_COUNTERS_ENABLED`.
    */
   directMessagesResetsOn: string;
-  /** Channel accounts in the plan (active, not stopped by the plan). */
+  /**
+   * Active channel accounts: not revoked, and not held by a stored `plan_downgrade` stop (history
+   * only, never newly written).
+   */
   channelAccountsUsed: number;
 }

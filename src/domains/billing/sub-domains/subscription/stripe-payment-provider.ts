@@ -10,7 +10,6 @@ import {
   cancelStripeSubscription,
   resumeStripeSubscription,
   updateStripeSubscription,
-  updateStripeSubscriptionQuantity,
   scheduleStripeSubscriptionPriceChange,
   releaseStripeSubscriptionSchedule,
   detachStripePaymentMethod,
@@ -20,6 +19,7 @@ import { logger } from '@/shared/utils/infrastructure/logger.util.js';
 import { AppError, ConfigurationError } from '@/shared/errors/index.js';
 import { toClientFacingOutboundError } from '@/infrastructure/outbound/outbound-error.js';
 import { env } from '@/shared/config/env.config.js';
+import { STRIPE_SUBSCRIPTION_QUANTITY } from './subscription.constants.js';
 
 /**
  * The error a failed Stripe mutation surfaces as — the status it means rather than a blanket 503.
@@ -117,8 +117,6 @@ export class StripePaymentProvider implements PaymentProvider {
     plan: PlanRecord;
     billingCycle: 'monthly' | 'yearly';
     quantity?: number;
-    trialEnd?: string;
-    trialPeriodDays?: number;
     idempotencyKey?: string;
   }): Promise<PaymentProviderCreateResult> {
     if (!isStripeConfigured()) return {};
@@ -155,10 +153,6 @@ export class StripePaymentProvider implements PaymentProvider {
           customerId: stripeCustomerId,
           priceId: stripePriceId,
           quantity: input.quantity,
-          trialEnd: input.trialEnd
-            ? Math.floor(new Date(input.trialEnd).getTime() / 1000)
-            : undefined,
-          trialPeriodDays: input.trialPeriodDays,
           metadata: { organization_id: input.organization.public_id },
           idempotencyKey: input.idempotencyKey,
         }),
@@ -251,6 +245,8 @@ export class StripePaymentProvider implements PaymentProvider {
         omitUndefined({
           subscriptionId: providerSubscriptionId,
           priceId: providerPriceId,
+          // The new phase bills one, whatever the current quantity (change-flowdm-no-limits SB2).
+          quantity: STRIPE_SUBSCRIPTION_QUANTITY,
           idempotencyKey,
         }),
       );
@@ -342,28 +338,6 @@ export class StripePaymentProvider implements PaymentProvider {
       });
     } catch (error) {
       logger.error({ error }, 'stripe.subscription.change_plan.failed');
-      throw toPaymentProviderFailure(error);
-    }
-  }
-
-  async updateSubscriptionQuantity({
-    providerSubscriptionId,
-    quantity,
-    idempotencyKey,
-  }: {
-    providerSubscriptionId: string;
-    quantity: number;
-    idempotencyKey?: string | undefined;
-  }): Promise<void> {
-    if (!isStripeConfigured()) return;
-    try {
-      await updateStripeSubscriptionQuantity({
-        subscriptionId: providerSubscriptionId,
-        quantity,
-        options: idempotencyKey !== undefined ? { idempotencyKey } : undefined,
-      });
-    } catch (error) {
-      logger.error({ error }, 'stripe.subscription.update_quantity.failed');
       throw toPaymentProviderFailure(error);
     }
   }

@@ -526,12 +526,8 @@ export class StripeWebhookService {
     const firstItem = stripeSubscription.items.data[0];
     const { start: periodStart, end: periodEnd } =
       resolveStripeSubscriptionPeriod(stripeSubscription);
-    // REQ-4: reconcile the purchased seat quantity FROM Stripe (the subscription item quantity).
-    // Stripe is the source of truth for `seats`, so a Dashboard-driven quantity change flows here.
-    const seats =
-      typeof firstItem?.quantity === 'number' && firstItem.quantity >= 0
-        ? firstItem.quantity
-        : undefined;
+    // The item's quantity is not copied (change-flowdm-no-limits SW2): Stripe bills one and nothing
+    // reads `seats`, so an event whose only change is the quantity moves nothing but the watermark.
 
     // sec-B7: the price's plan flows into `plan_id` (see resolvePlanForStripePrice).
     const stripePriceId = firstItem?.price?.id;
@@ -571,9 +567,6 @@ export class StripeWebhookService {
         current_period_start: periodStart,
         current_period_end: periodEnd,
         plan_id: resolvedPlanId,
-        // REQ-4: sync the seat quantity from Stripe so local `subscriptions.seats` (and thus
-        // seats_total) stays in lockstep with the provider.
-        seats,
         ...(isScheduledMove ? CLEARED_SCHEDULED_CHANGE : {}),
       }),
       stripe_event_created_at: stripeEventCreatedAt,
@@ -998,8 +991,8 @@ export class StripeWebhookService {
    * - **Algorithm:** {@link decideEndedPlanChange}. An unpaid trial end (`trial_ended`) or a scheduled
    *   move to Free (`moved_down`) inserts the local `ACTIVE` Free row in this commit (the scheduled
    *   plan, or the catalog's Free plan for a trial) and announces it; a cancelled paid plan
-   *   (`plan_ended`) inserts nothing. After the commit, `PLAN_STATE_CHANGED` with the row's kept
-   *   accounts (`downgrade_keep`) on a move to Free.
+   *   (`plan_ended`) inserts nothing. After the commit, `PLAN_STATE_CHANGED` — no kept accounts:
+   *   every account takes the organization's plan (change-flowdm-no-limits SW3).
    * - **Failure modes:** a catalog with no Free plan skips the insert with an alert (the trial then
    *   ends as a cancelled plan would); a live row the organization already holds keeps it (no insert).
    * - **Side effects:** at most one subscription row, `subscription.created` for it, one
@@ -1031,8 +1024,6 @@ export class StripeWebhookService {
       change,
       previous: planStateBefore.access,
       systemActor: { source: 'stripe', stripeEventId: planStateBefore.stripeEventId },
-      keptChannelAccountPublicIds:
-        change === PLAN_STATE_CHANGE.PLAN_ENDED ? null : previous.downgrade_keep,
     });
   }
 
@@ -1073,7 +1064,9 @@ export class StripeWebhookService {
    * @remarks
    * - **Algorithm:** {@link decideSyncedPlanChange}; a plan changed outside a schedule is compared on
    *   the row's cycle with route 103's own rule ({@link decideChangePlanDirection}). After the commit,
-   *   `PLAN_STATE_CHANGED` — with the kept accounts when the scheduled move was applied.
+   *   `PLAN_STATE_CHANGED` — no kept accounts, also when the scheduled move was applied
+   *   (change-flowdm-no-limits SW3); the flip still clears `downgrade_keep` with the schedule
+   *   (`CLEARED_SCHEDULED_CHANGE`).
    * - **Side effects:** one `subscription.plan_state_changed` after commit (only when the entitlement
    *   moved); a row that just entered dunning tells the billing managers once
    *   ({@link tellPaymentFailed}, WC-57).
@@ -1123,7 +1116,6 @@ export class StripeWebhookService {
       change,
       previous: planStateBefore.access,
       systemActor: { source: 'stripe', stripeEventId: planStateBefore.stripeEventId },
-      keptChannelAccountPublicIds: isScheduledMove ? previous.downgrade_keep : null,
     });
   }
 

@@ -98,7 +98,6 @@ describe('app domain wiring', () => {
       'instagramWebhookEventService',
       'instagramWebhookService',
       'messageMonthCountService',
-      'messageMonthNoticeService',
       'savedReplyService',
       'sendingStateService',
     ]);
@@ -261,7 +260,6 @@ describe('app domain wiring', () => {
       `POST ${APP_PREFIX}/saved-replies`,
       `POST ${APP_PREFIX}/segments`,
       `POST ${APP_PREFIX}/segments/audience-count`,
-      `POST ${APP_PREFIX}/social/channel-accounts/:channel_account_id/activate`,
       `POST ${APP_PREFIX}/social/channel-accounts/:channel_account_id/pause`,
       `POST ${APP_PREFIX}/social/channel-accounts/:channel_account_id/resume`,
       `POST ${APP_PREFIX}/social/channel-connections/:channel_connection_id/accounts`,

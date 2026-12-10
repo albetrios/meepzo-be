@@ -1,7 +1,7 @@
 import type { OrganizationEntitlementOverrideRow } from './entitlement-override.schema.js';
-import type { EntitlementOverrideKey } from './entitlement.constants.js';
+import type { EntitlementSwitchKey } from './entitlement.constants.js';
 import { isEntitlementOverrideActive } from './entitlement-override.util.js';
-import { entitlementSources, limit } from './entitlement-snapshot.util.js';
+import { entitlementSources } from './entitlement-snapshot.util.js';
 import type {
   EntitlementOverrideOutput,
   EntitlementPlanUsage,
@@ -25,7 +25,7 @@ export function serializeEntitlementOverride({
   return {
     id: row.public_id,
     organization_id: organization_public_id,
-    key: row.key as EntitlementOverrideKey,
+    key: row.key as EntitlementSwitchKey,
     value: row.value,
     expires_at: row.expires_at?.toISOString() ?? null,
     is_active:
@@ -39,22 +39,21 @@ export function serializeEntitlementOverride({
 
 /**
  * Shapes `GET /api/v1/billing/entitlements` (P271) from the resolved entitlement snapshot (the one
- * plan read, overrides already laid over its features), the app's usage and the member count.
+ * plan read, overrides already laid over its features) and the app's usage.
  *
  * @remarks
- * Each limit is the snapshot's `limit()` — the merged `message_month_limit` / `channel_accounts_max`
- * or the plan's seats — `null` when there is no plan in the catalog (or the plan has no seat limit,
- * D55); `sources` names where every registry key's value came from (change-plan-gates EN6), so every
- * value reported is the one the gates read.
+ * `limits` answers usage only (change-flowdm-no-limits EN7, D9): this period's DMs their count and
+ * `resets_on`, the channel accounts their count — sending has no month limit and connecting no
+ * account cap — and there are no `seats` (a team has any number of members). `sources` names where
+ * every registry key's value came from (change-plan-gates EN6), so every value reported is the one
+ * the gates read.
  */
 export function serializeEntitlements({
   snapshot,
   usage,
-  seats_used: seatsUsed,
 }: {
   snapshot: EntitlementSnapshot;
   usage: EntitlementPlanUsage;
-  seats_used: number;
 }): EntitlementsOutput {
   const { planAccess } = snapshot;
   return {
@@ -64,14 +63,9 @@ export function serializeEntitlements({
     limits: {
       direct_messages: {
         used: usage.directMessagesUsed,
-        limit: limit({ snapshot, key: 'message_month_limit' }),
         resets_on: usage.directMessagesResetsOn,
       },
-      channel_accounts: {
-        used: usage.channelAccountsUsed,
-        limit: limit({ snapshot, key: 'channel_accounts_max' }),
-      },
-      seats: { used: seatsUsed, limit: limit({ snapshot, key: 'seats' }) },
+      channel_accounts: { used: usage.channelAccountsUsed },
     },
     trial_ends_at: snapshot.trialEndsAt?.toISOString() ?? null,
     grace_ends_at: snapshot.graceEndsAt?.toISOString() ?? null,

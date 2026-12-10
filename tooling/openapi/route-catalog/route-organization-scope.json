@@ -177,7 +177,6 @@
   "POST /api/v1/tenancy/membership-invitations/:membership_invitation_id/preview": "both",
   "POST /api/v1/app/social/channel-accounts/:channel_account_id/pause": "team",
   "POST /api/v1/app/social/channel-accounts/:channel_account_id/resume": "team",
-  "POST /api/v1/app/social/channel-accounts/:channel_account_id/activate": "team",
   "PUT /api/v1/tenancy/organization/logo": "both",
   "PUT /api/v1/tenancy/organization/roles/:role_id/permissions": "both",
   "PUT /api/v1/users/me/avatar": "both",

@@ -9,7 +9,8 @@ describe('subscription.serializer', () => {
       organization_id: 7,
       plan_id: 3, // bigserial — must NOT leak
       plan_public_id: 'pln_publicpublicpublic', // sec-re-07: surfaced as `plan_id` in the output
-      // REQ-4: seat counters attached by the service before serialization.
+      // Stray seat counters are never answered: a team has any number of members
+      // (change-flowdm-no-limits SB3).
       seats_total: 25,
       seats_used: 4,
       provider: 'stripe',
@@ -42,8 +43,6 @@ describe('subscription.serializer', () => {
       canceled_at: null,
       provider: 'stripe',
       plan_id: 'pln_publicpublicpublic',
-      seats_total: 25,
-      seats_used: 4,
       scheduled_change: null,
       is_trial: false,
       created_at: '2026-06-01T00:00:00.000Z',
@@ -59,6 +58,8 @@ describe('subscription.serializer', () => {
     expect(out).not.toHaveProperty('last_stripe_event_created_at');
     expect(out).not.toHaveProperty('created_by_user_id');
     expect(out).not.toHaveProperty('updated_by_user_id');
+    expect(out).not.toHaveProperty('seats_total');
+    expect(out).not.toHaveProperty('seats_used');
     expect(SubscriptionSerializer.many([input as never])).toEqual([out]);
   });
 
@@ -74,19 +75,16 @@ describe('subscription.serializer', () => {
       canceled_at: null,
       provider: 'stripe',
       plan_public_id: 'pln_studiostudiostudio',
-      seats_total: null,
-      seats_used: 1,
       scheduled_plan_public_id: 'pln_creatorcreatorcre',
       scheduled_change_at: new Date('2026-06-08T00:00:00.000Z'),
-      downgrade_keep: null,
       created_at: new Date('2026-06-01T00:00:00.000Z'),
       updated_at: new Date('2026-06-01T00:00:00.000Z'),
     });
     expect(out.is_trial).toBe(true);
-    expect(out.scheduled_change).toEqual({
+    // change-flowdm-no-limits SB1: a move down keeps every account — no kept ids in the answer.
+    expect(out.scheduled_change).toStrictEqual({
       plan_id: 'pln_creatorcreatorcre',
       change_at: '2026-06-08T00:00:00.000Z',
-      keep_channel_account_ids: [],
     });
   });
 });

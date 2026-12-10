@@ -167,7 +167,7 @@ same settings carry `is_reduce_motion_enabled` (default `false`) — keep animat
         "grace_ends_at": "2026-10-31T09:30:00.000Z",
         "trial_ends_at": null,
         "plan": { "id": "pln_…", "name": "Creator" },
-        "features": { "message_month_limit": 10000, "channel_accounts_max": 3, "has_priority_support": false, "feature_switches": { "broadcasts": true } },
+        "features": { "has_priority_support": false, "feature_switches": { "broadcasts": true } },
         "is_plan_choice_required": false
       },
       "channel_accounts_count": 2
@@ -196,9 +196,12 @@ same settings carry `is_reduce_motion_enabled` (default `false`) — keep animat
   `error.upgrade_required: true`) — disable those actions up front; reads, drafts, edits, billing (so
   the organization can choose a plan), auth, user, tenancy and upload stay open.
   `grace_ends_at` is ISO 8601, `null` when `active`; `trial_ends_at` is when a running trial ends,
-  `null` otherwise. Paying lifts it on the next request — re-fetch this context after checkout.
-  `plan` (`{ id, name }`) and `features` are the plan whose limits and switches apply now (read the
-  exact switch in `features.feature_switches` before showing a paid feature); `is_plan_choice_required`
+  `null` otherwise — only a trial started before change-flowdm-no-limits: `POST /billing/subscriptions`
+  starts no trial (an `is_trial` field is accepted and ignored, and the subscription needs a card), so
+  don't offer one. Paying lifts it on the next request — re-fetch this context after checkout.
+  `plan` (`{ id, name }`) and `features` are the plan whose switches apply now (read the exact switch
+  in `features.feature_switches` before showing a paid feature; no plan limits DMs, accounts or
+  members — change-flowdm-no-limits); `is_plan_choice_required`
   is `true` while the organization still pays a retired plan (Starter, Growth, Pro) — it is held to
   Free's features until it picks Creator or Studio, so show "Choose Creator or Studio".
   `channel_accounts_count` is how many channel accounts are connected (not revoked).
@@ -207,7 +210,7 @@ same settings carry `is_reduce_motion_enabled` (default `false`) — keep animat
 - **Switch flow (one call):** `POST /auth/switch-to-organization` (or `…-personal`) re-mints the token **and returns the active-organization delta** — `{ access_token, active_organization, my_permissions, global_role }`, `active_organization` carrying its `plan_access` as here. Swap your in-memory Bearer for the new `access_token` and repaint from `active_organization` + `my_permissions`. The `user` is stable across a switch, so **no follow-up `GET /auth/me/context` is needed** — re-fetch the full context only on a cold reload. Your cached organization list is stable too: switching changes which organization is active, not which ones you belong to, so re-derive the active row from the new `active_organization.id` rather than re-fetching the list.
 - **Join flow:** `POST /tenancy/membership-invitations/{membership_invitation_id}/accept` returns the joined `organization_id`; pass it straight to `POST /auth/switch-to-organization` (above) to land on the new team's dashboard — no lookup in between If the team requires MFA and the session hasn't proved it, the switch answers `403` `mfa_required` — see [Organizations that require MFA](#organizations-that-require-mfa).
   - **Invited user with no account (first time):** the invite already created a passwordless, unverified **placeholder** for that email, and `accept` requires a **verified** email (else `403 errors:invitationRequiresVerifiedEmail` — a forwarded invite must not be claimable by the wrong person). So the new user first authenticates in a way that proves email control: **email verification-code** (`/auth/email/send-code` → `/auth/email/login`) or **OAuth** both claim the placeholder, verify the email, and provision their personal organization in one step. After that, the same `accept` → (`organization_id`) → `switch-to-organization` tail applies. Don't hard-block the UI when `is_email_verified` is false — route the user through the email-code login, then call `accept`.
-  - **Invitations found after sign-in (launch D84):** `GET /users/me/membership-invitations` lists the signed-in person's pending invitations on their **verified** email — the organization (`id`, `name`, `slug`, `logo_url`), `role_names`, `inviter_name`, `expires_at` (none for an unverified email). Ask it after every sign-in, before onboarding or the organization picker: someone with no organization yet who has invitations should see them, not "create an organization". `accept` takes **no token** for that signed-in owner of the email (send `{}`; a token from the link must still match), then the same `switch-to-organization` tail. `POST /tenancy/membership-invitations/{membership_invitation_id}/decline` turns one down (expired or not): the invited membership ends (`end_reason` `declined`, its seat freed) and the inviter is told in the app. An invite left 7 days past its expiry is ended by a daily sweep (`end_reason` `invitation_expired`).
+  - **Invitations found after sign-in (launch D84):** `GET /users/me/membership-invitations` lists the signed-in person's pending invitations on their **verified** email — the organization (`id`, `name`, `slug`, `logo_url`), `role_names`, `inviter_name`, `expires_at` (none for an unverified email). Ask it after every sign-in, before onboarding or the organization picker: someone with no organization yet who has invitations should see them, not "create an organization". `accept` takes **no token** for that signed-in owner of the email (send `{}`; a token from the link must still match), then the same `switch-to-organization` tail. `POST /tenancy/membership-invitations/{membership_invitation_id}/decline` turns one down (expired or not): the invited membership ends (`end_reason` `declined`) and the inviter is told in the app. An invite left 7 days past its expiry is ended by a daily sweep (`end_reason` `invitation_expired`).
 
 This works **identically for personal and team organizations** — there is one route surface, and the organization `type` (not different URLs) tells the UI what to show. See [route-consistency-and-organization-model.md](route-consistency-and-organization-model.md).
 
@@ -568,10 +571,8 @@ export interface Organization {
 }
 // source: src/domains/billing/sub-domains/plan/plan.types.ts → PlanFeatures
 export interface PlanFeatures {
-  message_month_limit: number;
-  channel_accounts_max: number;
   has_priority_support: boolean;
-  feature_switches: Record<string, boolean>; // one switch per feature key
+  feature_switches: Record<string, boolean>; // one switch per plan switch, `audit_log` included
 }
 // source: src/domains/billing/sub-domains/subscription/subscription.types.ts → PlanAccessOutput
 export interface PlanAccess {
@@ -579,7 +580,7 @@ export interface PlanAccess {
   grace_ends_at: string | null; // ISO-8601; null when `active`
   trial_ends_at: string | null; // ISO-8601; null unless a trial runs
   plan: { id: string; name: string } | null; // the plan whose features apply
-  features: PlanFeatures | null; // that plan's limits and one switch per feature
+  features: PlanFeatures | null; // that plan's one switch per feature
   is_plan_choice_required: boolean; // on a retired plan: held to Free until Creator or Studio
 }
 // source: src/domains/auth/auth-me-context.types.ts → AuthMeContextActiveOrganizationOutput

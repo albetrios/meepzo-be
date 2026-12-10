@@ -31,7 +31,6 @@ async function recordSubscriptionAuditEvent(options: {
   organizationPublicId: string;
   action: string;
   subscription: { id: string; plan_id: string | null };
-  severity?: 'WARNING';
   metadata?: Record<string, unknown>;
 }): Promise<void> {
   await recordScopedAuditEvent({
@@ -41,7 +40,6 @@ async function recordSubscriptionAuditEvent(options: {
       action: options.action,
       resource_type: 'subscription',
       organizationPublicId: options.organizationPublicId,
-      ...(options.severity ? { severity: options.severity } : {}),
       metadata: {
         subscription_public_id: options.subscription.id,
         plan_public_id: options.subscription.plan_id,
@@ -134,19 +132,13 @@ export function createSubscriptionController(service: SubscriptionService) {
         idempotencyKey,
       });
       const subscription = SubscriptionSerializer.one(created);
-      // BL10: a trial start is its own WARNING entry with the accounts it covers.
+      // Always a plain start: no new trial starts (change-flowdm-no-limits SB8, D20).
       await recordSubscriptionAuditEvent({
         request,
         auth,
         organizationPublicId: scope.organizationPublicId,
+        action: 'billing.subscription.create',
         subscription,
-        ...(subscription.is_trial
-          ? {
-              action: 'billing.subscription.trial_start',
-              severity: 'WARNING' as const,
-              metadata: { channel_account_count: created.trial_channel_account_count },
-            }
-          : { action: 'billing.subscription.create' }),
       });
       return successResponse({ data: subscription, request_id: getRequestIdentifier(request) });
     },
@@ -167,7 +159,7 @@ export function createSubscriptionController(service: SubscriptionService) {
           idempotencyKey: readIdempotencyKey(request),
         }),
       );
-      // BL10: a move down names when it applies and how many accounts the owner kept.
+      // BL10: a move down names when it applies (no kept accounts — change-flowdm-no-limits SB1).
       await recordSubscriptionAuditEvent({
         request,
         auth,
@@ -177,8 +169,6 @@ export function createSubscriptionController(service: SubscriptionService) {
         metadata: {
           is_scheduled: subscription.scheduled_change !== null,
           scheduled_change_at: subscription.scheduled_change?.change_at ?? null,
-          kept_channel_account_count:
-            subscription.scheduled_change?.keep_channel_account_ids.length ?? 0,
         },
       });
       return successResponse({ data: subscription, request_id: getRequestIdentifier(request) });

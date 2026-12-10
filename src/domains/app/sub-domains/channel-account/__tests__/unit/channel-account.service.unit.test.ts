@@ -23,12 +23,7 @@ import {
   type OrganizationPrincipalDatabaseScope,
   PRINCIPAL_SCOPE,
 } from '@/infrastructure/database/contexts/database-context.js';
-import {
-  ConflictError,
-  NotFoundError,
-  UnprocessableEntityError,
-  ValidationError,
-} from '@/shared/errors/index.js';
+import { NotFoundError, UnprocessableEntityError } from '@/shared/errors/index.js';
 
 const { unitOfWork } = vi.hoisted(() => ({
   /** How many units of work are open, and the open count at each Meta call or lane wake. */
@@ -69,12 +64,13 @@ vi.mock('@/domains/app/sub-domains/channel-account/channel-account.serializer.js
 }));
 
 /**
- * The channel account service's own decisions (routes-final § 1B — routes 6–11, CA6–CA9) with its
+ * The channel account service's own decisions (routes-final § 1B — routes 6–10, CA6–CA9) with its
  * repositories, the Instagram, token, organization and plan services and the lane/plan-stop ports
  * faked: the team checks, which accounts read as `404`, that route 8 calls Meta outside every unit
  * of work and revokes the connection only with its last account, the pause/resume answers and the
- * lane wake after commit, and route 11's swap rules. The feature check is in
- * `channel-account-feature-check.service.unit.test.ts`; the SQL in the integration test.
+ * lane wake after commit, and the plan change's pass with no pick (change-flowdm-no-limits CA3).
+ * The feature check is in `channel-account-feature-check.service.unit.test.ts`; the SQL in the
+ * integration test.
  */
 
 const ORGANIZATION_PUBLIC_ID = 'org_a1b2c3d4e5f6g7h8i9j0k';
@@ -122,7 +118,6 @@ function setup({
   hasToken = true,
   liveOfConnection = 0,
   activeCount = 0,
-  accountsMax = 1 as number | undefined,
   organizationStop = null as 'plan_limit' | 'plan_ended' | null,
 }: {
   organizationType?: 'TEAM' | 'PERSONAL';
@@ -132,7 +127,6 @@ function setup({
   hasToken?: boolean;
   liveOfConnection?: number;
   activeCount?: number;
-  accountsMax?: number | undefined;
   organizationStop?: 'plan_limit' | 'plan_ended' | null;
 } = {}) {
   const accountRepository = {
@@ -198,12 +192,7 @@ function setup({
     resolveUserInternalIdByPublicId: vi.fn(async () => 41),
     resolveUserPublicIdsByInternalIds: vi.fn(async () => new Map<number, string>()),
   };
-  const entitlementService = entitlementServiceOf({
-    features:
-      accountsMax === undefined
-        ? null
-        : { ...planFeaturesWithSwitches({}), channel_accounts_max: accountsMax },
-  });
+  const entitlementService = entitlementServiceOf({ features: planFeaturesWithSwitches({}) });
   const lanePort = {
     readActiveStop: vi.fn(async () => null),
     stopLanes: vi.fn(async () => undefined),
@@ -407,163 +396,63 @@ describe('ChannelAccountService pause and resume (routes 9–10)', () => {
   });
 });
 
-describe('ChannelAccountService.activateAccount (route 11)', () => {
-  const downgraded = accountRow({ plan_stop_reason: 'plan_downgrade' });
-
-  it('answers 409 channel_account_already_active for an account not held by a downgrade', async () => {
-    const { service } = setup();
-
-    const failure = service.activateAccount({
-      scope,
-      channelAccountPublicId: ACCOUNT_PUBLIC_ID,
-      stopChannelAccountPublicId: null,
+describe('ChannelAccountService.applyOrganizationPlanStops (change-flowdm-no-limits CA3)', () => {
+  it('releases an account held by plan_downgrade to the organization stop under the account-limit lock — no count, no pick', async () => {
+    const { service, accountRepository, lanePort } = setup({
+      account: accountRow({ plan_stop_reason: 'plan_downgrade' }),
     });
 
-    await expect(failure).rejects.toBeInstanceOf(ConflictError);
-    await expect(failure).rejects.toMatchObject({ reason: 'channel_account_already_active' });
-  });
+    const result = await service.applyOrganizationPlanStops({ scope });
 
-  it('answers 409 plan_account_limit at the limit when no account is named', async () => {
-    const { service, accountRepository } = setup({ account: downgraded, activeCount: 1 });
-
-    await expect(
-      service.activateAccount({
-        scope,
-        channelAccountPublicId: ACCOUNT_PUBLIC_ID,
-        stopChannelAccountPublicId: null,
-      }),
-    ).rejects.toMatchObject({ reason: 'plan_account_limit' });
     expect(accountRepository.lockOrganizationForAccountLimit).toHaveBeenCalledWith(ORGANIZATION_ID);
-    expect(accountRepository.setPlanStop).not.toHaveBeenCalled();
-  });
-
-  it('activates below the limit, clearing the downgrade, and wakes its lanes after commit', async () => {
-    const { service, accountRepository, lanePort } = setup({ account: downgraded, activeCount: 0 });
-
-    const result = await service.activateAccount({
-      scope,
-      channelAccountPublicId: ACCOUNT_PUBLIC_ID,
-      stopChannelAccountPublicId: null,
-    });
-
+    expect(accountRepository.countActive).not.toHaveBeenCalled();
     expect(accountRepository.setPlanStop).toHaveBeenCalledWith({
       organizationId: ORGANIZATION_ID,
       channelAccountId: 5,
       reason: null,
     });
-    expect(result.change).toEqual({
-      channelAccountPublicId: ACCOUNT_PUBLIC_ID,
-      oldValue: { plan_stop_reason: 'plan_downgrade' },
-      newValue: { plan_stop_reason: null },
-    });
-    expect(result.stoppedChannelAccountPublicId).toBeNull();
     expect(lanePort.stopLanes).not.toHaveBeenCalled();
-    expect(lanePort.wakeLanes).toHaveBeenCalledTimes(1);
-  });
-
-  it('uses the no-plan account maximum when the plan has no features', async () => {
-    const { service } = setup({ account: downgraded, activeCount: 1, accountsMax: undefined });
-
-    await expect(
-      service.activateAccount({
-        scope,
+    expect(result.moves).toEqual([
+      {
+        channelAccountId: 5,
         channelAccountPublicId: ACCOUNT_PUBLIC_ID,
-        stopChannelAccountPublicId: null,
-      }),
-    ).rejects.toMatchObject({ reason: 'plan_account_limit' });
+        from: 'plan_downgrade',
+        to: null,
+      },
+    ]);
   });
 
-  it('swaps out the named active account with plan_downgrade and stops its lanes', async () => {
+  it('moves a held account to plan_ended while the plan has ended, and stops its lanes', async () => {
     const { service, accountRepository, lanePort } = setup({
-      account: downgraded,
-      accountsByPublicId: { [OTHER_ACCOUNT.public_id]: OTHER_ACCOUNT },
-      activeCount: 1,
-    });
-
-    const result = await service.activateAccount({
-      scope,
-      channelAccountPublicId: ACCOUNT_PUBLIC_ID,
-      stopChannelAccountPublicId: OTHER_ACCOUNT.public_id,
-    });
-
-    expect(accountRepository.setPlanStop).toHaveBeenNthCalledWith(1, {
-      organizationId: ORGANIZATION_ID,
-      channelAccountId: OTHER_ACCOUNT.id,
-      reason: 'plan_downgrade',
-    });
-    expect(lanePort.stopLanes).toHaveBeenCalledWith({
-      scope,
-      organizationId: ORGANIZATION_ID,
-      channelAccountId: OTHER_ACCOUNT.id,
-      planStopReason: 'plan_downgrade',
-    });
-    expect(result.stoppedChannelAccountPublicId).toBe(OTHER_ACCOUNT.public_id);
-  });
-
-  it("gives the activated account the organization's own plan stop and stops its lanes", async () => {
-    const { service, accountRepository, lanePort } = setup({
-      account: downgraded,
+      account: accountRow({ plan_stop_reason: 'plan_downgrade' }),
       organizationStop: 'plan_ended',
     });
 
-    const result = await service.activateAccount({
-      scope,
-      channelAccountPublicId: ACCOUNT_PUBLIC_ID,
-      stopChannelAccountPublicId: null,
-    });
+    const result = await service.applyOrganizationPlanStops({ scope });
 
     expect(accountRepository.setPlanStop).toHaveBeenCalledWith({
       organizationId: ORGANIZATION_ID,
       channelAccountId: 5,
       reason: 'plan_ended',
     });
-    expect(lanePort.stopLanes).toHaveBeenCalledWith(
-      expect.objectContaining({ channelAccountId: 5, planStopReason: 'plan_ended' }),
-    );
-    expect(result.change.newValue).toEqual({ plan_stop_reason: 'plan_ended' });
-  });
-
-  it.each([
-    ['the same account', () => downgraded],
-    [
-      'a revoked account',
-      () => accountRow({ id: 6, public_id: OTHER_ACCOUNT.public_id, connection_status: 'revoked' }),
-    ],
-    [
-      'an account already downgraded',
-      () =>
-        accountRow({
-          id: 6,
-          public_id: OTHER_ACCOUNT.public_id,
-          plan_stop_reason: 'plan_downgrade',
-        }),
-    ],
-  ])('answers 400 stop_channel_account_id when the named account is %s', async (_label, named) => {
-    const namedAccount = named();
-    const { service } = setup({
-      account: downgraded,
-      accountsByPublicId: { [namedAccount.public_id]: namedAccount },
+    expect(lanePort.stopLanes).toHaveBeenCalledWith({
+      scope,
+      organizationId: ORGANIZATION_ID,
+      channelAccountId: 5,
+      planStopReason: 'plan_ended',
     });
-
-    await expect(
-      service.activateAccount({
-        scope,
-        channelAccountPublicId: ACCOUNT_PUBLIC_ID,
-        stopChannelAccountPublicId: namedAccount.public_id,
-      }),
-    ).rejects.toBeInstanceOf(ValidationError);
+    expect(result.moves).toEqual([
+      expect.objectContaining({ from: 'plan_downgrade', to: 'plan_ended' }),
+    ]);
   });
 
-  it('answers 400 stop_channel_account_id when the named account is not found', async () => {
-    const { service } = setup({ account: downgraded });
+  it('changes nothing for an account already on the organization stop', async () => {
+    const { service, accountRepository } = setup();
 
-    await expect(
-      service.activateAccount({
-        scope,
-        channelAccountPublicId: ACCOUNT_PUBLIC_ID,
-        stopChannelAccountPublicId: 'cha_unknown00000000000000',
-      }),
-    ).rejects.toBeInstanceOf(ValidationError);
+    await expect(service.applyOrganizationPlanStops({ scope })).resolves.toMatchObject({
+      moves: [],
+    });
+    expect(accountRepository.setPlanStop).not.toHaveBeenCalled();
   });
 });
 

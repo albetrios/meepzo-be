@@ -99,7 +99,7 @@ export const PUBLIC_ID_PREFIXES = {
    */
   broadcast: 'brc',
   /**
-   * One organization's exception to its plan — a feature switch or a limit
+   * One organization's exception to its plan — a feature switch
    * (`billing.organization_entitlement_overrides`, plan-gating close P270).
    */
   organizationEntitlementOverride: 'ovr',

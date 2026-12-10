@@ -21,7 +21,7 @@ export function addMonths({ base, months }: { base: Date; months: number }): Dat
 
 /**
  * The subscription statuses that still bill in cycles, so their `current_period_start` anchors the
- * monthly DM quota (fix-dm-engine-hardening BP1). Any other status — or no subscription — anchors on
+ * monthly DM count (fix-dm-engine-hardening BP1). Any other status — or no subscription — anchors on
  * the organization's creation day (D24).
  */
 export const QUOTA_PERIOD_ANCHOR_STATUSES: ReadonlySet<string> = new Set([
@@ -40,7 +40,7 @@ export const QUOTA_PERIOD_ANCHOR_STATUSES: ReadonlySet<string> = new Set([
 export const NEVER_BILLED_SUBSCRIPTION_STATUSES = ['INCOMPLETE', 'INCOMPLETE_EXPIRED'] as const;
 
 /**
- * One monthly DM-quota window: `start` inclusive, `end` exclusive, what anchored it, and whether
+ * One monthly DM-count window: `start` inclusive, `end` exclusive, what anchored it, and whether
  * the organization ever had a subscription — the two facts the app's month count picks its carry
  * from (BP3, D8, D68): a `subscription` window takes the previous period's count, a `signup` Free
  * window of a never-subscribed organization takes the pre-switch calendar month once, and the Free
@@ -66,7 +66,7 @@ export interface QuotaPeriod {
  * @remarks
  * Notes: rolling forward needs no webhook — a window past its subscription's stored period end is
  * still answered, which is the fix-dm-engine-hardening BP2 rule. A yearly subscription gets monthly
- * windows from its period start, since the DM limit is monthly. `now` before `anchor` (clock skew)
+ * windows from its period start, since the DM count is monthly. `now` before `anchor` (clock skew)
  * answers the window ending at or before the anchor.
  */
 export function monthlyQuotaWindow({ anchor, now }: { anchor: Date; now: Date }): {
@@ -85,7 +85,7 @@ export function monthlyQuotaWindow({ anchor, now }: { anchor: Date; now: Date })
 }
 
 /**
- * An organization's DM quota period now (fix-dm-engine-hardening BP1, D2, D24): the monthly window
+ * An organization's DM count period now (fix-dm-engine-hardening BP1, D2, D24): the monthly window
  * from its billing subscription's period start while that still bills in cycles, else from the
  * organization's creation day.
  *

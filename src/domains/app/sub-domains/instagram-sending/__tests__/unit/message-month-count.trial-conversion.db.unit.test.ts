@@ -22,14 +22,7 @@ const PAST_PERIOD_CACHE_MILLISECONDS = 6 * 60 * 1000;
 /** Billing's real period read; only `readQuotaPeriod` runs, and it uses the repository alone. */
 function createQuotaPeriodReader(): SubscriptionService {
   const unused = {} as never;
-  return new SubscriptionService(
-    unused,
-    unused,
-    new SubscriptionRepository(),
-    unused,
-    unused,
-    unused,
-  );
+  return new SubscriptionService(unused, unused, new SubscriptionRepository(), unused);
 }
 
 /** `YYYY-MM-DD` of an instant in UTC — the month count's period key. */
@@ -111,7 +104,6 @@ describe('the month count across a trial → paid conversion (database)', () => 
       .where(eq(subscriptions.id, subscriptionId));
     service = new MessageMonthCountService(
       new MessageMonthCountRepository(),
-      { resolve: vi.fn() },
       createQuotaPeriodReader(),
     );
   });
@@ -181,11 +173,7 @@ describe('the month count after a subscription is cancelled (database)', () => {
   const port = () => ({ scope: scope(), organizationId: organization.id });
   /** A fresh service each step, as a later process sees it (no 5-minute period cache carried over). */
   const freshService = () =>
-    new MessageMonthCountService(
-      new MessageMonthCountRepository(),
-      { resolve: vi.fn() },
-      createQuotaPeriodReader(),
-    );
+    new MessageMonthCountService(new MessageMonthCountRepository(), createQuotaPeriodReader());
 
   async function usedByPeriod() {
     const result = await getOperatorDatabase().execute(sql`

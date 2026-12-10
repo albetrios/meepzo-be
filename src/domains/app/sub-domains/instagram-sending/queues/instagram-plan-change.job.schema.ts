@@ -14,9 +14,10 @@ import { INSTAGRAM_PLAN_STOP_BACKUP_MINUTES } from '@/domains/app/sub-domains/in
 export const INSTAGRAM_PLAN_CHANGE_JOB_NAME = 'plan-change';
 
 /**
- * Job name of the month wake (SN8 — WC-37, ROUTE row R52) on the same queue: at the organization's
- * new month its `plan_limit` stops end and its lanes wake. The same task as the plan change, with
- * change `month_wake`.
+ * Job name of the month wake (SN8 — WC-37, ROUTE row R52) on the same queue: the organization's
+ * `plan_limit` stops end and its lanes wake — in release 1 at once, any day of the month, since
+ * nothing writes the stop any more (change-flowdm-no-limits IS6). The same task as the plan change,
+ * with change `month_wake`.
  */
 export const INSTAGRAM_MONTH_WAKE_JOB_NAME = 'month-wake';
 
@@ -34,8 +35,11 @@ export const INSTAGRAM_PLAN_CHANGE_REASONS = [
 export type InstagramPlanChangeReason = (typeof INSTAGRAM_PLAN_CHANGE_REASONS)[number];
 
 /**
- * The `taskInput` of one plan change: why, and on a move down or a trial end the accounts the owner
- * kept (0–10 `cha_…`, BL6). Public ids only.
+ * The `taskInput` of one plan change: why. `keptChannelAccountPublicIds` (the accounts an owner kept
+ * on a move down, 0–10 `cha_…`, BL6) stays in the schema for release 1 only, accepted and ignored:
+ * every writer writes `null` and no plan holds an account over a count, but a job an old worker
+ * wrote with ids still parses, and an old worker still parses a new job (change-flowdm-no-limits
+ * IS9, D13). Public ids only.
  */
 export const instagramPlanChangeTaskInputSchema = z
   .object({

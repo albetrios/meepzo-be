@@ -21,14 +21,7 @@ function scopeFor(organizationPublicId: string) {
 /** Only `readQuotaPeriod` is exercised, and it uses the repository alone. */
 function createQuotaPeriodService(): SubscriptionService {
   const unused = {} as never;
-  return new SubscriptionService(
-    unused,
-    unused,
-    new SubscriptionRepository(),
-    unused,
-    unused,
-    unused,
-  );
+  return new SubscriptionService(unused, unused, new SubscriptionRepository(), unused);
 }
 
 async function createOrganizationCreatedAt(createdAt: Date) {

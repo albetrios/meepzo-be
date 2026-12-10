@@ -1,4 +1,3 @@
-import { randomUUID } from 'node:crypto';
 import { env } from '@/shared/config/env.config.js';
 import type { FastifyInstance } from 'fastify';
 import nock from 'nock';
@@ -9,7 +8,6 @@ import {
   type OrganizationPrincipalDatabaseScope,
   PRINCIPAL_SCOPE,
 } from '@/infrastructure/database/contexts/database-context.js';
-import { CREATOR_PLAN_FEATURES } from '@/domains/billing/sub-domains/plan/seed/plan.reference.seed.js';
 import { createTestSubscription } from '@/domains/billing/__tests__/factories/subscription.factory.js';
 import { seedAllPermissions } from '@/domains/tenancy/__tests__/factories/permission.factory.js';
 import { APP_PERMISSIONS } from '@/domains/app/app.permissions.js';
@@ -47,6 +45,13 @@ import {
   setMonthCount,
 } from '@/domains/app/sub-domains/instagram-sending/__tests__/factories/instagram-sending.factory.js';
 import { invalidateCachedMessageMonthCount } from '@/domains/app/sub-domains/instagram-sending/message-month-count.cache.js';
+import { insertAutomation } from '@/domains/app/sub-domains/automation/__tests__/factories/automation.factory.js';
+import { insertAutomationRun } from '@/domains/app/sub-domains/automation/automation-run/__tests__/factories/automation-run.factory.js';
+import {
+  insertContact,
+  insertInstagramAccount,
+} from '@/domains/app/sub-domains/contact/__tests__/factories/contact.factory.js';
+import { insertInstagramOutgoingMessage } from '@/domains/app/sub-domains/instagram-sending/instagram-outgoing-message/__tests__/factories/instagram-outgoing-message.factory.js';
 
 let accountSequence = 0;
 
@@ -87,17 +92,17 @@ interface SendingStatusAnswer {
 
 /** Route 64's object. */
 interface AppUsageAnswer {
-  direct_messages: { used: number; limit: number | null; resets_on: string; state: string };
-  channel_accounts: { used: number; maximum: number };
+  direct_messages: { used: number; resets_on: string };
+  channel_accounts: { used: number };
   notices: Array<{ kind: string; ends_on: string | null }>;
 }
 
 /**
  * The sending sub-domain's root over HTTP (feat-instagram-dm-sending routes-final § 6.A, ROUTE row
  * R18): route 63's banner fields from seeded rows (AC-7.12), route 64's meter (AC-10.1) with the
- * five tests its Redis copy owes, the lanes a pick makes (AC-1.7), and the lane steps of routes 8–11
- * (AC-2.2, AC-2.3, AC-2.6, AC-2.7). Meta is mocked with nock; the database, Redis, auth and
- * permissions are real.
+ * five tests its Redis copy owes, the lanes a pick makes (AC-1.7), the month counted and never
+ * limited (change-flowdm-no-limits IS1) and the lane steps of routes 8–10 (AC-2.2, AC-2.3, AC-2.6,
+ * AC-2.7). Meta is mocked with nock; the database, Redis, auth and permissions are real.
  */
 describe('Instagram sending routes and lane steps', () => {
   let app: FastifyInstance;
@@ -159,7 +164,7 @@ describe('Instagram sending routes and lane steps', () => {
     payload,
   }: {
     channelAccountPublicId: string;
-    action: 'pause' | 'resume' | 'activate';
+    action: 'pause' | 'resume';
     payload?: Record<string, unknown>;
   }) {
     return injectAuthenticated(app, {
@@ -167,7 +172,6 @@ describe('Instagram sending routes and lane steps', () => {
       url: channelAccountActionPath({ channelAccountPublicId, action }),
       token: team.ownerToken,
       ...(payload === undefined ? {} : { payload }),
-      ...(action === 'activate' ? { headers: { 'x-idempotency-key': randomUUID() } } : {}),
     });
   }
 
@@ -277,8 +281,9 @@ describe('Instagram sending routes and lane steps', () => {
   });
 
   describe('GET /app/usage (route 64, AC-10.1, AC-10.8)', () => {
-    it('answers used, limit, the reset day and the accounts used — nearly at 80 %, reached at 100 %', async () => {
-      // A Free plan subscription: 1,000 messages a month, one account (P37).
+    it('answers used, the reset day and the accounts used — no limit, no maximum, no state and no month notice even past the old 1,000 (change-flowdm-no-limits IS5)', async () => {
+      // A Free plan subscription; the month is counted, never limited (K6), and the accounts are
+      // counted with no maximum (no account cap, change-flowdm-no-limits CC1).
       const free = await createTestPlan({
         name: 'Free',
         priceMonthly: '0.00',
@@ -295,30 +300,22 @@ describe('Instagram sending routes and lane steps', () => {
       });
       await setMonthCount({ organizationId: team.organization.id, count: 799 });
       const ok = dataOf<AppUsageAnswer>(await readUsage());
-      expect(ok.direct_messages).toMatchObject({ used: 799, limit: 1000, state: 'ok' });
+      expect(Object.keys(ok.direct_messages).sort()).toEqual(['resets_on', 'used']);
+      expect(ok.direct_messages.used).toBe(799);
       expect(ok.direct_messages.resets_on).toMatch(/^\d{4}-\d{2}-01$/);
-      expect(ok.channel_accounts).toEqual({ used: 1, maximum: 1 });
+      expect(ok.channel_accounts).toEqual({ used: 1 });
       expect(ok.notices).toEqual([]);
 
       await invalidateCachedMessageMonthCount(team.organization.public_id);
-      await setMonthCount({ organizationId: team.organization.id, count: 800 });
-      const nearly = dataOf<AppUsageAnswer>(await readUsage());
-      expect(nearly.direct_messages.state).toBe('nearly');
-      expect(nearly.notices.map((notice) => notice.kind)).toEqual(['direct_message_limit_nearly']);
-
-      await invalidateCachedMessageMonthCount(team.organization.public_id);
-      await setMonthCount({ organizationId: team.organization.id, count: 1000 });
-      const reached = dataOf<AppUsageAnswer>(await readUsage());
-      expect(reached.direct_messages.state).toBe('reached');
-      expect(reached.notices[0]?.kind).toBe('direct_message_limit_reached');
-      // A Viewer sees the meter and the notices (AC-10.8).
+      await setMonthCount({ organizationId: team.organization.id, count: 1200 });
+      const past = dataOf<AppUsageAnswer>(await readUsage());
+      expect(Object.keys(past.direct_messages).sort()).toEqual(['resets_on', 'used']);
+      expect(past.direct_messages.used).toBe(1200);
+      expect(past.notices).toEqual([]);
+      // A Viewer sees the count and the notices (AC-10.8).
       const viewerSees = dataOf<AppUsageAnswer>(await readUsage(team.viewerToken));
-      expect(viewerSees.direct_messages).toMatchObject({
-        used: 1000,
-        limit: 1000,
-        state: 'reached',
-      });
-      expect(viewerSees.notices[0]?.kind).toBe('direct_message_limit_reached');
+      expect(viewerSees.direct_messages.used).toBe(1200);
+      expect(viewerSees.notices).toEqual([]);
     });
 
     it('answers 404 team_organization_required on a personal organization', async () => {
@@ -386,7 +383,90 @@ describe('Instagram sending routes and lane steps', () => {
     });
   });
 
-  describe('the lane steps of routes 8–11', () => {
+  describe('the month is counted, never limited (change-flowdm-no-limits IS1, K6)', () => {
+    it('the 1,001st DM of a Free month goes and the lanes never stop', async () => {
+      const free = await createTestPlan({
+        name: 'Free',
+        priceMonthly: '0.00',
+        priceYearly: '0.00',
+      });
+      await createTestSubscription({
+        organizationId: team.organization.id,
+        planId: free.id,
+        status: 'ACTIVE',
+      });
+      const account = await insertInstagramAccount({ organizationId: team.organization.id });
+      await insertLanes({
+        organizationId: team.organization.id,
+        channelAccountId: account.channel_account_id,
+      });
+      const contact = await insertContact({
+        organizationId: team.organization.id,
+        instagramAccountId: account.id,
+        last_direct_message_received_at: new Date(),
+      });
+      const automation = await insertAutomation({
+        organizationId: team.organization.id,
+        channelAccountId: account.channel_account_id,
+        status: 'live',
+      });
+      const run = await insertAutomationRun({
+        organizationId: team.organization.id,
+        automationId: automation.id,
+        contactId: contact.id,
+      });
+      const message = await insertInstagramOutgoingMessage({
+        run,
+        channelAccountId: account.channel_account_id,
+        message_type: 'opening_message',
+        message_number: null,
+        lane: 'slow',
+        channel: 'private_reply',
+        is_counted_as_direct_message: true,
+        status: 'waiting',
+        reason: null,
+      });
+      // The old Free limit was 1,000 DMs a month: this is the 1,001st.
+      await setMonthCount({ organizationId: team.organization.id, count: 1000 });
+
+      const claim = await app.appDomain.instagramSendGateService.claimSend({
+        scope: PRINCIPAL_SCOPE.JOB({
+          organizationPublicId: team.organization.public_id,
+        }) as OrganizationPrincipalDatabaseScope,
+        key: {
+          organizationId: team.organization.id,
+          publicId: message.public_id,
+          automationRunStartedAt: message.automation_run_started_at,
+        },
+        lane: 'slow',
+        channel: 'private_reply',
+        countGroup: 'open',
+        hourLimit: 600,
+        personHourLimit: null,
+      });
+
+      expect(claim.kind).toBe('claimed');
+      const [month] = await operatorQuery<Array<{ used: number }>>`
+        SELECT COALESCE(sum(count), 0)::int AS used FROM app.message_month_counts
+        WHERE organization_id = ${team.organization.id}
+          AND period_start = (SELECT date_trunc('month', now() AT TIME ZONE timezone)::date
+                             FROM tenancy.organizations WHERE id = ${team.organization.id})`;
+      expect(Number(month?.used)).toBe(1001);
+      const [stored] = await operatorQuery<Array<{ plan_stop_reason: string | null }>>`
+        SELECT plan_stop_reason FROM app.channel_accounts WHERE id = ${account.channel_account_id}`;
+      expect(stored?.plan_stop_reason).toBeNull();
+      expect(await readStopRows(account.channel_account_id)).toEqual([]);
+      const lanes = await readLaneRows(account.channel_account_id);
+      expect(lanes).toHaveLength(4);
+      expect(lanes.every((lane) => lane.state !== 'stopped')).toBe(true);
+      await invalidateCachedMessageMonthCount(team.organization.public_id);
+      const usage = dataOf<AppUsageAnswer>(await readUsage());
+      expect(usage.direct_messages.used).toBe(1001);
+      expect(usage.notices).toEqual([]);
+    });
+  });
+
+  describe('the lane steps of routes 8–10', () => {
     it('resume wakes every lane with no error stop; an error stop and a team suspend stay (AC-2.2, AC-2.3, AC-2.7)', async () => {
       const [id = ''] = await connect([nextAccount()]);
       const accountId = await internalIdOf(id);
@@ -414,52 +494,6 @@ describe('Instagram sending routes and lane steps', () => {
       expect(lanes.find((lane) => lane.lane === 'slow')?.turn_number).toBe('1');
       const status = dataOf<SendingStatusAnswer>(await readStatus(id));
       expect(status).toMatchObject({ is_paused: false, is_suspended: true });
-    });
-
-    it('a swap stops the named account with plan_downgrade and wakes the activated one (AC-2.6)', async () => {
-      const plan = await createTestPlan({
-        features: CREATOR_PLAN_FEATURES,
-        priceMonthly: '29.00',
-        priceYearly: '276.00',
-      });
-      await createTestSubscription({
-        organizationId: team.organization.id,
-        planId: plan.id,
-        status: 'ACTIVE',
-      });
-      const [kept = '', outside = ''] = await connect([nextAccount(), nextAccount()]);
-      await operatorQuery`DELETE FROM billing.subscriptions WHERE organization_id = ${team.organization.id}`;
-      await operatorQuery`
-        UPDATE app.channel_accounts SET plan_stop_reason = 'plan_downgrade', plan_stopped_at = now()
-        WHERE public_id = ${outside}`;
-      const outsideId = await internalIdOf(outside);
-      await operatorQuery`
-        UPDATE app.instagram_send_lanes SET state = 'stopped', wait_reason = 'stop'
-        WHERE channel_account_id = ${outsideId}`;
-      await operatorQuery`
-        INSERT INTO app.instagram_send_stops (organization_id, channel_account_id, lane, reason)
-        VALUES (${team.organization.id}, ${outsideId}, 'all', 'plan_downgrade')`;
-
-      const swapped = await act({
-        channelAccountPublicId: outside,
-        action: 'activate',
-        payload: { stop_channel_account_id: kept },
-      });
-      expect(swapped.statusCode, swapped.body).toBe(200);
-
-      const keptId = await internalIdOf(kept);
-      expect((await readLaneRows(keptId)).every((lane) => lane.state === 'stopped')).toBe(true);
-      expect(await readStopRows(keptId)).toMatchObject([
-        { lane: 'all', reason: 'plan_downgrade', ended_at: null },
-      ]);
-      expect((await readLaneRows(outsideId)).every((lane) => lane.state === 'ready')).toBe(true);
-      expect(await readStopRows(outsideId)).toMatchObject([
-        { lane: 'all', reason: 'plan_downgrade', ended_by: 'owner' },
-      ]);
-      const keptStatus = dataOf<SendingStatusAnswer>(await readStatus(kept));
-      expect(keptStatus.lanes.every((lane) => lane.plan_stop?.reason === 'plan_downgrade')).toBe(
-        true,
-      );
     });
 
     it('a disconnect stops every lane with no turn (route 8)', async () => {

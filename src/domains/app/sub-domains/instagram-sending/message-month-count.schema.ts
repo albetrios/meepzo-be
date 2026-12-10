@@ -17,7 +17,8 @@ import { organizations } from '@/domains/tenancy/sub-domains/organization/organi
  * `app.message_month_counts` — messages sent into people's chats by one organization in one
  * quota period (a monthly window from billing's `readQuotaPeriod`, fix-dm-engine-hardening D2, D41;
  * the calendar month of its time zone while `BILLING_PERIOD_COUNTERS_ENABLED` is off), across every channel (feat-instagram-dm-sending routes-final
- * § 6.A.3, SN8, D34, P43 — shared, the plan's `message_month_limit` spans channels), split into 16
+ * § 6.A.3, SN8, D34, P43 — shared across channels; counted only, never limited since
+ * change-flowdm-no-limits K6), split into 16
  * slots by channel account so accounts never wait on each other's row lock.
  *
  * @remarks

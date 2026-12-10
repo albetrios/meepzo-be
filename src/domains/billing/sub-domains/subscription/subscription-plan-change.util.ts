@@ -1,14 +1,14 @@
-import { fieldValidationError } from '@/shared/errors/validation.error.js';
-import type { PlanFeatures } from '@/domains/billing/sub-domains/plan/plan.types.js';
-import type {
-  BillingChannelAccount,
-  PlanAccess,
-  SubscriptionUpdateData,
-} from './subscription.types.js';
+import type { PlanAccess, SubscriptionUpdateData } from './subscription.types.js';
 
 /**
  * The three columns of a scheduled move down, cleared (BL5) — by route 103's up move and release,
  * and by the Stripe webhook when the move is applied at the period end (§ 8.D BL22).
+ *
+ * @remarks
+ * `downgrade_keep` is never written with a pick any more (change-flowdm-no-limits SB1): a move down
+ * keeps every account, so there is no pick to store. It is still cleared here, because `chk_subs_downgrade_keep` allows it only with
+ * a scheduled plan, and a move down scheduled before the release may still carry one until it
+ * applies; release 2 drops the column.
  */
 export const CLEARED_SCHEDULED_CHANGE = {
   scheduled_plan_id: null,
@@ -62,37 +62,6 @@ export function decideChangePlanDirection({
     priceForCycle({ plan: currentPlan, billingCycle })
     ? 'down'
     : 'up';
-}
-
-/**
- * Checks route 103's `keep_channel_account_ids` (BL6): only on a move down; each one of the
- * organization's not-revoked accounts (read through the accounts port); at most the new plan's
- * `channel_accounts_max`. The DTO already refused a malformed id, a repeat and more than 10.
- *
- * @remarks
- * Failure modes: `400` on the field `keep_channel_account_ids` (`errors:keepChannelAccountsInvalid`).
- */
-export function assertKeptChannelAccounts({
-  keepChannelAccountIds,
-  direction,
-  accounts,
-  targetFeatures,
-}: {
-  keepChannelAccountIds: readonly string[] | undefined;
-  direction: ChangePlanDirection;
-  accounts: readonly BillingChannelAccount[];
-  targetFeatures: PlanFeatures;
-}): void {
-  if (keepChannelAccountIds === undefined) return;
-  const invalid = () =>
-    fieldValidationError({
-      field: 'keep_channel_account_ids',
-      messageKey: 'errors:keepChannelAccountsInvalid',
-    });
-  if (direction !== 'down') throw invalid();
-  if (keepChannelAccountIds.length > targetFeatures.channel_accounts_max) throw invalid();
-  const live = new Set(accounts.map((account) => account.publicId));
-  if (!keepChannelAccountIds.every((identifier) => live.has(identifier))) throw invalid();
 }
 
 /**

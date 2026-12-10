@@ -137,7 +137,6 @@
   "POST /api/v1/app/segments": 200,
   "POST /api/v1/app/segments/audience-count": 200,
   "POST /api/v1/app/saved-replies": 200,
-  "POST /api/v1/app/social/channel-accounts/:channel_account_id/activate": 200,
   "POST /api/v1/app/social/channel-accounts/:channel_account_id/pause": 200,
   "POST /api/v1/app/social/channel-accounts/:channel_account_id/resume": 200,
   "POST /api/v1/app/social/channel-connections/:channel_connection_id/accounts": 200,

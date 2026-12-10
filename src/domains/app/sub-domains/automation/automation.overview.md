@@ -50,7 +50,7 @@ the read job at R41); the automation object shows the open one as `open_backfill
 - `automation.validator.ts` — the parsers, the merges, `listAutomationContentProblems` (go-live
   checks 1 and 6–17, pure, each with its step path), the feature-check parts, the uploads, ref codes
 - `automation.types.ts` — the objects, the later rows' ports (`AutomationStarterQuestionSyncQueue`,
-  `AutomationMonthLimitPort`, `AutomationMessageFilePort`) and `AutomationOpenRunCancelStep`
+  `AutomationMessageFilePort`) and `AutomationOpenRunCancelStep`
 - `automation.dto.ts`, `automation.serializer.ts`, `automation.controller.ts`,
   `automation.routes.ts`, `automation.constants.ts`
 - `workers/` — the deleted-automation purge (`automation-tombstone-retention`, hourly at :47 within
@@ -80,7 +80,7 @@ the read job at R41); the automation object shows the open one as `open_backfill
   feature check on the parts it adds — as `409 automation_not_ready` with `errors[]`; a paused one's
   resume is go-live, which runs them all.
 - **Go-live answers every problem at once (AUQ1):** `409 automation_not_ready` with `errors[]`
-  (`field`, `reason`, `message`) — the account, the month limit, the content, the one feature check
+  (`field`, `reason`, `message`) — the account, the content, the one feature check
   (`channel_lacks_feature`, `permission_not_granted`, `plan_lacks_feature`, `feature_not_offered`),
   the starter-question total (≤ 4 per account, counted under the account row's `FOR UPDATE`), the free
   ref code, one live catch-all, usable files. Warnings never refuse. The plan-ended `403` is route

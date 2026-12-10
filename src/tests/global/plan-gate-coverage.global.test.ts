@@ -1,9 +1,6 @@
 import type { FastifyInstance } from 'fastify';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import {
-  ENTITLEMENT_LIMIT_KEYS,
-  ENTITLEMENT_SWITCH_KEYS,
-} from '@/domains/billing/sub-domains/entitlement/entitlement.constants.js';
+import { ENTITLEMENT_SWITCH_KEYS } from '@/domains/billing/sub-domains/entitlement/entitlement.constants.js';
 import {
   declaresReadOnlyPlanGate,
   isPlanReadOnlyGuard,
@@ -28,11 +25,13 @@ const WRITE_METHODS: ReadonlySet<string> = new Set(['POST', 'PUT', 'PATCH', 'DEL
  */
 const QUEUE_DASHBOARD_PREFIX = '/admin/queues';
 
-/** Every gate a job may declare — the entitlement registry's switches and limits (JGC3). */
-const KNOWN_JOB_GATES: ReadonlySet<string> = new Set([
-  ...ENTITLEMENT_SWITCH_KEYS.map((key) => `feature:${key}`),
-  ...ENTITLEMENT_LIMIT_KEYS.map((key) => `limit:${key}`),
-]);
+/**
+ * Every gate a job may declare — the entitlement registry's switches (JGC3). No `limit:` gate: the
+ * registry holds switches only (change-flowdm-no-limits EN1).
+ */
+const KNOWN_JOB_GATES: ReadonlySet<string> = new Set(
+  ENTITLEMENT_SWITCH_KEYS.map((key) => `feature:${key}`),
+);
 
 /**
  * Every gate a route may declare — read from the entitlement registry at run time (RG6): a job's

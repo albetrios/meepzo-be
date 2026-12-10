@@ -79,9 +79,6 @@ export const META_AD_CURSOR_MAX_LENGTH = 1000;
 /** Most accounts one pick names (1.8: `provider_account_ids` 1–10). */
 export const CHANNEL_ACCOUNT_PICK_MAX = 10;
 
-/** The channel accounts a plan allows when the organization has no readable plan (Free's limit). */
-export const CHANNEL_ACCOUNTS_MAX_WITHOUT_PLAN = 1;
-
 /** Audit `resource_type` of the connection's entries (MC12). */
 export const CHANNEL_CONNECTION_AUDIT_RESOURCE_TYPE = 'channel_connection';
 

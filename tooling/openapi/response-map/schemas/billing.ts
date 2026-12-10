@@ -19,15 +19,14 @@ export const planSchema = {
     features: {
       type: 'object',
       description:
-        'The typed plan features: the two limits, priority support and one on / off switch per feature key.',
+        'The typed plan features: priority support and one on / off switch per plan switch (the channel features, then `audit_log`) — no limit.',
       properties: {
-        message_month_limit: { type: 'integer', minimum: 0 },
-        channel_accounts_max: { type: 'integer', minimum: 1, maximum: 100 },
         has_priority_support: { type: 'boolean' },
         feature_switches: {
           type: 'object',
           additionalProperties: { type: 'boolean' },
-          description: 'One boolean per feature key (`PLAN_FEATURE_KEYS`).',
+          description:
+            'One boolean per plan switch (`PLAN_SWITCH_KEYS`: the channel features, then `audit_log`); a switch the plan row lacks reads off.',
         },
       },
     },
@@ -47,8 +46,6 @@ export const planExample = {
   currency: 'USD',
   is_active: true,
   features: {
-    message_month_limit: 10000,
-    channel_accounts_max: 3,
     has_priority_support: false,
     feature_switches: {
       email_ask: true,
@@ -62,6 +59,7 @@ export const planExample = {
       extra_delay: true,
       starter_questions: true,
       mark_seen: true,
+      audit_log: false,
     },
   },
   created_at: '2026-01-01T00:00:00.000Z',
@@ -79,7 +77,7 @@ export const subscriptionSchema = {
       type: 'string',
       enum: ['TRIALING', 'ACTIVE', 'PAST_DUE', 'CANCELED', 'PAUSED'],
       description: 'Possible values: TRIALING | ACTIVE | PAST_DUE | CANCELED | PAUSED',
-      example: 'TRIALING',
+      example: 'ACTIVE',
     },
     billing_cycle: {
       type: 'string',
@@ -93,19 +91,19 @@ export const subscriptionSchema = {
     trial_end: { type: 'string', format: 'date-time', nullable: true },
     is_trial: {
       type: 'boolean',
-      description: 'The 7-day no-card trial runs (`status` is `TRIALING`).',
+      description:
+        'An earlier 7-day trial still runs (`status` is `TRIALING`). New subscriptions never start a trial, so this is false for them.',
     },
     scheduled_change: {
       type: 'object',
       nullable: true,
       description:
-        'A move to a smaller plan waiting for the period end (null when none): the plan it moves to, when, and the channel accounts kept active after it (empty: the oldest connected stay).',
+        'A move to a smaller plan waiting for the period end (null when none): the plan it moves to and when. Every channel account stays.',
       properties: {
         plan_id: { type: 'string' },
         change_at: { type: 'string', format: 'date-time' },
-        keep_channel_account_ids: { type: 'array', items: { type: 'string' } },
       },
-      required: ['plan_id', 'change_at', 'keep_channel_account_ids'],
+      required: ['plan_id', 'change_at'],
     },
     created_at: { type: 'string', format: 'date-time' },
     updated_at: { type: 'string', format: 'date-time' },
@@ -126,7 +124,6 @@ export const subscriptionExample = {
   scheduled_change: {
     plan_id: 'pln_k2m8q4r6t1v3x5z7a1b2c',
     change_at: '2026-03-01T00:00:00.000Z',
-    keep_channel_account_ids: ['cha_a1b2c3d4e5f6g7h8i9j0k'],
   },
   created_at: '2026-01-15T10:30:00.000Z',
   updated_at: '2026-02-01T00:00:00.000Z',
@@ -228,15 +225,19 @@ export const webhookReceivedExample = { received: true };
 export const entitlementOverrideSchema = {
   type: 'object',
   description:
-    "One organization's override of a plan key — a feature switch (`value` boolean) or a limit (`value` integer) — set by a global admin.",
+    "One organization's override of a plan feature switch (`value` boolean), set by a global admin.",
   properties: {
     id: { type: 'string', description: '`ovr_…`' },
     organization_id: { type: 'string', description: '`org_…`' },
     key: {
       type: 'string',
-      description: 'A plan feature key, `message_month_limit` or `channel_accounts_max`.',
+      description: 'A plan switch (a channel feature key or `audit_log`).',
     },
-    value: { oneOf: [{ type: 'boolean' }, { type: 'integer' }] },
+    value: {
+      type: 'boolean',
+      description:
+        'On or off. Only a row the previous release wrote for a retired limit key during the rollout may still show an integer; it limits nothing.',
+    },
     expires_at: { type: 'string', format: 'date-time', nullable: true },
     is_active: { type: 'boolean', description: 'In force now (not past `expires_at`).' },
     reason: { type: 'string' },
@@ -269,19 +270,10 @@ export const entitlementOverrideExample = {
 };
 
 // ── Entitlements (plan-gating close, P271) ──
-const entitlementLimitSchema = {
-  type: 'object',
-  properties: {
-    used: { type: 'integer' },
-    limit: { type: 'integer', nullable: true, description: 'null = unlimited (or no plan).' },
-  },
-  required: ['used', 'limit'],
-};
-
 export const entitlementsSchema = {
   type: 'object',
   description:
-    "The active organization's entitlements: plan state, plan, features after overrides, limits with usage, dates and the overrides in force.",
+    "The active organization's entitlements: plan state, plan, features after overrides, usage counts, dates and the overrides in force.",
   properties: {
     state: planAccessSchema.properties.state,
     plan: planAccessSchema.properties.plan,
@@ -294,9 +286,10 @@ export const entitlementsSchema = {
       type: 'object',
       properties: {
         direct_messages: {
-          ...entitlementLimitSchema,
+          type: 'object',
+          description: "This period's DMs — the count only; sending has no month limit.",
           properties: {
-            ...entitlementLimitSchema.properties,
+            used: { type: 'integer' },
             resets_on: {
               type: 'string',
               format: 'date',
@@ -304,12 +297,18 @@ export const entitlementsSchema = {
                 "When the DM count starts again — the next 1st, or the billing period's end with billing-period counting.",
             },
           },
-          required: ['used', 'limit', 'resets_on'],
+          required: ['used', 'resets_on'],
         },
-        channel_accounts: entitlementLimitSchema,
-        seats: entitlementLimitSchema,
+        channel_accounts: {
+          type: 'object',
+          description: 'The connected channel accounts — the count only; there is no account cap.',
+          properties: { used: { type: 'integer' } },
+          required: ['used'],
+        },
       },
-      required: ['direct_messages', 'channel_accounts', 'seats'],
+      description:
+        'What the organization uses — counts only: no DM month limit, no account cap and no seats (a team has any number of members).',
+      required: ['direct_messages', 'channel_accounts'],
     },
     trial_ends_at: planAccessSchema.properties.trial_ends_at,
     grace_ends_at: planAccessSchema.properties.grace_ends_at,
@@ -328,7 +327,7 @@ export const entitlementsSchema = {
     sources: {
       type: 'object',
       description:
-        'Where each value came from (change-plan-gates EN6), one entry per entitlement key — the 11 feature switches, `message_month_limit`, `channel_accounts_max` and `seats`: `override` (an active override set it), `plan` (the plan row carried it) or `default` (the registry default filled it — a switch the plan row lacks reads off).',
+        'Where each value came from (change-plan-gates EN6), one entry per entitlement key — the 11 feature switches and `audit_log`: `override` (an active override set it), `plan` (the plan row carried it) or `default` (the registry default filled it — a switch the plan row lacks reads off).',
       additionalProperties: { type: 'string', enum: ['override', 'plan', 'default'] },
     },
   },
@@ -350,28 +349,25 @@ export const entitlementsExample = {
   plan: { id: 'pln_j5h8t3rwy6m1k9n2a1b2c', name: 'Creator' },
   features: planExample.features,
   limits: {
-    direct_messages: { used: 1240, limit: 25000, resets_on: '2026-12-01' },
-    channel_accounts: { used: 2, limit: 3 },
-    seats: { used: 4, limit: null },
+    direct_messages: { used: 1240, resets_on: '2026-12-01' },
+    channel_accounts: { used: 2 },
   },
   trial_ends_at: null,
   grace_ends_at: null,
   is_plan_choice_required: false,
-  overrides: [{ key: 'channel_accounts_max', expires_at: '2026-12-31T00:00:00.000Z' }],
+  overrides: [{ key: 'broadcasts', expires_at: '2026-12-31T00:00:00.000Z' }],
   sources: {
     email_ask: 'plan',
     phone_ask: 'plan',
     reply_like_person: 'plan',
     multiple_public_reply_lines: 'plan',
     message_versions: 'plan',
-    broadcasts: 'plan',
+    broadcasts: 'override',
     segments: 'plan',
     past_comments: 'plan',
     extra_delay: 'plan',
     starter_questions: 'plan',
     mark_seen: 'plan',
-    message_month_limit: 'plan',
-    channel_accounts_max: 'override',
-    seats: 'plan',
+    audit_log: 'default',
   },
 };

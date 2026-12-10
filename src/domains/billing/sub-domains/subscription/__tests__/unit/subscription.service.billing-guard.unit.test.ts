@@ -1,12 +1,5 @@
 import { describe, it, expect, vi } from 'vitest';
 
-// Stub the seat-sync producer queue so importing the service never opens Redis in unit tests.
-const seatSyncMocks = vi.hoisted(() => ({ enqueueSubscriptionSeatSyncBestEffort: vi.fn() }));
-vi.mock(
-  '@/domains/billing/sub-domains/subscription/queues/subscription-seat-sync.queue.js',
-  () => seatSyncMocks,
-);
-
 vi.mock('@/infrastructure/database/contexts/database-context.js', async (importOriginal) => {
   const actual = await importOriginal<Record<string, unknown>>();
   return {

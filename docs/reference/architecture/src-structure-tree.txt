@@ -283,7 +283,6 @@ src/
     │   │   │   │   └── unit/
     │   │   │   │   │   ├── channel-account-capabilities.constants.unit.test.ts
     │   │   │   │   │   ├── channel-account-feature-check.service.unit.test.ts
-    │   │   │   │   │   ├── channel-account-plan-stop.util.unit.test.ts
     │   │   │   │   │   ├── channel-account.serializer.unit.test.ts
     │   │   │   │   │   ├── channel-account.service.unit.test.ts
     │   │   │   │   │   └── channel-account.validator.unit.test.ts
@@ -294,7 +293,6 @@ src/
     │   │   │   ├── channel-account-entitlement.util.ts
     │   │   │   ├── channel-account-error.util.ts
     │   │   │   ├── channel-account-plan-stop.service.ts
-    │   │   │   ├── channel-account-plan-stop.util.ts
     │   │   │   ├── channel-account.constants.ts
     │   │   │   ├── channel-account.controller.ts
     │   │   │   ├── channel-account.dto.ts
@@ -809,7 +807,6 @@ src/
     │   │   ├── instagram-sending/
     │   │   │   ├── __tests__/
     │   │   │   │   ├── e2e/
-    │   │   │   │   │   ├── instagram-month-limit.e2e.test.ts
     │   │   │   │   │   └── instagram-reconnect-flow.e2e.test.ts
     │   │   │   │   ├── factories/
     │   │   │   │   │   ├── instagram-lane-harness.factory.ts
@@ -832,6 +829,7 @@ src/
     │   │   │   │   │   ├── instagram-fast-lane.service.db.unit.test.ts
     │   │   │   │   │   ├── instagram-follow-ask-profile-link.db.unit.test.ts
     │   │   │   │   │   ├── instagram-owner-problem-email.unit.test.ts
+    │   │   │   │   │   ├── instagram-plan-change.processor.unit.test.ts
     │   │   │   │   │   ├── instagram-reply-lane.service.db.unit.test.ts
     │   │   │   │   │   ├── instagram-send-access.service.unit.test.ts
     │   │   │   │   │   ├── instagram-send-core.service.db.unit.test.ts
@@ -840,7 +838,6 @@ src/
     │   │   │   │   │   ├── instagram-send-fast.processor.unit.test.ts
     │   │   │   │   │   ├── instagram-send-fast.queue.job-id.unit.test.ts
     │   │   │   │   │   ├── instagram-send-fence.db.unit.test.ts
-    │   │   │   │   │   ├── instagram-send-gate.month-cap.db.unit.test.ts
     │   │   │   │   │   ├── instagram-send-lane.held-wake.db.unit.test.ts
     │   │   │   │   │   ├── instagram-send-lane.idle-wake.db.unit.test.ts
     │   │   │   │   │   ├── instagram-send-lane.service.db.unit.test.ts
@@ -940,8 +937,7 @@ src/
     │   │   │   │   ├── instagram-sending-watch.processor.ts
     │   │   │   │   ├── instagram-tasks.processor.ts
     │   │   │   │   ├── instagram-tasks.worker.ts
-    │   │   │   │   ├── message-month-notice-check.constants.ts
-    │   │   │   │   └── message-month-notice-check.processor.ts
+    │   │   │   │   └── message-month-notice-check.constants.ts
     │   │   │   ├── instagram-broadcast-lane.service.ts
     │   │   │   ├── instagram-canary.repository.ts
     │   │   │   ├── instagram-canary.service.ts
@@ -982,7 +978,6 @@ src/
     │   │   │   ├── message-month-count.repository.ts
     │   │   │   ├── message-month-count.schema.ts
     │   │   │   ├── message-month-count.service.ts
-    │   │   │   ├── message-month-notice.service.ts
     │   │   │   ├── sending-state.repository.ts
     │   │   │   ├── sending-state.schema.ts
     │   │   │   └── sending-state.service.ts
@@ -1580,8 +1575,6 @@ src/
     │   │   │       │   ├── subscription-payment-method.integration.test.ts
     │   │   │       │   ├── subscription-plan-state-check.integration.test.ts
     │   │   │       │   ├── subscription-refusals.integration.test.ts
-    │   │   │       │   ├── subscription-seat-ceiling.integration.test.ts
-    │   │   │       │   ├── subscription-seat-entitlement.integration.test.ts
     │   │   │       │   ├── subscription-trial-move-down.integration.test.ts
     │   │   │       │   └── subscription.integration.test.ts
     │   │   │       └── unit/
@@ -1594,10 +1587,6 @@ src/
     │   │   │       │   ├── subscription-plan-state.util.unit.test.ts
     │   │   │       │   ├── subscription-quota-period.db.unit.test.ts
     │   │   │       │   ├── subscription-routes-rate-limit.policy.unit.test.ts
-    │   │   │       │   ├── subscription-seat-sync.job.schema.unit.test.ts
-    │   │   │       │   ├── subscription-seat-sync.processor.unit.test.ts
-    │   │   │       │   ├── subscription-seat-sync.queue.unit.test.ts
-    │   │   │       │   ├── subscription-seat-sync.worker.unit.test.ts
     │   │   │       │   ├── subscription-trial.service.unit.test.ts
     │   │   │       │   ├── subscription.controller.auth-matrix.unit.test.ts
     │   │   │       │   ├── subscription.controller.unit.test.ts
@@ -1610,7 +1599,6 @@ src/
     │   │   │       │   ├── subscription.service.billing-guard.unit.test.ts
     │   │   │       │   ├── subscription.service.cancel-resume.unit.test.ts
     │   │   │       │   ├── subscription.service.plan-access.unit.test.ts
-    │   │   │       │   ├── subscription.service.seats.unit.test.ts
     │   │   │       │   ├── subscription.service.stripe-reconciliation.unit.test.ts
     │   │   │       │   ├── subscription.service.unit.test.ts
     │   │   │       │   ├── subscription.stripe-idempotency-key.unit.test.ts
@@ -1619,20 +1607,14 @@ src/
     │   │   │       └── subscription.events.ts
     │   │   │   ├── queues/
     │   │   │       ├── subscription-plan-state-check.job.schema.ts
-    │   │   │       ├── subscription-plan-state-check.queue.ts
-    │   │   │       ├── subscription-seat-sync.job.schema.ts
-    │   │   │       └── subscription-seat-sync.queue.ts
+    │   │   │       └── subscription-plan-state-check.queue.ts
     │   │   │   ├── seed/
     │   │   │       ├── subscription.bulk.seed.ts
     │   │   │       └── subscription.faker.ts
     │   │   │   ├── workers/
     │   │   │       ├── subscription-plan-state-check.constants.ts
     │   │   │       ├── subscription-plan-state-check.processor.ts
-    │   │   │       ├── subscription-plan-state-check.worker.ts
-    │   │   │       ├── subscription-seat-reconcile.constants.ts
-    │   │   │       ├── subscription-seat-reconcile.processor.ts
-    │   │   │       ├── subscription-seat-sync.processor.ts
-    │   │   │       └── subscription-seat-sync.worker.ts
+    │   │   │       └── subscription-plan-state-check.worker.ts
     │   │   │   ├── billing-account.serializer.ts
     │   │   │   ├── payment-provider.port.ts
     │   │   │   ├── stripe-payment-provider.ts
@@ -2773,6 +2755,7 @@ src/
     │   ├── settle-check.config.ts
     │   ├── settle-check.evaluate.ts
     │   ├── settle-check.ts
+    │   ├── stripe-subscription-quantity-reset.ts
     │   ├── stripe-subscription-reconcile.ts
     │   ├── verify-base.ts
     │   └── worker-drain.ts
@@ -3335,7 +3318,6 @@ src/
     │   │   ├── provider-outage-pause.integration.test.ts
     │   │   ├── readiness-provider-pause.integration.test.ts
     │   │   ├── stripe-webhook-enqueue-dedupe.integration.test.ts
-    │   │   ├── subscription-seat-sync-serialization.integration.test.ts
     │   │   ├── transactional-outbox.integration.test.ts
     │   │   ├── worker-database-slot-limiter.integration.test.ts
     │   │   ├── worker-failure-redaction.integration.test.ts
@@ -3813,6 +3795,7 @@ src/
     │   │   ├── secrets-key-rotate.db.unit.test.ts
     │   │   ├── settle-check.config.unit.test.ts
     │   │   ├── settle-check.evaluate.unit.test.ts
+    │   │   ├── stripe-subscription-quantity-reset.unit.test.ts
     │   │   ├── validate-domain.unit.test.ts
     │   │   └── validate-test-naming.unit.test.ts
     │   ├── services/

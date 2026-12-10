@@ -14,8 +14,10 @@ import {
   retrieveStripeSubscriptionSnapshot,
   updateStripeSubscription,
   updateStripeSubscriptionQuantity,
+  updateStripeSubscriptionScheduleQuantity,
 } from '@/infrastructure/payment/stripe.client.js';
 import { stripeCircuit } from '@/infrastructure/resilience/circuit-breaker.js';
+import { STRIPE_SUBSCRIPTION_QUANTITY } from '@/domains/billing/sub-domains/subscription/subscription.constants.js';
 
 import customerCreateRequestSubset from './fixtures/stripe/customer.create.request.fields.json' with {
   type: 'json',
@@ -47,7 +49,10 @@ import subscriptionUpdateFixtureResponse from './fixtures/stripe/subscription.up
 import subscriptionResumeFixtureResponse from './fixtures/stripe/subscription.update.resume.response.json' with {
   type: 'json',
 };
-import { assertStripeEncodedFormContainsExpectedFields } from './helpers/stripe-form.js';
+import {
+  assertStripeEncodedFormContainsExpectedFields,
+  decodeStripeEncodedForm,
+} from './helpers/stripe-form.js';
 import { registerThirdPartyContractTestIsolationHooks } from './helpers/register-contract-test-hooks.js';
 import {
   StripeCustomerApiResponseContractSchema,
@@ -107,14 +112,18 @@ describe('Stripe outbound SDK contract (`stripe.client`)', () => {
     expect(createdStripeCustomerOutbound.id).toBe(customerCreateFixtureResponse.id);
   });
 
-  test('createStripeSubscription sends idempotency header, the seat quantity and maps subscription payload', async () => {
+  test('createStripeSubscription sends idempotency header, the quantity of one and maps subscription payload', async () => {
     const outboundIdempotencyKeyForSubscriptionCreateFixture = `idem-contract-subscription-create-${Date.now().toFixed(0)}`;
 
     nock(stripeOutboundApiHostname)
       .post('/v1/subscriptions', (encodedOutboundBodyUnknown) => {
         assertStripeEncodedFormContainsExpectedFields({
           stripeOutboundRequestBody: encodedOutboundBodyUnknown,
-          expectedStripeFields: subscriptionCreateRequestSubset as Record<string, string>,
+          expectedStripeFields: {
+            ...(subscriptionCreateRequestSubset as Record<string, string>),
+            // One, whatever the team's size: nothing bills per seat (change-flowdm-no-limits SB2).
+            'items[0][quantity]': String(STRIPE_SUBSCRIPTION_QUANTITY),
+          },
         });
         return true;
       })
@@ -122,11 +131,11 @@ describe('Stripe outbound SDK contract (`stripe.client`)', () => {
       .matchHeader('idempotency-key', outboundIdempotencyKeyForSubscriptionCreateFixture)
       .reply(200, subscriptionCreateFixtureResponse);
 
-    // The first invoice bills every member the organization already has.
+    // The subscription bills the plan's flat price once: the quantity is the constant.
     const createdStripeSubscriptionOutbound = await createStripeSubscription({
       customerId: subscriptionCreateRequestSubset.customer,
       priceId: subscriptionCreateRequestSubset['items[0][price]'],
-      quantity: Number(subscriptionCreateRequestSubset['items[0][quantity]']),
+      quantity: STRIPE_SUBSCRIPTION_QUANTITY,
       idempotencyKey: outboundIdempotencyKeyForSubscriptionCreateFixture,
     });
 
@@ -135,41 +144,51 @@ describe('Stripe outbound SDK contract (`stripe.client`)', () => {
     expect(createdStripeSubscriptionOutbound.status).toBe(subscriptionCreateFixtureResponse.status);
   });
 
-  test('createStripeSubscription with the no-card trial sends trial_period_days and the trial settings (BL7)', async () => {
+  test('createStripeSubscription never asks Stripe for a trial: the first invoice waits for its payment (change-flowdm-no-limits SB5)', async () => {
+    let sentFields: Record<string, string> = {};
     nock(stripeOutboundApiHostname)
       .post('/v1/subscriptions', (encodedOutboundBodyUnknown) => {
-        assertStripeEncodedFormContainsExpectedFields({
-          stripeOutboundRequestBody: encodedOutboundBodyUnknown,
-          expectedStripeFields: {
-            customer: subscriptionCreateRequestSubset.customer,
-            'items[0][price]': subscriptionCreateRequestSubset['items[0][price]'],
-            trial_period_days: '7',
-            'trial_settings[end_behavior][missing_payment_method]': 'cancel',
-            'payment_settings[save_default_payment_method]': 'on_subscription',
-          },
-        });
+        sentFields = decodeStripeEncodedForm(encodedOutboundBodyUnknown);
         return true;
       })
       .matchHeader('authorization', /^Bearer /)
-      .reply(200, { ...subscriptionCreateFixtureResponse, status: 'trialing' });
+      .reply(200, subscriptionCreateFixtureResponse);
 
-    const trialing = await createStripeSubscription({
+    const created = await createStripeSubscription({
       customerId: subscriptionCreateRequestSubset.customer,
       priceId: subscriptionCreateRequestSubset['items[0][price]'],
-      trialPeriodDays: 7,
+      quantity: STRIPE_SUBSCRIPTION_QUANTITY,
     });
 
-    StripeSubscriptionApiResponseContractSchema.parse(trialing);
-    expect(trialing.status).toBe('trialing');
+    StripeSubscriptionApiResponseContractSchema.parse(created);
+    expect(created.status).toBe('incomplete');
+    expect(sentFields.payment_behavior).toBe('default_incomplete');
+    // No trial of any kind, and none of the no-card trial's settings (D6).
+    expect(
+      Object.keys(sentFields).filter(
+        (field) => field.startsWith('trial_') || field.startsWith('payment_settings['),
+      ),
+    ).toEqual([]);
   });
 
   test('scheduleStripeSubscriptionPriceChange creates a schedule from the subscription and sets the next phase (BL5, P77)', async () => {
     const subscriptionIdentifier = subscriptionRetrieveFixtureResponse.id;
+    // A subscription still billed for four seats from before change-flowdm-no-limits: the current
+    // phase keeps what was billed, the next phase bills one (SB2).
+    const billedQuantity = 4;
+    const [retrievedItem] = subscriptionRetrieveFixtureResponse.items.data;
+    const retrievedSubscription = {
+      ...subscriptionRetrieveFixtureResponse,
+      items: {
+        ...subscriptionRetrieveFixtureResponse.items,
+        data: [{ ...retrievedItem, quantity: billedQuantity }],
+      },
+    };
     const currentPhase = {
       start_date: 1_780_000_000,
       end_date: 1_782_592_000,
       trial_end: null,
-      items: [{ price: 'price_fixture_contract_plan_a', quantity: 1 }],
+      items: [{ price: 'price_fixture_contract_plan_a', quantity: billedQuantity }],
     };
     const schedule = {
       id: 'sub_sched_fixture_contract',
@@ -182,7 +201,7 @@ describe('Stripe outbound SDK contract (`stripe.client`)', () => {
     nock(stripeOutboundApiHostname)
       .get((path) => path.startsWith(`/v1/subscriptions/${subscriptionIdentifier}`))
       .matchHeader('authorization', /^Bearer /)
-      .reply(200, subscriptionRetrieveFixtureResponse);
+      .reply(200, retrievedSubscription);
     nock(stripeOutboundApiHostname)
       .post('/v1/subscription_schedules', (body) => {
         assertStripeEncodedFormContainsExpectedFields({
@@ -200,9 +219,11 @@ describe('Stripe outbound SDK contract (`stripe.client`)', () => {
           expectedStripeFields: {
             end_behavior: 'release',
             'phases[0][items][0][price]': 'price_fixture_contract_plan_a',
+            'phases[0][items][0][quantity]': String(billedQuantity),
             'phases[0][start_date]': String(currentPhase.start_date),
             'phases[0][end_date]': String(currentPhase.end_date),
             'phases[1][items][0][price]': 'price_fixture_contract_plan_b',
+            'phases[1][items][0][quantity]': String(STRIPE_SUBSCRIPTION_QUANTITY),
             'phases[1][proration_behavior]': 'none',
           },
         });
@@ -220,6 +241,7 @@ describe('Stripe outbound SDK contract (`stripe.client`)', () => {
     const updated = await scheduleStripeSubscriptionPriceChange({
       subscriptionId: subscriptionIdentifier,
       priceId: 'price_fixture_contract_plan_b',
+      quantity: STRIPE_SUBSCRIPTION_QUANTITY,
       idempotencyKey: 'idem-contract-move-down',
     });
     expect(updated.id).toBe(schedule.id);
@@ -293,10 +315,11 @@ describe('Stripe outbound SDK contract (`stripe.client`)', () => {
     expect(patchedStripeSubscriptionOutbound.id).toBe(subscriptionRetrieveFixtureResponse.id);
   });
 
-  test('updateStripeSubscriptionQuantity retrieves then posts the item id + quantity + proration (REQ-4)', async () => {
+  test('updateStripeSubscriptionQuantity sets the existing item to one seat with no proration, under the reset’s key (change-flowdm-no-limits SB11)', async () => {
     const subscriptionFixtureIdentifierOutbound = subscriptionRetrieveFixtureResponse.id;
     const subscriptionResourceGetPathPrefixOutbound = `/v1/subscriptions/${subscriptionFixtureIdentifierOutbound}`;
-    const outboundIdempotencyKeyForQuantitySync = `idem-contract-seat-sync-${Date.now().toFixed(0)}`;
+    // The one-off quantity reset's key (`pnpm ops:stripe:quantity-reset --apply`).
+    const outboundIdempotencyKeyForQuantityReset = `quantity-reset:${subscriptionFixtureIdentifierOutbound}`;
 
     nock(stripeOutboundApiHostname)
       .get((requestPathOutbound) =>
@@ -312,27 +335,227 @@ describe('Stripe outbound SDK contract (`stripe.client`)', () => {
           assertStripeEncodedFormContainsExpectedFields({
             stripeOutboundRequestBody: encodedOutboundBodyUnknown,
             expectedStripeFields: {
-              // The quantity is applied to the EXISTING line item (no second item), prorated.
+              // The quantity is applied to the EXISTING line item (no second item), and the
+              // change credits and charges nothing mid-period (D15: Finance decides any credit).
               'items[0][id]': subscriptionRetrieveFixtureResponse.items.data[0]!.id,
-              'items[0][quantity]': '7',
-              proration_behavior: 'create_prorations',
+              'items[0][quantity]': String(STRIPE_SUBSCRIPTION_QUANTITY),
+              proration_behavior: 'none',
             },
           });
           return true;
         },
       )
       .matchHeader('authorization', /^Bearer /)
-      .matchHeader('idempotency-key', outboundIdempotencyKeyForQuantitySync)
+      .matchHeader('idempotency-key', outboundIdempotencyKeyForQuantityReset)
       .reply(200, subscriptionUpdateFixtureResponse);
 
     const patchedStripeSubscriptionOutbound = await updateStripeSubscriptionQuantity({
       subscriptionId: subscriptionFixtureIdentifierOutbound,
-      quantity: 7,
-      options: { idempotencyKey: outboundIdempotencyKeyForQuantitySync },
+      quantity: STRIPE_SUBSCRIPTION_QUANTITY,
+      options: { idempotencyKey: outboundIdempotencyKeyForQuantityReset },
     });
 
     StripeSubscriptionApiResponseContractSchema.parse(patchedStripeSubscriptionOutbound);
     expect(patchedStripeSubscriptionOutbound.id).toBe(subscriptionRetrieveFixtureResponse.id);
+  });
+
+  test('updateStripeSubscriptionScheduleQuantity rewrites both phases of a waiting move down at one seat, no proration (change-flowdm-no-limits SB11, D30)', async () => {
+    const subscriptionIdentifier = subscriptionRetrieveFixtureResponse.id;
+    // A move down scheduled before release 1: both phases still bill the four seats it copied.
+    const oldQuantity = 4;
+    const currentPhase = {
+      start_date: 1_780_000_000,
+      end_date: 1_782_592_000,
+      trial_end: null,
+      items: [{ price: 'price_fixture_contract_plan_a', quantity: oldQuantity }],
+    };
+    const nextPhase = {
+      start_date: currentPhase.end_date,
+      end_date: 1_785_270_400,
+      trial_end: null,
+      items: [{ price: 'price_fixture_contract_plan_b', quantity: oldQuantity }],
+    };
+    const schedule = {
+      id: 'sub_sched_fixture_contract',
+      object: 'subscription_schedule',
+      end_behavior: 'release',
+      subscription: subscriptionIdentifier,
+      phases: [currentPhase, nextPhase],
+    };
+
+    nock(stripeOutboundApiHostname)
+      .get((path) => path.startsWith(`/v1/subscription_schedules/${schedule.id}`))
+      .matchHeader('authorization', /^Bearer /)
+      .reply(200, schedule);
+    nock(stripeOutboundApiHostname)
+      .post(`/v1/subscription_schedules/${schedule.id}`, (body) => {
+        assertStripeEncodedFormContainsExpectedFields({
+          stripeOutboundRequestBody: body,
+          expectedStripeFields: {
+            'phases[0][items][0][price]': 'price_fixture_contract_plan_a',
+            'phases[0][items][0][quantity]': String(STRIPE_SUBSCRIPTION_QUANTITY),
+            'phases[0][start_date]': String(currentPhase.start_date),
+            'phases[0][end_date]': String(currentPhase.end_date),
+            'phases[1][items][0][price]': 'price_fixture_contract_plan_b',
+            'phases[1][items][0][quantity]': String(STRIPE_SUBSCRIPTION_QUANTITY),
+            'phases[1][end_date]': String(nextPhase.end_date),
+            'phases[1][proration_behavior]': 'none',
+            // The current phase's change credits and charges nothing either.
+            proration_behavior: 'none',
+          },
+        });
+        return true;
+      })
+      .matchHeader('authorization', /^Bearer /)
+      .matchHeader('idempotency-key', `quantity-reset:${subscriptionIdentifier}:schedule-update`)
+      .reply(200, {
+        ...schedule,
+        phases: [currentPhase, nextPhase].map((phase) => ({
+          ...phase,
+          items: phase.items.map((item) => ({ ...item, quantity: STRIPE_SUBSCRIPTION_QUANTITY })),
+        })),
+      });
+
+    const updated = await updateStripeSubscriptionScheduleQuantity({
+      scheduleId: schedule.id,
+      quantity: STRIPE_SUBSCRIPTION_QUANTITY,
+      idempotencyKey: `quantity-reset:${subscriptionIdentifier}`,
+    });
+    expect(updated.id).toBe(schedule.id);
+    expect(updated.phases.flatMap((phase) => phase.items.map((item) => item.quantity))).toEqual([
+      STRIPE_SUBSCRIPTION_QUANTITY,
+      STRIPE_SUBSCRIPTION_QUANTITY,
+    ]);
+  });
+
+  test('updateStripeSubscriptionScheduleQuantity leaves out a phase that has ended: a move down that already took effect is rewritten from its current phase (change-flowdm-no-limits SB11, review fix)', async () => {
+    const subscriptionIdentifier = subscriptionRetrieveFixtureResponse.id;
+    // A move down that took effect before release 1: its schedule stays until the new-price phase
+    // ends, so `phases` still holds the ended phase first.
+    const oldQuantity = 4;
+    const endedPhase = {
+      start_date: 1_780_000_000,
+      end_date: 1_782_592_000,
+      trial_end: null,
+      items: [{ price: 'price_fixture_contract_plan_a', quantity: oldQuantity }],
+    };
+    const currentPhase = {
+      start_date: endedPhase.end_date,
+      end_date: 1_814_128_000,
+      trial_end: null,
+      items: [{ price: 'price_fixture_contract_plan_b', quantity: oldQuantity }],
+    };
+    const schedule = {
+      id: 'sub_sched_fixture_contract',
+      object: 'subscription_schedule',
+      end_behavior: 'release',
+      subscription: subscriptionIdentifier,
+      current_phase: { start_date: currentPhase.start_date, end_date: currentPhase.end_date },
+      phases: [endedPhase, currentPhase],
+    };
+    let sentFields: Record<string, string> = {};
+
+    nock(stripeOutboundApiHostname)
+      .get((path) => path.startsWith(`/v1/subscription_schedules/${schedule.id}`))
+      .reply(200, schedule);
+    nock(stripeOutboundApiHostname)
+      .post(`/v1/subscription_schedules/${schedule.id}`, (body) => {
+        sentFields = decodeStripeEncodedForm(body);
+        assertStripeEncodedFormContainsExpectedFields({
+          stripeOutboundRequestBody: body,
+          expectedStripeFields: {
+            'phases[0][items][0][price]': 'price_fixture_contract_plan_b',
+            'phases[0][items][0][quantity]': String(STRIPE_SUBSCRIPTION_QUANTITY),
+            'phases[0][start_date]': String(currentPhase.start_date),
+            'phases[0][end_date]': String(currentPhase.end_date),
+            proration_behavior: 'none',
+          },
+        });
+        return true;
+      })
+      .matchHeader(
+        'idempotency-key',
+        `quantity-reset:run:${subscriptionIdentifier}:schedule-update`,
+      )
+      .reply(200, {
+        ...schedule,
+        phases: [
+          endedPhase,
+          {
+            ...currentPhase,
+            items: [
+              { price: 'price_fixture_contract_plan_b', quantity: STRIPE_SUBSCRIPTION_QUANTITY },
+            ],
+          },
+        ],
+      });
+
+    await updateStripeSubscriptionScheduleQuantity({
+      scheduleId: schedule.id,
+      quantity: STRIPE_SUBSCRIPTION_QUANTITY,
+      idempotencyKey: `quantity-reset:run:${subscriptionIdentifier}`,
+    });
+    // The ended phase is not sent: one phase only, the current one.
+    expect(Object.keys(sentFields).filter((key) => key.startsWith('phases[1]'))).toEqual([]);
+  });
+
+  test('scheduleStripeSubscriptionPriceChange on a schedule whose first phase has ended keeps the current phase, not the ended one (BL5, review fix)', async () => {
+    const subscriptionIdentifier = subscriptionRetrieveFixtureResponse.id;
+    // A second move down after the first took effect: the schedule still lists the ended phase.
+    const endedPhase = {
+      start_date: 1_780_000_000,
+      end_date: 1_782_592_000,
+      trial_end: null,
+      items: [{ price: 'price_fixture_contract_plan_a', quantity: 1 }],
+    };
+    const currentPhase = {
+      start_date: endedPhase.end_date,
+      end_date: 1_785_270_400,
+      trial_end: null,
+      items: [{ price: 'price_fixture_contract_plan_b', quantity: 1 }],
+    };
+    const schedule = {
+      id: 'sub_sched_fixture_contract',
+      object: 'subscription_schedule',
+      end_behavior: 'release',
+      subscription: subscriptionIdentifier,
+      current_phase: { start_date: currentPhase.start_date, end_date: currentPhase.end_date },
+      phases: [endedPhase, currentPhase],
+    };
+    let sentFields: Record<string, string> = {};
+
+    nock(stripeOutboundApiHostname)
+      .get((path) => path.startsWith(`/v1/subscriptions/${subscriptionIdentifier}`))
+      .reply(200, { ...subscriptionRetrieveFixtureResponse, schedule: schedule.id });
+    nock(stripeOutboundApiHostname)
+      .get((path) => path.startsWith(`/v1/subscription_schedules/${schedule.id}`))
+      .reply(200, schedule);
+    nock(stripeOutboundApiHostname)
+      .post(`/v1/subscription_schedules/${schedule.id}`, (body) => {
+        sentFields = decodeStripeEncodedForm(body);
+        assertStripeEncodedFormContainsExpectedFields({
+          stripeOutboundRequestBody: body,
+          expectedStripeFields: {
+            'phases[0][items][0][price]': 'price_fixture_contract_plan_b',
+            'phases[0][start_date]': String(currentPhase.start_date),
+            'phases[0][end_date]': String(currentPhase.end_date),
+            'phases[1][items][0][price]': 'price_fixture_contract_plan_c',
+            'phases[1][items][0][quantity]': String(STRIPE_SUBSCRIPTION_QUANTITY),
+          },
+        });
+        return true;
+      })
+      .matchHeader('idempotency-key', 'idem-contract-second-move-down:schedule-update')
+      .reply(200, schedule);
+
+    await scheduleStripeSubscriptionPriceChange({
+      subscriptionId: subscriptionIdentifier,
+      priceId: 'price_fixture_contract_plan_c',
+      quantity: STRIPE_SUBSCRIPTION_QUANTITY,
+      idempotencyKey: 'idem-contract-second-move-down',
+    });
+    // Two phases sent: the current one and the new price — the ended phase is left out.
+    expect(Object.keys(sentFields).filter((key) => key.startsWith('phases[2]'))).toEqual([]);
   });
 
   test('cancelStripeSubscription with cancel-at-period-end issues POST cancellation flags', async () => {

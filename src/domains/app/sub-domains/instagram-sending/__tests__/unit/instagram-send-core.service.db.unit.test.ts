@@ -85,7 +85,6 @@ describe('InstagramSendCoreService (database)', () => {
   let sisterAccount: TestAccount;
   let run: TestRun;
   let pace: MetaUsageDecision;
-  let monthLimit: number | null;
   let recorded: ChannelMessageResultInput[];
   let breaks: Array<{ kind: string; input: unknown }>;
   let enqueued: Array<{ lane: string; turnNumber: number; delayMilliseconds?: number | undefined }>;
@@ -176,7 +175,7 @@ describe('InstagramSendCoreService (database)', () => {
     return new InstagramSendCoreService({
       laneService,
       messageService,
-      gateService: new InstagramSendGateService({ laneService, redis: null }),
+      gateService: new InstagramSendGateService({ redis: null }),
       accessService: {
         readSendAccess: async ({ channelAccountPublicId }) =>
           accessOf(channelAccountPublicId === sisterAccount.public_id ? sisterAccount : account),
@@ -188,7 +187,6 @@ describe('InstagramSendCoreService (database)', () => {
         forgetAttachment: async () => true,
       },
       sendingStateService: sendingState,
-      readMonthLimit: async () => monthLimit,
       breakPort,
       laneRules: { slow: rulesOf('slow'), reply: rulesOf('reply'), fast: rulesOf('fast') },
       producers: {
@@ -305,7 +303,6 @@ describe('InstagramSendCoreService (database)', () => {
       contactId: contact.id,
     });
     pace = { pace: 'normal', waitUntil: null };
-    monthLimit = 1000;
     recorded = [];
     breaks = [];
     enqueued = [];
@@ -436,7 +433,7 @@ describe('InstagramSendCoreService (database)', () => {
         }),
       ),
     );
-    const gate = new InstagramSendGateService({ laneService, redis: null });
+    const gate = new InstagramSendGateService({ redis: null });
     const claims = await Promise.all(
       [first!, second!].map((message) =>
         gate.claimSend({
@@ -451,7 +448,6 @@ describe('InstagramSendCoreService (database)', () => {
           countGroup: 'fast',
           hourLimit: 1,
           personHourLimit: null,
-          monthLimit: null,
         }),
       ),
     );
@@ -462,54 +458,18 @@ describe('InstagramSendCoreService (database)', () => {
     expect(await minuteCount()).toBe(1);
   });
 
-  it('stops at the month limit: the claim refuses, every account takes plan_limit, the reply lane goes on (SN8, P3)', async () => {
-    monthLimit = 5;
-    await setMonthCount({ organizationId: organization.id, count: 5 });
+  it('never stops on the month: a DM far over the old limit goes, counted, and no account takes a plan stop (change-flowdm-no-limits IS1, IS2)', async () => {
+    await setMonthCount({ organizationId: organization.id, count: 5000 });
     await waitingOpeningMessage();
-    const meta = metaAnswers(200, { message_id: 'mid.never' });
+    const meta = metaAnswers(200, { message_id: 'mid.over' });
     await turn('slow');
-    expect(meta.isDone()).toBe(false);
-    const [kept] = await readInstagramOutgoingMessages(organization.id);
-    expect(kept?.status).toBe('waiting');
+    expect(meta.isDone()).toBe(true);
+    expect((await readInstagramOutgoingMessages(organization.id))[0]?.status).toBe('sent');
+    expect(await monthUsed()).toBe(5001);
     const accounts = await operatorQuery<{ plan_stop_reason: string | null }[]>`
       SELECT plan_stop_reason FROM app.channel_accounts WHERE organization_id = ${organization.id}`;
-    expect(accounts.map((row) => row.plan_stop_reason)).toEqual(['plan_limit', 'plan_limit']);
-    expect(await laneRow(account, 'slow')).toMatchObject({ state: 'stopped' });
-    expect((await readStopRows(account.channel_account_id)).map((row) => row.reason)).toContain(
-      'plan_limit',
-    );
-    // The reply lane is not held by plan_limit (D62): its public reply still goes.
-    await insertInstagramOutgoingMessage({
-      run,
-      channelAccountId: account.channel_account_id,
-      message_type: 'public_reply',
-      message_number: null,
-      lane: 'reply',
-      channel: 'comment_reply',
-      is_counted_as_direct_message: false,
-      status: 'waiting',
-      reason: null,
-    });
-    nock(META_GRAPH_BASE_URL)
-      .post(/\/v27\.0\/\d+\/messages/)
-      .query(true)
-      .reply(200, { message_id: 'mid.reply' });
-    await turn('reply');
-    const statuses = (await readInstagramOutgoingMessages(organization.id)).map(
-      (row) => row.status,
-    );
-    expect(statuses).toEqual(['waiting', 'sent']);
-  });
-
-  it('starts the plan stop with the DM that fills the month (SN8)', async () => {
-    monthLimit = 1;
-    await waitingOpeningMessage();
-    metaAnswers(200, { message_id: 'mid.last' });
-    await turn('slow');
-    expect((await readInstagramOutgoingMessages(organization.id))[0]?.status).toBe('sent');
-    const [row] = await operatorQuery<{ plan_stop_reason: string | null }[]>`
-      SELECT plan_stop_reason FROM app.channel_accounts WHERE id = ${account.channel_account_id}`;
-    expect(row?.plan_stop_reason).toBe('plan_limit');
+    expect(accounts.map((row) => row.plan_stop_reason)).toEqual([null, null]);
+    expect(await laneRow(account, 'slow')).not.toMatchObject({ state: 'stopped' });
   });
 
   it('saves an unclear answer as unknown and never sends it again (AC-17.9, D17)', async () => {

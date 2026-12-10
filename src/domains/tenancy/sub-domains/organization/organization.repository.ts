@@ -141,9 +141,8 @@ export class OrganizationRepository {
    * @remarks
    * Same FORCE RLS rationale as {@link OrganizationRepository.resolveUserPublicIdByInternalId},
    * which this replaces wherever a caller holds a whole set of ids. The single-id version is
-   * still correct for a single id; the problem is calling it in a loop, which
-   * `MembershipService` did once per suspended member while fitting an organization to a
-   * downgraded seat ceiling — an unbounded count, one round trip each.
+   * still correct for a single id; the problem is calling it in a loop over a set of unbounded
+   * size — one round trip each.
    *
    * `auth.resolve_user_public_ids_by_ids` is the batch sibling and carries the identical
    * `deleted_at IS NULL` predicate, so an id with no active user is simply absent from the

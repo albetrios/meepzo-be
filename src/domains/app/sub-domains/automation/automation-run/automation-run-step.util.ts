@@ -114,25 +114,6 @@ export function pickWordingNumber({
   return others[drawInteger(others.length)] ?? 1;
 }
 
-/** The upload public ids a list message sends (content by reference, AU35). */
-export function uploadPublicIdsOf(message: AutomationMessage): string[] {
-  switch (message.kind) {
-    case 'text':
-      return message.image_upload_id === undefined ? [] : [message.image_upload_id];
-    case 'image':
-    case 'audio':
-    case 'file':
-      return [message.upload_id];
-    case 'cards':
-      return message.cards.flatMap((card) =>
-        card.image_upload_id === undefined ? [] : [card.image_upload_id],
-      );
-    case 'quick_replies':
-    case 'post':
-      return [];
-  }
-}
-
 /** Whether she messaged first for this way to start — only these get a nudge (D30). */
 export function isSheMessagedFirst(triggerType: AutomationTriggerType): boolean {
   return AUTOMATION_SHE_MESSAGED_FIRST_TRIGGER_TYPES.includes(triggerType);

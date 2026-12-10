@@ -28,6 +28,11 @@ export interface AutomationRunVersionNumbers {
   phone_answered_ask?: number;
   /** The chain number of the tag event that started the run (3.B), so its own tags go one further. */
   tag_chain?: number;
+  /**
+   * The version drawn for each list message with two or more versions, by its message number
+   * (`{ "2": 3 }` — feat-automation-messages AM7); a message not listed sends version 1.
+   */
+  messages?: Record<string, number>;
 }
 
 /**

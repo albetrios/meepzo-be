@@ -292,7 +292,7 @@ export const AUTOMATION_STARTER_QUESTION_MAX_LENGTH = 80;
 /** The largest `steps` object, in bytes of its JSON text (`AUTOMATION_STEPS_MAX_BYTES`, 64 KB). */
 export const AUTOMATION_STEPS_MAX_BYTES = 65_536;
 
-/** The most versions of the hello or the follow ask (`MESSAGE_VERSIONS_MAX`). */
+/** The most versions of the hello, the follow ask or a list message (`MESSAGE_VERSIONS_MAX`, AM4). */
 export const AUTOMATION_MESSAGE_VERSIONS_MAX_COUNT = 3;
 
 /** The longest text that carries buttons — Meta's button template (`BUTTON_TEXT_MAX_CHARS`). */

@@ -52,7 +52,16 @@ import {
   type UpdateAutomationInput,
 } from './automation.dto.js';
 import { effectiveAutomationKeywordMatch } from './automation-run/automation-run-matching.util.js';
-import type { AutomationMessage, AutomationSteps } from './automation-steps.dto.js';
+import type {
+  AutomationMessage,
+  AutomationMessageVersion,
+  AutomationSteps,
+} from './automation-steps.dto.js';
+import {
+  hasMessageBody,
+  messageVersionCount,
+  messageVersionOf,
+} from './automation-message-version.util.js';
 import { cleanAutomationTags, withAutomationTagsWhen } from './automation-tags.util.js';
 import type {
   AutomationCreateChanges,
@@ -719,6 +728,56 @@ export function listAutomationMessageProblems({
   if (message.wait_minutes > AUTOMATION_MESSAGE_WAIT_MAX_MINUTES) {
     problems.push(problem({ field: `${path}.wait_minutes`, reason: 'wait_too_long' }));
   }
+  if (message.versions === undefined) {
+    const version = messageVersionOf({ message, versionNumber: 1 });
+    if (version === null) {
+      problems.push(
+        problem({ field: `${path}.${MESSAGE_BODY_FIELD[message.kind]}`, reason: 'missing' }),
+      );
+    } else {
+      problems.push(...listMessageBodyProblems({ version, path }));
+    }
+    return problems;
+  }
+  // feat-automation-messages AM8, M-D18: versions replace the body; each is checked as its kind.
+  if (hasMessageBody(message)) {
+    problems.push(problem({ field: path, reason: 'versions_and_body' }));
+  }
+  if (
+    message.versions.length === 0 ||
+    message.versions.length > AUTOMATION_MESSAGE_VERSIONS_MAX_COUNT
+  ) {
+    problems.push(problem({ field: `${path}.versions`, reason: 'count' }));
+  }
+  message.versions.forEach((_body, index) => {
+    const version = messageVersionOf({ message, versionNumber: index + 1 });
+    if (version !== null) {
+      problems.push(...listMessageBodyProblems({ version, path: `${path}.versions.${index}` }));
+    }
+  });
+  return problems;
+}
+
+/** The field a message without its body is missing, by kind (the go-live `missing` problem). */
+const MESSAGE_BODY_FIELD: Readonly<Record<AutomationMessage['kind'], string>> = {
+  text: 'text',
+  quick_replies: 'text',
+  cards: 'cards',
+  image: 'upload_id',
+  audio: 'upload_id',
+  file: 'upload_id',
+  post: 'media_id',
+};
+
+/** One body's own checks — lengths, counts, links — with `path` the body's path. */
+function listMessageBodyProblems({
+  version: message,
+  path,
+}: {
+  version: AutomationMessageVersion;
+  path: string;
+}): AutomationProblem[] {
+  const problems: AutomationProblem[] = [];
   switch (message.kind) {
     case 'text': {
       const buttons = message.buttons ?? [];
@@ -935,7 +994,8 @@ export function listAutomationProFeatures(fields: AutomationWritableFields): Cha
   }
   const hasSecondVersion =
     (fields.steps.hello?.on === true && fields.steps.hello.versions.length > 1) ||
-    (fields.steps.follow?.on === true && fields.steps.follow.versions.length > 1);
+    (fields.steps.follow?.on === true && fields.steps.follow.versions.length > 1) ||
+    (fields.steps.messages ?? []).some((message) => messageVersionCount(message) > 1);
   if (hasSecondVersion) features.push('message_versions');
   return features;
 }
@@ -972,22 +1032,34 @@ export function listAutomationUploads(
 ): { field: string; uploadPublicId: string }[] {
   const uploads: { field: string; uploadPublicId: string }[] = [];
   (steps.messages ?? []).forEach((message, index) => {
-    const path = `steps.messages.${index}`;
-    if (message.kind === 'text' && message.image_upload_id !== undefined) {
-      uploads.push({ field: `${path}.image_upload_id`, uploadPublicId: message.image_upload_id });
-    }
-    if (message.kind === 'image' || message.kind === 'audio' || message.kind === 'file') {
-      uploads.push({ field: `${path}.upload_id`, uploadPublicId: message.upload_id });
-    }
-    if (message.kind === 'cards') {
-      message.cards.forEach((card, cardIndex) => {
-        if (card.image_upload_id !== undefined) {
-          uploads.push({
-            field: `${path}.cards.${cardIndex}.image_upload_id`,
-            uploadPublicId: card.image_upload_id,
-          });
-        }
-      });
+    const messagePath = `steps.messages.${index}`;
+    // Every version's files (feat-automation-messages AM8), each at its own path.
+    const bodies =
+      message.versions === undefined
+        ? [{ path: messagePath, versionNumber: 1 }]
+        : message.versions.map((_body, versionIndex) => ({
+            path: `${messagePath}.versions.${versionIndex}`,
+            versionNumber: versionIndex + 1,
+          }));
+    for (const { path, versionNumber } of bodies) {
+      const version = messageVersionOf({ message, versionNumber });
+      if (version === null) continue;
+      if (version.kind === 'text' && version.image_upload_id !== undefined) {
+        uploads.push({ field: `${path}.image_upload_id`, uploadPublicId: version.image_upload_id });
+      }
+      if (version.kind === 'image' || version.kind === 'audio' || version.kind === 'file') {
+        uploads.push({ field: `${path}.upload_id`, uploadPublicId: version.upload_id });
+      }
+      if (version.kind === 'cards') {
+        version.cards.forEach((card, cardIndex) => {
+          if (card.image_upload_id !== undefined) {
+            uploads.push({
+              field: `${path}.cards.${cardIndex}.image_upload_id`,
+              uploadPublicId: card.image_upload_id,
+            });
+          }
+        });
+      }
     }
   });
   return uploads;

@@ -567,6 +567,71 @@ describe('automation validator (feat-instagram-dm-sending § 4.A)', () => {
     expect(listAutomationUploads(fields.steps)).toHaveLength(1);
   });
 
+  describe('message versions (feat-automation-messages AM4, AM7, M-D18)', () => {
+    const withMessages = (messages: NonNullable<AutomationSteps['messages']>) =>
+      completeFields({ steps: { ...completeFields().steps, messages } });
+
+    it('passes a message with 3 complete versions and names the PRO part', () => {
+      const fields = withMessages([
+        {
+          kind: 'text',
+          wait_minutes: 0,
+          versions: [{ text: 'One' }, { text: 'Two' }, { text: 'Three' }],
+        },
+      ]);
+      expect(problemsOf(fields)).toEqual([]);
+      expect(listAutomationProFeatures(fields)).toContain('message_versions');
+    });
+
+    it('one version is not a PRO part', () => {
+      const fields = withMessages([{ kind: 'text', wait_minutes: 0, versions: [{ text: 'One' }] }]);
+      expect(listAutomationProFeatures(fields)).not.toContain('message_versions');
+    });
+
+    it('refuses versions beside a body, 0 or 4 versions, and checks each version at its own path', () => {
+      expect(
+        problemsOf(
+          withMessages([
+            { kind: 'text', wait_minutes: 0, text: 'Hi', versions: [{ text: 'One' }] },
+          ]),
+        ),
+      ).toContain('steps.messages.0: versions_and_body');
+      expect(problemsOf(withMessages([{ kind: 'text', wait_minutes: 0, versions: [] }]))).toContain(
+        'steps.messages.0.versions: count',
+      );
+      expect(
+        problemsOf(
+          withMessages([
+            { kind: 'text', wait_minutes: 0, versions: Array(4).fill({ text: 'One' }) },
+          ]),
+        ),
+      ).toContain('steps.messages.0.versions: count');
+      expect(
+        problemsOf(
+          withMessages([
+            { kind: 'quick_replies', wait_minutes: 0, versions: [{ text: 'Pick', replies: [] }] },
+          ]),
+        ).some((problem) => problem.startsWith('steps.messages.0.versions.0.')),
+      ).toBe(true);
+    });
+
+    it("lists every version's file at its own path", () => {
+      const first = generatePublicId('upload');
+      const second = generatePublicId('upload');
+      const fields = withMessages([
+        {
+          kind: 'image',
+          wait_minutes: 0,
+          versions: [{ upload_id: first }, { upload_id: second }],
+        },
+      ]);
+      expect(listAutomationUploads(fields.steps).map((upload) => upload.uploadPublicId)).toEqual([
+        first,
+        second,
+      ]);
+    });
+  });
+
   it('a free ref code keeps its base and adds a tail within 64 characters (AU15)', () => {
     const code = generateAutomationRefCode('x'.repeat(64));
     expect(code).toMatch(/^x{59}-[A-Za-z0-9]{4}$/);

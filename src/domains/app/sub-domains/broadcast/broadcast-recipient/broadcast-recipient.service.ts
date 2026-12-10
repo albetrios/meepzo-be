@@ -7,7 +7,7 @@ import type {
   ChannelSendingPorts,
 } from '@/domains/app/app.channel-ports.js';
 import type { ChannelAccountChannel } from '@/domains/app/sub-domains/channel-account/channel-account.constants.js';
-import { uploadPublicIdsOf } from '@/domains/app/sub-domains/automation/automation-run/automation-run-step.util.js';
+import { uploadPublicIdsOf } from '@/domains/app/sub-domains/automation/automation-message-version.util.js';
 import { resolveBroadcastAutomationsOrCancel } from '@/domains/app/sub-domains/broadcast/broadcast-automation-check.service.js';
 import { BROADCAST_ACTIVE_STATUSES } from '@/domains/app/sub-domains/broadcast/broadcast.constants.js';
 import { BroadcastRepository } from '@/domains/app/sub-domains/broadcast/broadcast.repository.js';
@@ -128,7 +128,10 @@ export class BroadcastRecipientService {
       messageKind: message.kind,
       content: {
         stepPath: broadcastMessageStepPath(messageNumber),
-        uploadPublicIds: uploadPublicIdsOf(message),
+        uploadPublicIds: uploadPublicIdsOf({
+          message,
+          versionNumber: recipient.version_number ?? 1,
+        }),
       },
       notBefore:
         message.wait_minutes > 0 ? new Date(now.getTime() + message.wait_minutes * 60_000) : null,

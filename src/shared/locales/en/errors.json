@@ -381,6 +381,7 @@
     "trigger_tag_in_tags": "An automation cannot add the tag that starts it.",
     "wait_too_long": "A wait can be at most 23 hours.",
     "card_needs_more": "A card needs a picture, a line, a link or a button besides its title.",
+    "versions_and_body": "Use versions or one message here, not both.",
     "comment_needs_hello": "Turn on \"Say hello first\". Instagram allows one message until they answer.",
     "reply_lines_too_few": "Add at least {{min}} reply lines, so replies don't repeat.",
     "account_not_connected": "Reconnect the account first.",

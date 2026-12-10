@@ -1,4 +1,6 @@
 import i18next from 'i18next';
+import type { AutomationMessage } from '@/domains/app/sub-domains/automation/automation-steps.dto.js';
+import { messageVersionOf } from '@/domains/app/sub-domains/automation/automation-message-version.util.js';
 import { env } from '@/shared/config/env.config.js';
 import {
   type OrganizationPrincipalDatabaseScope,
@@ -137,6 +139,19 @@ function skipOf(reason: InstagramOutgoingMessageReason): InstagramSendCompositio
   return { kind: 'skip', reason };
 }
 
+/** Whether the row's version of a list message shares the account's newest post (AS4). */
+function isNewestPost({
+  message,
+  versionNumber,
+}: {
+  message: AutomationMessage | undefined;
+  versionNumber: number | null;
+}): boolean {
+  if (message === undefined) return false;
+  const version = messageVersionOf({ message, versionNumber: versionNumber ?? 1 });
+  return version?.kind === 'post' && version.media_id === 'newest';
+}
+
 /**
  * The Meta call of a run's DM — a private reply to her comment or a direct message — composed from
  * the automation, her and the account read at the last moment (feat-instagram-dm-sending routes-final
@@ -201,8 +216,7 @@ export class InstagramSendComposeService {
         const listMessage = automation?.steps.messages?.[(message.message_number ?? 1) - 1];
         const newestMediaId =
           message.message_type === 'message' &&
-          listMessage?.kind === 'post' &&
-          listMessage.media_id === 'newest'
+          isNewestPost({ message: listMessage, versionNumber: message.version_number })
             ? await new InstagramMediaRepository().findNewestInstagramMediaId({
                 ...key,
                 channelAccountId: message.channel_account_id,
@@ -301,13 +315,15 @@ export class InstagramSendComposeService {
           channelAccountId: message.channel_account_id,
         });
         const listMessage = broadcast?.messages[(message.message_number ?? 1) - 1];
-        const newestMediaId =
-          listMessage?.kind === 'post' && listMessage.media_id === 'newest'
-            ? await new InstagramMediaRepository().findNewestInstagramMediaId({
-                ...key,
-                channelAccountId: message.channel_account_id,
-              })
-            : null;
+        const newestMediaId = isNewestPost({
+          message: listMessage,
+          versionNumber: message.version_number,
+        })
+          ? await new InstagramMediaRepository().findNewestInstagramMediaId({
+              ...key,
+              channelAccountId: message.channel_account_id,
+            })
+          : null;
         return { broadcast, contact, accountUsername, newestMediaId };
       },
     });

@@ -1,7 +1,8 @@
 import type {
-  AutomationMessage,
+  AutomationMessageVersion,
   AutomationSteps,
 } from '@/domains/app/sub-domains/automation/automation-steps.dto.js';
+import { messageVersionOf } from '@/domains/app/sub-domains/automation/automation-message-version.util.js';
 import { AUTOMATION_MESSAGE_KEYS } from '@/domains/app/sub-domains/automation/automation-run/automation-run.constants.js';
 import {
   AUTOMATION_BUTTON_TEXT_MAX_LENGTH,
@@ -246,8 +247,14 @@ export function composeInstagramMessage(input: InstagramComposeInput): Instagram
     case 'broadcast': {
       // A broadcast's messages are the automation's message-list shape (BC8): the caller passes
       // them as `steps.messages` (ROUTE row R45).
-      const listMessage = steps.messages?.[indexOf(message.message_number)];
-      if (listMessage === undefined) return { kind: 'skip', reason: 'cancelled_by_owner' };
+      const stepMessage = steps.messages?.[indexOf(message.message_number)];
+      if (stepMessage === undefined) return { kind: 'skip', reason: 'cancelled_by_owner' };
+      // The row's version (feat-automation-messages AS4); one a live edit removed is skipped.
+      const listMessage = messageVersionOf({
+        message: stepMessage,
+        versionNumber: message.version_number ?? 1,
+      });
+      if (listMessage === null) return { kind: 'skip', reason: 'cancelled_by_owner' };
       return composeListMessage({ input, listMessage, fill });
     }
     default:
@@ -276,14 +283,14 @@ function composeQuestionMessage({
   return question(input.translate(defaultKey));
 }
 
-/** One message of the list by its row's kind (plan §18.5; a text's picture is its `image` row). */
+/** One version of a list message by its row's kind (plan §18.5; a text's picture is its `image` row). */
 function composeListMessage({
   input,
   listMessage,
   fill,
 }: {
   input: InstagramComposeInput;
-  listMessage: AutomationMessage;
+  listMessage: AutomationMessageVersion;
   fill: FillText;
 }): InstagramComposedMessage {
   const kind = input.message.message_kind;

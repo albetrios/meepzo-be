@@ -96,45 +96,69 @@ const cardSchema = z
   })
   .strict();
 
+/**
+ * Each kind's body — what one version of a message holds (feat-automation-messages AM4): the text
+ * and its picture and buttons, the file, the cards, the quick replies or the post.
+ */
+const textBodySchema = z
+  .object({
+    text: stepTextSchema,
+    image_upload_id: uploadPublicIdSchema.optional(),
+    buttons: z.array(linkButtonSchema).optional(),
+  })
+  .strict();
+const fileBodySchema = z.object({ upload_id: uploadPublicIdSchema }).strict();
+const cardsBodySchema = z.object({ cards: z.array(cardSchema) }).strict();
+const quickRepliesBodySchema = z
+  .object({ text: stepTextSchema, replies: z.array(stepTextSchema) })
+  .strict();
+const postBodySchema = z
+  .object({ media_id: z.union([z.literal('newest'), z.string().regex(INSTAGRAM_ID_REGEX)]) })
+  .strict();
+
+/**
+ * One message of its kind: its wait, its condition, and either one body (the body's fields on the
+ * message) or `versions` — 1 to 3 bodies of the same kind, one drawn per run (AM4, M-D18). Every
+ * body field is optional at save (a draft, D28); go-live asks for exactly one of the two.
+ */
+function messageOfKind<Kind extends string, Body extends z.ZodRawShape>({
+  kind,
+  body,
+}: {
+  kind: Kind;
+  body: z.ZodObject<Body>;
+}) {
+  return z
+    .object({
+      kind: z.literal(kind),
+      ...messageCommonShape,
+      ...body.partial().shape,
+      versions: z.array(body).optional(),
+    })
+    .strict();
+}
+
 /** One message of `steps.messages[]`, by its kind (plan §18.5). */
 export const automationMessageSchema = z.discriminatedUnion('kind', [
-  z
-    .object({
-      kind: z.literal('text'),
-      ...messageCommonShape,
-      text: stepTextSchema,
-      image_upload_id: uploadPublicIdSchema.optional(),
-      buttons: z.array(linkButtonSchema).optional(),
-    })
-    .strict(),
-  z
-    .object({ kind: z.literal('image'), ...messageCommonShape, upload_id: uploadPublicIdSchema })
-    .strict(),
-  z
-    .object({ kind: z.literal('cards'), ...messageCommonShape, cards: z.array(cardSchema) })
-    .strict(),
-  z
-    .object({
-      kind: z.literal('quick_replies'),
-      ...messageCommonShape,
-      text: stepTextSchema,
-      replies: z.array(stepTextSchema),
-    })
-    .strict(),
-  z
-    .object({ kind: z.literal('audio'), ...messageCommonShape, upload_id: uploadPublicIdSchema })
-    .strict(),
-  z
-    .object({ kind: z.literal('file'), ...messageCommonShape, upload_id: uploadPublicIdSchema })
-    .strict(),
-  z
-    .object({
-      kind: z.literal('post'),
-      ...messageCommonShape,
-      media_id: z.union([z.literal('newest'), z.string().regex(INSTAGRAM_ID_REGEX)]),
-    })
-    .strict(),
+  messageOfKind({ kind: 'text', body: textBodySchema }),
+  messageOfKind({ kind: 'image', body: fileBodySchema }),
+  messageOfKind({ kind: 'cards', body: cardsBodySchema }),
+  messageOfKind({ kind: 'quick_replies', body: quickRepliesBodySchema }),
+  messageOfKind({ kind: 'audio', body: fileBodySchema }),
+  messageOfKind({ kind: 'file', body: fileBodySchema }),
+  messageOfKind({ kind: 'post', body: postBodySchema }),
 ]);
+
+/**
+ * One message with one body in place — the version a run drew, or the message's own body (AM7,
+ * AS4): what the checks, the uploads and the composer read.
+ */
+export type AutomationMessageVersion =
+  | ({ kind: 'text' } & z.infer<typeof textBodySchema>)
+  | ({ kind: 'image' | 'audio' | 'file' } & z.infer<typeof fileBodySchema>)
+  | ({ kind: 'cards' } & z.infer<typeof cardsBodySchema>)
+  | ({ kind: 'quick_replies' } & z.infer<typeof quickRepliesBodySchema>)
+  | ({ kind: 'post' } & z.infer<typeof postBodySchema>);
 
 /**
  * `steps` — the automation's one object of what it sends (AU8). Every part optional (a draft, D28);

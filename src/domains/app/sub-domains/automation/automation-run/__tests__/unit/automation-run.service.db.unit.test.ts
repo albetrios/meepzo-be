@@ -1170,6 +1170,27 @@ describe('AutomationRunService (database, recording sending port)', () => {
     expect(await countsOf(automation.id)).toEqual(counts);
   });
 
+  it('draws one version per list message with versions, keeps it on the run and saves it on the row (feat-automation-messages AM7, AS4)', async () => {
+    const automation = await liveAutomation({
+      steps: stepsWith({
+        messages: [
+          { kind: 'text', wait_minutes: 0, text: 'Plain' },
+          { kind: 'text', wait_minutes: 0, versions: [{ text: 'A' }, { text: 'B' }] },
+        ],
+      }),
+    });
+    draws.push(1);
+    await comment();
+    const [run] = await readRunRows(organization.id);
+    // Message 1 has one body: no draw. The hello has one version: no draw.
+    expect(run?.version_numbers).toMatchObject({ hello: 1, messages: { '2': 2 } });
+    await report('hello', 'sent');
+    await tap(run!.public_id, automation.public_id);
+    await report('messages', 'sent');
+    expect(port.steps()).toContain('messages#2');
+    expect(port.last('messages')).toMatchObject({ messageNumber: 2, versionNumber: 2 });
+  });
+
   it('the once key: a second comment on the same post is ignored once_per_post, open or done (AU22)', async () => {
     await liveAutomation({ keywords: ['guide'] });
     await comment();

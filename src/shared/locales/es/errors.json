@@ -381,6 +381,7 @@
     "trigger_tag_in_tags": "Una automatización no puede añadir la etiqueta que la inicia.",
     "wait_too_long": "Una espera puede durar como máximo 23 horas.",
     "card_needs_more": "Una tarjeta necesita una imagen, una línea, un enlace o un botón además del título.",
+    "versions_and_body": "Usa versiones o un solo mensaje aquí, no ambos.",
     "comment_needs_hello": "Activa \"Saluda primero\". Instagram permite un solo mensaje hasta que respondan.",
     "reply_lines_too_few": "Añade al menos {{min}} respuestas para que no se repitan.",
     "account_not_connected": "Vuelve a conectar la cuenta primero.",

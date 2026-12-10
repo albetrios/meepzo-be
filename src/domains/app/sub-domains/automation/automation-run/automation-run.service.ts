@@ -122,8 +122,11 @@ import {
   pickWordingNumber,
   questionStepOf,
   tagsOf,
-  uploadPublicIdsOf,
 } from './automation-run-step.util.js';
+import {
+  messageVersionCount,
+  uploadPublicIdsOf,
+} from '@/domains/app/sub-domains/automation/automation-message-version.util.js';
 import type {
   AutomationButtonClickInput,
   AutomationTapKind,
@@ -2601,7 +2604,7 @@ export class AutomationRunService {
     return { kind: 'free', isReplacement: true };
   }
 
-  /** The hello and follow versions of a new run, at random (PRO only beyond 1 — AU27). */
+  /** The hello, follow and list-message versions of a new run, at random (PRO only beyond 1 — AU27, AM7). */
   private pickVersions({
     unit,
     automation,
@@ -2628,6 +2631,19 @@ export class AutomationRunService {
         drawInteger: this.drawInteger,
       });
     }
+    // One draw per list message with two or more versions (feat-automation-messages AM7, M-D6),
+    // keyed by its message number; the pick is stored only, never counted per version (M-D15).
+    const messages: Record<string, number> = {};
+    messagesOf(automation.steps).forEach((message, index) => {
+      const count = messageVersionCount(message);
+      if (count < 2) return;
+      messages[String(index + 1)] = pickVersionNumber({
+        count,
+        entitlement: unit.entitlement,
+        drawInteger: this.drawInteger,
+      });
+    });
+    if (Object.keys(messages).length > 0) versionNumbers.messages = messages;
     return versionNumbers;
   }
 
@@ -2715,6 +2731,8 @@ export class AutomationRunService {
     const messageNumber = (run.last_message_number ?? 0) + 1;
     const message = messagesOf(automation.steps)[messageNumber - 1];
     if (message === undefined) return false;
+    // The version drawn at the run's start (AM7); a message with one body is always version 1.
+    const versionNumber = run.version_numbers.messages?.[String(messageNumber)] ?? 1;
     await this.saveBlockingMessage({
       unit,
       run,
@@ -2724,8 +2742,9 @@ export class AutomationRunService {
         step: 'messages',
         messageNumber,
         messageKind: message.kind,
+        versionNumber,
         stepPath: `steps.messages.${messageNumber - 1}`,
-        uploadPublicIds: uploadPublicIdsOf(message),
+        uploadPublicIds: uploadPublicIdsOf({ message, versionNumber }),
         notBefore:
           message.wait_minutes > 0
             ? new Date(unit.now.getTime() + message.wait_minutes * 60_000)

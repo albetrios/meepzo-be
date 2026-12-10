@@ -37,6 +37,7 @@ const steps: AutomationSteps = {
     },
     { kind: 'image', wait_minutes: 0, upload_id: 'upl_aaaaaaaaaaaaaaaaaaaaa' },
     { kind: 'post', wait_minutes: 0, media_id: 'newest' },
+    { kind: 'text', wait_minutes: 0, versions: [{ text: 'First take' }, { text: 'Second take' }] },
   ],
 };
 
@@ -231,6 +232,19 @@ describe('composeInstagramMessage', () => {
   it('skips a message whose step is gone from the automation (a live edit raced the claim)', () => {
     expect(compose({ version_number: 3 })).toEqual({ kind: 'skip', reason: 'cancelled_by_owner' });
     expect(compose({ message_type: 'message', message_number: 9 })).toEqual({
+      kind: 'skip',
+      reason: 'cancelled_by_owner',
+    });
+  });
+
+  it('sends the list message version drawn for the row, and skips a version a live edit removed (A3 AS4)', () => {
+    expect(
+      built(compose({ message_type: 'message', message_number: 4, version_number: 2 })),
+    ).toMatchObject({ text: 'Second take' });
+    expect(
+      built(compose({ message_type: 'message', message_number: 4, version_number: null })),
+    ).toMatchObject({ text: 'First take' });
+    expect(compose({ message_type: 'message', message_number: 4, version_number: 3 })).toEqual({
       kind: 'skip',
       reason: 'cancelled_by_owner',
     });

@@ -6,8 +6,8 @@ import {
   pickVersionNumber,
   pickWordingNumber,
   questionStepOf,
-  uploadPublicIdsOf,
 } from '@/domains/app/sub-domains/automation/automation-run/automation-run-step.util.js';
+import { uploadPublicIdsOf } from '@/domains/app/sub-domains/automation/automation-message-version.util.js';
 import {
   entitlementSnapshotOf,
   planFeaturesWithSwitches,
@@ -141,9 +141,27 @@ describe('the step parts (AU26, AU27)', () => {
   });
 
   it('a list message names its files by upload public id (content by reference)', () => {
-    expect(uploadPublicIdsOf({ kind: 'image', wait_minutes: 0, upload_id: 'upl_abc' })).toEqual([
-      'upl_abc',
-    ]);
-    expect(uploadPublicIdsOf({ kind: 'text', wait_minutes: 0, text: 'Hi' })).toEqual([]);
+    expect(
+      uploadPublicIdsOf({
+        message: { kind: 'image', wait_minutes: 0, upload_id: 'upl_abc' },
+        versionNumber: 1,
+      }),
+    ).toEqual(['upl_abc']);
+    expect(
+      uploadPublicIdsOf({
+        message: { kind: 'text', wait_minutes: 0, text: 'Hi' },
+        versionNumber: 1,
+      }),
+    ).toEqual([]);
+  });
+
+  it('a list message with versions names the files of the drawn version only (A3 M-D7)', () => {
+    const message = {
+      kind: 'image' as const,
+      wait_minutes: 0,
+      versions: [{ upload_id: 'upl_first' }, { upload_id: 'upl_second' }],
+    };
+    expect(uploadPublicIdsOf({ message, versionNumber: 2 })).toEqual(['upl_second']);
+    expect(uploadPublicIdsOf({ message, versionNumber: 3 })).toEqual([]);
   });
 });

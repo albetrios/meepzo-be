@@ -156,6 +156,7 @@ src/
     │   │   │   ├── automation-count.repository.ts
     │   │   │   ├── automation-count.schema.ts
     │   │   │   ├── automation-count.service.ts
+    │   │   │   ├── automation-message-version.util.ts
     │   │   │   ├── automation-reply-state.repository.ts
     │   │   │   ├── automation-reply-state.schema.ts
     │   │   │   ├── automation-reply-state.service.ts

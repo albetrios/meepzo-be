@@ -5,9 +5,8 @@ import {
   type AutomationMentionSource,
   type AutomationNextPostStatus,
   type AutomationStatus,
-  type AutomationTargetScope,
   type AutomationTriggerType,
-  effectiveAutomationTargetScope,
+  storedAutomationTargetScopeOf,
 } from './automation.constants.js';
 import {
   automationWindowStateAt,
@@ -107,6 +106,7 @@ function healthOf(automation: AutomationSerializableRow): AutomationHealthSummar
  * @remarks
  * Pure: a fresh object each call, so a caller may fill it.
  */
+
 export function emptyAutomationCounts(): AutomationCountsOutput {
   return { runs_started: 0, taps: 0, typed_answers: 0, tapped_percent: null, by_version: {} };
 }
@@ -174,10 +174,7 @@ export function serializeAutomation({
     trigger_type: automation.trigger_type as AutomationTriggerType,
     also_start_from: [...automation.also_start_from] as AutomationAlsoStartFrom[],
     // A stored `any` on a Live comment reads as `any_live` (feat-automation-messages M-D24).
-    target_scope: effectiveAutomationTargetScope({
-      triggerType: automation.trigger_type,
-      targetScope: automation.target_scope as AutomationTargetScope,
-    }),
+    target_scope: storedAutomationTargetScopeOf(automation),
     target_instagram_media_id: automation.target_instagram_media_id,
     target_instagram_story_id: automation.target_instagram_story_id,
     target_starts_at: toIso(automation.target_starts_at),

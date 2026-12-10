@@ -193,6 +193,20 @@ export function effectiveAutomationTargetScope({
 }
 
 /**
+ * The scope an automation row shows (feat-automation-messages M-D24): a stored `any` on a Live
+ * comment reads as `any_live` — {@link effectiveAutomationTargetScope} over the row's own columns.
+ */
+export function storedAutomationTargetScopeOf(automation: {
+  trigger_type: string;
+  target_scope: string;
+}): AutomationTargetScope {
+  return effectiveAutomationTargetScope({
+    triggerType: automation.trigger_type,
+    targetScope: automation.target_scope as AutomationTargetScope,
+  });
+}
+
+/**
  * Every value of `app.automations.next_post_status` (AU20, P12): `waiting` for the first post
  * published after go-live, `linked` to it — no end date, so never `expired`. Mirrors
  * `chk_automations_next_post_status`.

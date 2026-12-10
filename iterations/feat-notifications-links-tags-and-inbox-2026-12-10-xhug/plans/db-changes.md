@@ -8,7 +8,7 @@ tap payload). Notification defaults are code values, not data: no table changes 
 | Change | Count |
 | --- | --- |
 | NEW tables | 3 (`contact_tag`, `tracked_link`, `tracked_link_click`) |
-| CHANGED tables | 3 (`app.contact_bulk_actions`, `app.instagram_outgoing_messages`, `app.instagram_conversation_messages`) |
+| CHANGED tables | 2 (`app.contact_bulk_actions`, `app.instagram_conversation_messages`) |
 | REMOVED tables | 0 |
 
 ## Overview
@@ -21,7 +21,7 @@ erDiagram
   contact_tag["contact_tag · NEW · app.contact_tags"]
   automation_run["automation_run · EXISTING · app.automation_runs"]
   broadcast["broadcast · EXISTING · app.broadcasts"]
-  instagram_outgoing_message["instagram_outgoing_message · CHANGED · app.instagram_outgoing_messages"]
+  instagram_outgoing_message["instagram_outgoing_message · EXISTING · app.instagram_outgoing_messages"]
   instagram_conversation_message["instagram_conversation_message · CHANGED · app.instagram_conversation_messages"]
   tracked_link["tracked_link · NEW · app.tracked_links"]
   tracked_link_click["tracked_link_click · NEW · app.tracked_link_clicks"]
@@ -135,28 +135,15 @@ erDiagram
   }
 ```
 
-## Stage 3 — what we sent, the tap payload
+## Stage 3 — the inbox: what we sent, the tap payload
 
-### instagram_outgoing_message (`app.instagram_outgoing_messages`) — CHANGED
+### ~~instagram_outgoing_message~~ — no change (routes-final IX1)
 
-- **Holds:** one sent message; adds the snapshot of what was sent.
-- **Sources:** `BRIEF.md:31`, `:99`; [L-D20](decisions.md).
-- **Added:** `content` — the composed message (text, buttons, quick replies, cards, the version drawn) with the
-  **original** URLs; size-capped; null for older messages.
-
-```mermaid
-erDiagram
-  instagram_outgoing_message["instagram_outgoing_message · CHANGED · app.instagram_outgoing_messages"] {
-    id id PK
-    choice message_kind
-    choice status
-    json content "ADDED"
-  }
-```
+- What we sent is kept on the inbox message instead (the outgoing row stores no text — D53).
 
 ### instagram_conversation_message (`app.instagram_conversation_messages`) — CHANGED
 
-- **Holds:** every inbox message both ways; adds the payload of a button / quick-reply / starter tap.
+- **Holds:** every inbox message both ways; adds what we sent (`sent_content`, IX1–IX2) and the payload of a button / quick-reply / starter tap (IX5).
 - **Sources:** `BRIEF.md:35`; coverage F1.
 - **Added:** `tap_payload` for postback, starter and quick-reply taps from now on ([L-D23](decisions.md)).
 
@@ -166,6 +153,7 @@ erDiagram
     id id PK
     choice kind
     text text
+    json sent_content "ADDED"
     text tap_payload "ADDED"
   }
 ```

@@ -32,8 +32,8 @@ Proposals — kickoff confirms each route when it builds it; the built truth is 
 
 | # | Change | Method | Path | Access | Operation | Source |
 | --- | --- | --- | --- | --- | --- | --- |
-| RC-6 | CHANGED | GET | `/api/v1/app/social/instagram/conversations/{instagram_conversation_id}/messages` | contact · read | adds what we sent (`content`) and the tap payload | `BRIEF.md:31`, `:35` |
-| RC-7 | NEW | POST | `/api/v1/app/social/instagram/conversations/{instagram_conversation_id}/messages/{instagram_conversation_message_id}/retry` | contact · update | retry a failed team reply (idempotency key) | `BRIEF.md:34`, `:97` |
+| RC-6 | CHANGED | GET | `/api/v1/app/social/instagram/conversations/{instagram_conversation_id}/messages` | contact · read | adds what we sent (`sent_content`) and a typed `tap` | `BRIEF.md:31`, `:35` |
+| RC-7 | NEW | POST | `/api/v1/app/social/instagram/conversations/{instagram_conversation_id}/messages/{instagram_conversation_message_id}/retry` | contact · update | re-send the same failed team reply (idempotency key; `confirm_resend` for a maybe-delivered one) | `BRIEF.md:34`, `:97` |
 
 ## Audience (Developer B's area — additive only, [L-D21](decisions.md))
 
@@ -48,16 +48,16 @@ Proposals — kickoff confirms each route when it builds it; the built truth is 
 
 | # | Change | Method | Path | Access | Operation | Source |
 | --- | --- | --- | --- | --- | --- | --- |
-| RC-12 | CHANGED | GET | `/api/v1/users/me/notification-preferences` | signed in | app kinds: new email defaults; IN_APP / WEB_PUSH read `false` | `BRIEF.md:39`, `:94` |
-| RC-13 | CHANGED | PUT | `/api/v1/users/me/notification-preferences` | signed in | app kinds: turning IN_APP / WEB_PUSH on is refused | `BRIEF.md:94` |
+| RC-12 | CHANGED | GET | `/api/v1/users/me/notification-preferences` | signed in | app kinds: new email defaults; IN_APP / WEB_PUSH read `false`, `is_offered` added | `BRIEF.md:39`, `:94` |
+| RC-13 | CHANGED | PUT | `/api/v1/users/me/notification-preferences` | signed in | app kinds: turning IN_APP / WEB_PUSH on is refused (422 `notification_channel_not_offered`) | `BRIEF.md:94` |
 
 ## Before → after
 
 | # | Route | What changes | Before | After | Why |
 | --- | --- | --- | --- | --- | --- |
 | RC-2 | `GET /api/v1/app/contact-tags` | output | `{ tag, contact_count }` per tag | adds `id`, `name`, `color`, `updated_at`, `used_by`; `tag` kept | L-D12, CG8 |
-| RC-6 | `GET …/conversations/{instagram_conversation_id}/messages` | output | kind, text, attachments, status; a tap shows only its title | adds `content` for our sent messages and `tap_payload` for taps | `BRIEF.md:31`, `:35` |
-| RC-8–10 | segments | input | 21 → this branch's conditions | adds `clicked_link` (automation or broadcast + time window) | `BRIEF.md:21` |
+| RC-6 | `GET …/conversations/{instagram_conversation_id}/messages` | output | kind, text, attachments, status; a tap shows only its title | adds `sent_content` for our sent messages and `tap` for taps | `BRIEF.md:31`, `:35` |
+| RC-8–10 | segments | input | 21 → this branch's conditions | adds `clicked_link` (`clicked` · `not_clicked`, automation or broadcast or any, within 1–90 days) | `BRIEF.md:21` |
 | RC-11 | contacts | output | no `counts` on this branch | `counts: { link_clicks }` | `BRIEF.md:21`, F10 |
 | RC-12 | `GET …/notification-preferences` | output | 3 kinds email-off by default; IN_APP stored per kind | every kind email-on by default; app kinds' IN_APP / WEB_PUSH `false` | L-D16, L-D18 |
 | RC-13 | `PUT …/notification-preferences` | behaviour | any channel may be set | app kinds: only EMAIL may be set on | L-D18 |

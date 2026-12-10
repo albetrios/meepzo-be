@@ -1,5 +1,7 @@
 # Flowdm API — final routes, sub-domain by sub-domain (feat-notifications-links-tags-and-inbox)
 
+**Route review final — 2026-12-10.** Every sub-domain is confirmed; the frontend may kick off on these routes.
+
 Started from `feat/notifications-links-tags-and-inbox` at A3's frozen tip `ee1a756` (2026-12-10; contains A1, A2).
 Every decision says what the code does today, so it reads before → after.
 
@@ -14,18 +16,19 @@ needs; **Idem** `req` = `X-Idempotency-Key` required; `*` = required. "Team" = t
 | --- | --- | --- | --- | --- | --- | --- |
 | 1 | Tracked links | `tracked-link/` (+ `tracked-link/tracked-link-click/`); the URL rewrite in `instagram-sending/` | `/l/{tracked_link_code}` | 1 new | outgoing messages, A3 versions | final (rev 1, confirmed 2026-12-10) |
 | 2 | Contact tags | `contact/contact-tag/` (+ one bulk action value in `contact/`) | `contact-tags` (+ `merge`) | 3 new, 1 changed | contacts, A1 tag rules | final (rev 1, confirmed 2026-12-10) |
-| 3 | Inbox and sent content | `instagram-conversation/instagram-conversation-message/`, `instagram-sending/instagram-outgoing-message/` | `social/instagram/conversations/{…}/messages` (+ `retry`) | 1 new, 1 changed | 1 | draft |
-| 4 | Notifications | `src/domains/notify/sub-domains/notification/`, `src/shared/constants/notification.constants.ts` | `/api/v1/users/me/notification-preferences` (behaviour only) | 2 changed | — | draft |
-| 5 | Developer B tie-ins | `broadcast/broadcast-segment/`, `contact/` | `segments`, `segments/audience-count`, `contacts` | 4 changed | 1 | draft |
+| 3 | Inbox and sent content | `instagram-conversation/instagram-conversation-message/`, `instagram-sending/` | `social/instagram/conversations/{…}/messages` (+ `retry`) | 1 new, 1 changed | 1 | final (rev 1, confirmed 2026-12-10) |
+| 4 | Notifications | `src/domains/notify/sub-domains/notification/`, `src/shared/constants/notification.constants.ts` | `/api/v1/users/me/notification-preferences` (behaviour only) | 2 changed | — | final (rev 1, confirmed 2026-12-10) |
+| 5 | Developer B tie-ins | `broadcast/broadcast-segment/`, `contact/` | `segments`, `segments/audience-count`, `contacts` | 4 changed | 1 | final (rev 1, confirmed 2026-12-10) |
 
-Domain total (planned): **5 new routes, 8 changed**, nothing removed.
+Domain total: **5 new routes, 8 changed** (+ 2 changed in `user/`), nothing removed.
 
 ## Code layout and tables without routes
 
 - `tracked-link/` (new sub-domain, Developer A): `app.tracked_links` at the folder root; nested
   `tracked-link-click/` owns `app.tracked_link_clicks` (no routes). The public redirect route is the folder's only
   route.
-- `app.contact_tags` — sub-domain 2.
+- `app.contact_tags` — sub-domain 2 (`contact/contact-tag/`).
+- Changed without own routes: `app.contact_bulk_actions.target_tag` (§ 2, CG6); `app.instagram_conversation_messages.sent_content`, `.tap_payload` (§ 3).
 
 ## Rules for every sub-domain
 
@@ -389,3 +392,285 @@ Hard-deleted (a tag has no history worth keeping; the contacts' tag events keep 
 #### 2.A.11 Code changes
 
 CGC1–CGC5.
+
+---
+
+## 3. Inbox and sent content — final (rev 1, confirmed 2026-12-10) — nested sub-domains 3.A–3.B
+
+**What it is:** the inbox shows the buttons, quick replies and cards we sent (not only their text), shows which
+button or quick reply a person tapped, and lets a team member retry a failed reply.
+
+### 3.1 Decisions (whole sub-domain)
+
+| # | Decision | Today | Recommendation | Other option |
+| --- | --- | --- | --- | --- |
+| IX1 | **Where "what we sent" is kept** — *supersedes L-D20 (L-D35, your call)* | The outgoing-message row deliberately stores **no text** (D53, `instagram-send-compose.service.ts:186` "no text is ever stored — only Meta's message id comes back", kept 30 days); after a send, the result save writes the **inbox message** with the sent text and the outgoing message's id (`recordSentMessage`, `instagram-conversation-message.service.ts:947`), kept a year | **`sent_content` on the inbox message** (`app.instagram_conversation_messages`), written in that same result save from the composed message — beside the text the inbox already keeps. D53 stays true; the inbox gets it for a year, not 30 days. Confidence 90% | `content` on the outgoing message (L-D20): breaks D53 and is purged after 30 days, so older inbox messages lose their buttons |
+| IX2 | **The `sent_content` shape** | — | `{ version_number, buttons?: [{ title, kind: url · tap, url? }], quick_replies?: [{ title }], cards?: [{ title, subtitle?, image_upload_id?, url?, buttons? }] }` — the **original** URLs (not `/l/…`), our owner-typed titles; CHECK size ≤ 16 KB. Null for text/file-only sends and every older message | Store Meta's raw payload (leaks tracked codes, Meta's shape) |
+| IX3 | **Retry a failed team reply** — *corrects L-D19 (L-D35)* | A team reply is **sent directly in the request** (`sendTeamReply`, `…message.service.ts:357`): an inbox row `sending` → Meta → `sent` / `failed`; it has **no outgoing-message row**, so "re-queue the same outgoing message" (L-D19) can't apply; the existing failed-message retry (routes 25/36) covers automation and contact sends only | **Re-send the same inbox message the same way**: lock the row, require `sender_type = team_member` and `send_status = failed`, the 24-hour window open (the reply's own check), set `sending`, call Meta with the stored text / file / reply-to, settle as a reply does. Same row, same id — never a second message | A new message (the failed one stays) |
+| IX4 | **A reply that may have arrived** | A failure in group `no_answer` (Meta didn't answer — it may have delivered) is kept `failed` but the reply does not throw (`MAYBE_DELIVERED_GROUPS`, `…message.service.ts:116`) | Retry of a `no_answer` failure → **`409 instagram_message_maybe_delivered`** unless the body says `confirm_resend: true` (the screen asks "it may have arrived — send again?") | Always allow (can double-send) · never allow |
+| IX5 | **Tap payload** (L-D23) | A button / starter tap is stored as `button_tap` with the button title as text; the payload is dropped (`instagram-webhook-conversation-message.util.ts:123–133`); a quick-reply tap arrives as a text message whose `quick_reply.payload` reaches the dispatcher (`instagram-webhook-event-dispatch.util.ts:110`) but not the inbox | Store the **raw payload** (internal, `tap_payload`) and return a **typed `tap`**: `{ source: button · quick_reply · starter, title, automation?: {id, name}, broadcast?: {id, name} }`, parsed from our own payload format — the frontend never parses our internal payload strings. A quick-reply tap keeps `kind: text` (unchanged) and gains `tap` | Return the raw payload string |
+
+### 3.2 Open questions
+
+None — IX1, IX3, IX4, IX5 answered 2026-12-10 (L-D35).
+
+### 3.3 Tables and relations
+
+`app.instagram_conversation_messages` (existing, split by month, kept a year, FORCE RLS — unchanged policies) gains
+`sent_content` (jsonb, nullable, CHECK ≤ 16 KB) and `tap_payload` (varchar(1000), nullable). No change to
+`app.instagram_outgoing_messages` (db-changes updated).
+
+### 3.4 Permissions
+
+Unchanged: list `contact:read`; retry `contact:update` (as sending a reply). Team organizations only.
+
+### 3.5 Common to every route
+
+As today's inbox message routes. Retry needs `X-Idempotency-Key`.
+
+### 3.6 Objects returned
+
+`instagram_conversation_message` gains `sent_content` (IX2, null when none) and `tap` (IX5, null when not a tap).
+Everything else unchanged — the realtime/inbox event that carries a message carries the same two fields.
+
+### 3.7 Routes
+
+| # | Method | Path | Gate | Idem | Answers |
+| --- | --- | --- | --- | --- | --- |
+| 6 | GET | `/social/instagram/conversations/{instagram_conversation_id}/messages` (changed) | `contact:read` | — | messages + `sent_content`, `tap` |
+| 7 | POST | `/social/instagram/conversations/{instagram_conversation_id}/messages/{instagram_conversation_message_id}/retry` | `contact:update` | req | the message (`sent` / `failed`) |
+
+### 3.8 Request details
+
+Retry body: `confirm_resend?: boolean` (default false; only meaningful for a `no_answer` failure).
+
+### 3.9 Errors
+
+| Status | When | Reason |
+| --- | --- | --- |
+| 404 | conversation or message not this organization's / not in the conversation | `instagram_conversation_not_found` · `instagram_conversation_message_not_found` |
+| 409 | not a failed team reply · already `sending` · may have arrived without `confirm_resend` · window closed | `instagram_message_not_retryable` · `instagram_message_maybe_delivered` · today's window-closed reason |
+| 422 | personal organization | today's team-only reason |
+| 502-class | Meta fails again | as a reply today (the row stays `failed`, answered with its reason) |
+
+### 3.10 Rules worth knowing
+
+- A successful retry sets `sent_at` to the retry time so the
+  thread order matches what the person saw (the failed bubble moves to the bottom when it goes through).
+- `sent_content` is written only by our sends (automation, broadcast); team replies are text/file — null.
+
+### 3.11 Code changes (whole sub-domain)
+
+| # | Change | Lands |
+| --- | --- | --- |
+| IXC1 | Migration: the two columns on `app.instagram_conversation_messages` (+ CHECKs) | IX1, IX2, IX5 |
+| IXC2 | `instagram-sending/`: the send core's `sent` gains the composed `content` (versions resolved, original URLs) → `recordSentMessage` writes `sent_content` | IX1, IX2 |
+| IXC3 | `instagram-webhook/`: the inbound reader keeps the postback / starter / quick-reply payload; the inbox save writes `tap_payload` | IX5 |
+| IXC4 | `instagram-conversation-message/`: serializer `sent_content` + `tap` (payload parser shared with the dispatcher's — reuse, not a copy); `retryTeamReply` service + controller + route + validator | IX3–IX5 |
+| IXC5 | Tests: sent_content for text-with-buttons / quick replies / cards / versions; tap for button, starter, quick reply; retry happy path, not-retryable, maybe-delivered with/without confirm, window closed, concurrent retry, idempotent replay; RLS unchanged | all |
+| IXC6 | i18n (`en`, `es`), OpenAPI, `docs/routes.txt` | — |
+
+### 3.12 Nested sub-domains
+
+| # | Nested sub-domain | Folder | Routes |
+| --- | --- | --- | --- |
+| 3.A | Inbox messages | `instagram-conversation/instagram-conversation-message/` | 1 new, 1 changed |
+| 3.B | Sending (the composed content hand-over) | `instagram-sending/` (+ `instagram-outgoing-message/` compose util) | 0 |
+
+### 3.A Inbox messages — final (rev 1)
+
+#### 3.A.1 – 3.A.11
+
+As 3.1 – 3.11 (IX1–IX5; IXC1, IXC3–IXC6). Tables: 3.3.
+
+### 3.B Sending — final (rev 1)
+
+#### 3.B.1 Decisions
+
+IX1, IX2 (the composer already holds the drawn version and every URL — TL4 — so the content is built from the same
+composed message, no second read).
+
+#### 3.B.2 – 3.B.10
+
+No routes, no table.
+
+#### 3.B.11 Code changes
+
+IXC2.
+
+---
+
+## 4. Notifications — final (rev 1, confirmed 2026-12-10) — nested sub-domain 4.A
+
+**What it is:** the nine kinds of the settings grid (L-D24) become **email only**: no in-app rows, email on by
+default, the inbox email at most once per conversation per 15 minutes, en + es copy for every kind.
+
+### 4.1 Decisions (whole sub-domain)
+
+| # | Decision | Today | Recommendation | Other option |
+| --- | --- | --- | --- | --- |
+| NT1 | **How "email only" is expressed** (L-D28) | Each kind has `defaults` and `lockedChannels`; one resolver, `resolveNotificationKindChannel` (`notification.constants.ts:237`), is read by the dispatch (`notification-dispatch.service.ts:157`) **and** by Developer B's preferences serializer (`user-notification-preferences.serializer.ts:39`) | A third field per kind, **`offeredChannels`** (the nine kinds: `['EMAIL']`); the resolver answers `isEnabled: false, isOffered: false` for any channel not offered, whatever is stored. The dispatch then writes **no in-app row** for those kinds with no other change (`inApp = offered && isOn('IN_APP')` → false). Types in no kind (`system.*`, `security.alert`, `webhook.delivery_failed`) are untouched and keep in-app rows | Remove IN_APP from the dispatch per type (two places to keep in step) |
+| NT2 | **Preferences write** (L-D18) | Turning a **locked** channel off → `422 notification_preference_locked` (`user-notification-preferences.service.ts:43`) | Turning a **not-offered** channel **on** → **`422 notification_channel_not_offered`** (same status family as the locked rule, not 400 — the body is valid, the value is refused); turning it off is accepted and writes nothing. Developer B's change: one `if` beside the locked one | 400 (L-D18 said "refused (400)"; 422 matches the existing locked rule) |
+| NT3 | **Preferences read** | Each kind × channel: `is_enabled`, `is_default`, `is_locked` | Same shape; a not-offered channel reads `is_enabled: false` and gains **`is_offered: false`** (additive) so the screen hides it. Developer B's change: one field in the serializer | Drop the channels from the response (breaking) |
+| NT4 | **Email on by default** (L-D16, L-D17) | `contact_details_left`, `broadcast_or_past_comments_done`, `instagram_conversation_new_message` default `EMAIL: false` (`notification.constants.ts:153`, `:192`, `:200`) | `EMAIL: true` for all nine. Only people with **no stored row** for the kind get it (the resolver's default rule — no migration) | Migrate everyone (you chose defaults only) |
+| NT5 | **Inbox email throttle** (L-D16) | One notice per DM: `dedupeKey = instagram-conversation-new-message:<message id>` (`instagram-conversation-notice.service.ts:101`) | `dedupeKey = instagram-conversation-new-message:<conversation id>:<15-minute slot>` — the slot is the time floored to 15 min; the existing key lock + outbox key make it **one email per conversation per slot**, no new state. Worst case two emails a few seconds apart across a slot edge | A rolling 15 minutes (a Redis key per conversation, `SET NX EX 900`, fail-open) — exact, but new state |
+| NT6 | **Once-check without in-app rows** (F6) | The key's once-check reads the in-app rows (`notification.service.ts:292`); the email outbox key `notification:<type>:<dedupe_key>:<user>` is unique (`notification-dispatch.service.ts:38–57`) | Keep the key lock; the once-check also looks for the key in the email outbox. Doubles are already impossible at the outbox; this keeps `deduplicated` true and skips needless work | Rely on the outbox key alone (still correct, less clear) |
+| NT7 | **Copy** (job 9) | Notices use `common:notifications.<key>Title` / `…Message` (39 pairs in `en`); `es` lacks `contactDetailsLeft` | Check every type of the nine kinds against its emitter's copy key in `en` and `es`; add what is missing (today: `es` `contactDetailsLeft`); a test pins it. **No** copy for `direct_message_limit` / `billing.trial_ending` (B1 deletes them) | — |
+| NT8 | **Existing in-app rows** | Kept by retention | Left as they are; the in-app routes stay (operators) | Delete them now |
+
+### 4.2 Open questions
+
+None — NT2, NT5 answered 2026-12-10 (L-D36).
+
+### 4.3 Tables and relations
+
+None (defaults and offered channels are code values).
+
+### 4.4 Permissions
+
+Unchanged (`/users/me/notification-preferences` — signed in).
+
+### 4.5 Common to every route
+
+Unchanged.
+
+### 4.6 Objects returned
+
+Preferences: each kind × channel gains `is_offered` (NT3).
+
+### 4.7 Routes
+
+| # | Method | Path | Gate | Idem | Change |
+| --- | --- | --- | --- | --- | --- |
+| 12 | GET | `/api/v1/users/me/notification-preferences` | signed in | — | new email defaults; `is_offered`; not-offered channels read false |
+| 13 | PUT | `/api/v1/users/me/notification-preferences` | signed in | — | a not-offered channel turned on → 422 |
+
+### 4.8 Request details
+
+Unchanged.
+
+### 4.9 Errors
+
+| Status | When | Reason |
+| --- | --- | --- |
+| 422 | a not-offered channel set on | `notification_channel_not_offered` (new) |
+| 422 | a locked channel set off | `notification_preference_locked` (as today) |
+
+### 4.10 Rules worth knowing
+
+- The in-app list, unread count and read routes keep working; for app kinds they only show rows written before this
+  change.
+- A person who had switched the inbox email **off** keeps it off (stored row wins).
+
+### 4.11 Code changes (whole sub-domain)
+
+| # | Change | Lands |
+| --- | --- | --- |
+| NTC1 | `notification.constants.ts`: `offeredChannels` on every kind, the resolver's `isOffered`, `EMAIL: true` defaults | NT1, NT4 |
+| NTC2 | `notification.service.ts`: the once-check also reads the outbox key | NT6 |
+| NTC3 | `instagram-conversation-notice.service.ts`: the slotted dedupe key | NT5 |
+| NTC4 | Developer B's `user/user-notification-preferences/` (additive): the not-offered refusal, `is_offered` in the serializer | NT2, NT3 |
+| NTC5 | Locales: missing `es` copy; error reason `notification_channel_not_offered` (`en`, `es`) | NT2, NT7 |
+| NTC6 | Tests: no in-app row for each app kind and still one for `security.alert`; one email per key even with no in-app rows; slot throttle; defaults; refusal; copy coverage for every type of the nine kinds | all |
+
+### 4.12 Nested sub-domains
+
+| # | Nested sub-domain | Folder | Routes |
+| --- | --- | --- | --- |
+| 4.A | Notification | `src/domains/notify/sub-domains/notification/` (+ the constants; the preferences routes stay in `user/`) | 0 own (2 changed in `user/`) |
+
+### 4.A Notification — final (rev 1)
+
+#### 4.A.1 – 4.A.11
+
+As 4.1 – 4.11.
+
+---
+
+## 5. Developer B tie-ins — final (rev 1, confirmed 2026-12-10) — nested sub-domains 5.A–5.B
+
+**What it is:** the two small additions in Developer B's area that make link clicks usable: a `clicked_link`
+segment condition and `counts.link_clicks` on contacts (L-D21: minimal, additive, listed in the close notes; the
+B3 versions on `main` are merged at the final merge — F10, F11).
+
+### 5.1 Decisions (whole sub-domain)
+
+| # | Decision | Today | Recommendation | Other option |
+| --- | --- | --- | --- | --- |
+| BT1 | **The `clicked_link` condition** | This branch has 8 condition fields (`broadcast-segment.constants.ts:54`); `automation` conditions read runs of the last 90 days (`broadcast-segment.repository.ts:160–200`) | `{ field: 'clicked_link', state: clicked · not_clicked, automation_id? , broadcast_id?, within_days? }` — at most one of `automation_id` / `broadcast_id` (none = any of our links); `within_days` 1–90, default 90 (the same lookback as `automation`); reads `app.tracked_links.first_clicked_at` through the partial indexes of 1.A.3 | `clicked` only (no "didn't click" — but "sent a link, didn't click" is the classic follow-up) |
+| BT2 | **Broadcast ids in conditions** | Conditions resolve automation public ids to internal ids before the SQL (`automationIdsOf`, `repository.ts:410`) | The same resolution for `broadcast_id` (404 `broadcast_not_found` when not this organization's) | — |
+| BT3 | **`counts.link_clicks` on contacts** (F10) | No `counts` on this branch | `counts: { link_clicks }` on the list and the detail = the number of our links the contact opened (unique per sent button). Read **batched for the page** — one `GROUP BY contact_id` query through the tracked-link service, not a subquery in Developer B's list SQL | A correlated subquery inside the contact list query (edits B's hot SQL) |
+| BT4 | **At the final merge** | `main` has B3's `counts: { messages_sent, comments, automations_triggered }` and 21 condition fields | Keep B3's code and add `link_clicks` + `clicked_link` to it (recorded in the close notes) | — |
+
+### 5.2 Open questions
+
+None — BT1, BT3 answered 2026-12-10 (L-D37).
+
+### 5.3 Tables and relations
+
+None new (reads `app.tracked_links`, § 1).
+
+### 5.4 Permissions
+
+Unchanged (segments: `automation:*`; contacts: `contact:read`).
+
+### 5.5 Common to every route
+
+Unchanged; the segment count cache (60 s) covers `clicked_link` like any condition.
+
+### 5.6 Objects returned
+
+Contact: + `counts: { link_clicks }`. Segment: its conditions may hold `clicked_link`.
+
+### 5.7 Routes
+
+| # | Method | Path | Gate | Change |
+| --- | --- | --- | --- | --- |
+| 8 | POST | `/segments` | `automation:create` | accepts `clicked_link` |
+| 9 | PATCH | `/segments/{segment_id}` | `automation:update` | accepts `clicked_link` |
+| 10 | POST | `/segments/audience-count` | `automation:read` | counts `clicked_link` |
+| 11 | GET | `/contacts`, `/contacts/{contact_id}` | `contact:read` | + `counts.link_clicks` |
+
+Broadcast send reads segments too — it gains `clicked_link` through the same SQL (no route change).
+
+### 5.8 Request details
+
+BT1.
+
+### 5.9 Errors
+
+| Status | When | Reason |
+| --- | --- | --- |
+| 400 | both `automation_id` and `broadcast_id`; `within_days` out of range | validation |
+| 404 | the automation / broadcast isn't this organization's | `automation_not_found` · `broadcast_not_found` |
+
+### 5.10 Rules worth knowing
+
+A contact who opened a link whose message was later purged still counts (links are kept forever).
+
+### 5.11 Code changes (whole sub-domain)
+
+| # | Change | Lands |
+| --- | --- | --- |
+| BTC1 | `broadcast-segment/`: `clicked_link` in fields, DTO, the SQL builder, the id resolution; tests (DTO, SQL, count) | BT1, BT2 |
+| BTC2 | `contact/`: the list and detail add `counts.link_clicks` from the tracked-link service's batched count; tests | BT3 |
+| BTC3 | i18n validation messages (`en`, `es`), OpenAPI, close notes for the merge | BT4 |
+
+### 5.12 Nested sub-domains
+
+| # | Nested sub-domain | Folder | Routes |
+| --- | --- | --- | --- |
+| 5.A | Segments | `broadcast/broadcast-segment/` | 3 changed |
+| 5.B | Contacts | `contact/` | 1 changed (list + detail) |
+
+### 5.A Segments — final (rev 1)
+
+#### 5.A.1 – 5.A.11
+
+BT1, BT2, BT4; BTC1, BTC3.
+
+### 5.B Contacts — final (rev 1)
+
+#### 5.B.1 – 5.B.11
+
+BT3, BT4; BTC2, BTC3.

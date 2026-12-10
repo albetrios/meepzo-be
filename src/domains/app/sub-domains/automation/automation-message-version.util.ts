@@ -55,18 +55,25 @@ export function messageVersionOf({
       ? null
       : ({ kind: message.kind, ...body } as AutomationMessageVersion);
   }
+  return ownBodyOf(message);
+}
+
+/** A text message's own body: its text, with its picture and buttons when set. */
+function textBodyOf(
+  message: Extract<AutomationMessage, { kind: 'text' }>,
+): AutomationMessageVersion | null {
+  if (message.text === undefined) return null;
+  const body: AutomationMessageVersion = { kind: 'text', text: message.text };
+  if (message.image_upload_id !== undefined) body.image_upload_id = message.image_upload_id;
+  if (message.buttons !== undefined) body.buttons = message.buttons;
+  return body;
+}
+
+/** A message's own body, with no `versions` (its kind's fields); `null` while it is not complete. */
+function ownBodyOf(message: AutomationMessage): AutomationMessageVersion | null {
   switch (message.kind) {
     case 'text':
-      return message.text === undefined
-        ? null
-        : {
-            kind: 'text',
-            text: message.text,
-            ...(message.image_upload_id === undefined
-              ? {}
-              : { image_upload_id: message.image_upload_id }),
-            ...(message.buttons === undefined ? {} : { buttons: message.buttons }),
-          };
+      return textBodyOf(message);
     case 'quick_replies':
       return message.text === undefined || message.replies === undefined
         ? null

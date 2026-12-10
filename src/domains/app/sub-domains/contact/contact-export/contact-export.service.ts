@@ -289,7 +289,7 @@ export class ContactExportService {
     return {
       contactExport: serializeContactExport({
         row: request.row,
-        channelAccountPublicId: request.channelAccountPublicId,
+        channel_account_public_id: request.channelAccountPublicId,
       }),
       isCreated: request.isCreated,
     };
@@ -349,7 +349,7 @@ export class ContactExportService {
     return {
       contactExport: serializeContactExport({
         row: read.row,
-        channelAccountPublicId: read.channelAccountPublicId,
+        channel_account_public_id: read.channelAccountPublicId,
         download,
       }),
       isDownloadUrlMinted: download !== undefined,

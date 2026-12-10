@@ -32,18 +32,18 @@ function isoOrNull(value: Date | null): string | null {
  */
 export function serializeContactExport({
   row,
-  channelAccountPublicId,
+  channel_account_public_id,
   download,
 }: {
   row: ContactExportSerializableRow;
   /** `cha_…` of the export's account. */
-  channelAccountPublicId: string;
+  channel_account_public_id: string;
   /** The link minted on this read and its end; absent = none. */
   download?: { url: string; expiresAt: Date } | undefined;
 }): ContactExportOutput {
   return {
     id: row.public_id,
-    channel_account_id: channelAccountPublicId,
+    channel_account_id: channel_account_public_id,
     status: row.status,
     row_count: row.row_count,
     is_truncated: row.is_truncated,

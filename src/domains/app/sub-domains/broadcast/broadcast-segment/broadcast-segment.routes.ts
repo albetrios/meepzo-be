@@ -13,7 +13,7 @@ import {
   updateSegmentBodyDto,
 } from './broadcast-segment.dto.js';
 import { PLAN_GATE_OPEN_REASON } from '@/domains/billing/sub-domains/entitlement/entitlement.constants.js';
-import { CONDITIONS_DESCRIPTION } from './broadcast-segment-condition.constants.js';
+import { CONDITIONS_DESCRIPTION } from '@/domains/app/sub-domains/broadcast/broadcast-segment/broadcast-segment-condition.constants.js';
 
 /**
  * Returns the Fastify plugin that registers the segment routes (routes-final § 7.B, routes 77–82),

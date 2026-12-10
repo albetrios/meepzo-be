@@ -164,6 +164,20 @@ describe('the automation comment trace', () => {
     expect(automationTraceFixOf(null)).toBeNull();
   });
 
+  it('answers no fix for an old plan_limit stop, upgrade_plan still for plan_feature_off (change-flowdm-no-limits AU4)', () => {
+    expect(automationTraceFixOf('plan_limit')).toBeNull();
+    expect(automationTraceFixOf('plan_feature_off')).toBe('upgrade_plan');
+    const steps = buildAutomationCommentTraceSteps({
+      commentedAt: COMMENTED_AT,
+      log: log({
+        messageStatus: 'skipped',
+        messageReason: 'plan_limit',
+        openingDmStatus: 'skipped',
+      }),
+    });
+    expect(steps[5]).toMatchObject({ state: 'stopped', reason: 'plan_limit', fix: null });
+  });
+
   it("reads a message's state outside a comment run", () => {
     expect(
       automationTraceMessageStateOf({ status: 'sent', reason: null, resultGroup: null }),

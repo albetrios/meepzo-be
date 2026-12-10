@@ -15,7 +15,7 @@ what to do, why, and what enforces it. The mechanisms behind the rules are expla
 | Does every job call one third party (Resend, Stripe, S3)? | Provider-pausable worker ([§6](#6-failures-and-third-party-outages)) |
 | Is the work held in a Postgres row? | That row is the outbox: an enqueue failure leaves it pending, and a sweep re-enqueues it ([§4](#4-enqueue)) |
 | Does each job belong to one organization or user? | `organizationPublicId` / `userPublicId` in the job data ([§3](#3-job-data)) |
-| Does it push an aggregate's latest state (a seat count)? | One job per aggregate at a time ([§4](#4-enqueue)) |
+| Does it push an aggregate's latest state (an account's intake)? | One job per aggregate at a time ([§4](#4-enqueue)) |
 
 ## 2. Where the files go
 
@@ -82,18 +82,17 @@ what to do, why, and what enforces it. The mechanisms behind the rules are expla
    | --- | --- |
    | One job per row (an email, a delivery attempt) | `jobId` = the row's public id or token |
    | One live job per key, re-addable later (a Stripe event) | `deduplication: { id }` |
-   | Latest state of an aggregate (a seat count) | `deduplication: { id, keepLastIfActive: true }` + a unique `jobId` |
+   | Latest state of an aggregate (an account's intake) | `deduplication: { id, keepLastIfActive: true }` + a unique `jobId` |
 
    Never a stable `jobId` for work that repeats for the same key: a retained completed or failed job
    silently drops every later add. Two jobs pushing the same aggregate's state must never run at
-   once — the one that read the older state can finish last (`subscriptionSeatSyncDeduplication`).
+   once — the one that read the older state can finish last (`instagramWebhookIntakeDeduplication`).
 5. **An enqueue never fails the request.** Event handlers catch, log and continue; the work is
    recovered by its sweep (§7) or, if it has no row, documented as lost.
 6. **Row-backed work has a sweep for lost enqueues.** If a Postgres row holds the work, an enqueue
    error leaves the row pending — never marks it failed — and a sweep re-enqueues rows still pending
    after a cutoff (`mail-outbox-sweeper`, `webhook-delivery-reclaim`,
-   `stripe-webhook-event-reclaim`, `subscription-seat-reconcile`,
-   `reclaim-pending-user-data-exports`, `reclaim-instagram-webhook-events`, `repair-bulk-action-resume`,
+   `stripe-webhook-event-reclaim`, `reclaim-pending-user-data-exports`, `reclaim-instagram-webhook-events`, `repair-bulk-action-resume`,
    `repair-broadcast-audience-resume`). Work chained in pieces commits its cursor with each piece, so
    the sweep re-adds the next piece from the row (`app.contact_bulk_actions.cursor`,
    `app.broadcasts.audience_cursor`). Table: [When Redis refuses the
@@ -169,8 +168,8 @@ what to do, why, and what enforces it. The mechanisms behind the rules are expla
 2. **A sweep lives in the same family as the worker it backs up**, so it runs wherever that worker
    runs (`mail-outbox-sweeper` → `mail`, `stripe-webhook-event-reclaim` → `stripe`,
    `webhook-delivery-reclaim` → `webhook`). A sweep may instead ride on the queue it backs up as a
-   second job name its worker routes on `job.name` (`subscription-seat-reconcile` on
-   `subscription-seat-sync`, `reclaim-pending-user-data-exports` on `user-data-export`,
+   second job name its worker routes on `job.name` (`reclaim-pending-user-data-exports` on
+   `user-data-export`,
    `reclaim-instagram-webhook-events`, `sweep-instagram-missed-comments`,
    `watch-automation-backfill-reads` and `sweep-next-post-linking` on `instagram-webhook`)
    — no worker or connection budget of its own.

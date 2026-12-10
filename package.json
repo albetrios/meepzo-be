@@ -218,6 +218,7 @@
     "ops:secrets:rotate": "tsx src/scripts/ops/secrets-key-rotate.ts",
     "ops:sending-state": "tsx src/scripts/ops/sending-state.ts",
     "ops:stripe:reconcile": "tsx src/scripts/ops/stripe-subscription-reconcile.ts",
+    "ops:stripe:quantity-reset": "tsx src/scripts/ops/stripe-subscription-quantity-reset.ts",
     "ops:worker:drain": "tsx src/scripts/ops/worker-drain.ts",
     "setup:local": "tsx tooling/dev/setup-local.ts",
     "init:project": "tsx tooling/setup/init-project.ts",

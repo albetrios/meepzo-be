@@ -68,10 +68,7 @@ import {
   AdminUpdateUserDto,
   UploadAvatarDto,
 } from '@/domains/user/user.dto.js';
-import {
-  activateChannelAccountDto,
-  emptyChannelAccountBodyDto,
-} from '@/domains/app/sub-domains/channel-account/channel-account.dto.js';
+import { emptyChannelAccountBodyDto } from '@/domains/app/sub-domains/channel-account/channel-account.dto.js';
 import { UpdateUserSettingsDto } from '@/domains/user/sub-domains/user-settings/user-settings.dto.js';
 import { PutNotificationPreferencesDto } from '@/domains/user/sub-domains/user-notification-preferences/user-notification-preferences.dto.js';
 import { exportUserDataBodyDto } from '@/domains/user/sub-domains/user-data-export/user-data-export.dto.js';
@@ -269,8 +266,6 @@ export const routeSchemaMap: Record<string, ZodTypeAny> = {
     emptyChannelAccountBodyDto,
   'POST /api/v1/app/social/channel-accounts/{channel_account_id}/resume':
     emptyChannelAccountBodyDto,
-  'POST /api/v1/app/social/channel-accounts/{channel_account_id}/activate':
-    activateChannelAccountDto,
   // ── App: Instagram account ──
   'PATCH /api/v1/app/social/instagram/accounts/{channel_account_id}/settings':
     UpdateInstagramAccountSettingsDto,

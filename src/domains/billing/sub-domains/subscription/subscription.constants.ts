@@ -17,21 +17,16 @@ export const ACTIVE_PLAN_ACCESS: Readonly<PlanAccess> = Object.freeze({
   trialEndsAt: null,
   plan: null,
   features: null,
-  seatLimit: null,
   defaultedKeys: [],
   overrides: [],
   isPlanChoiceRequired: false,
 });
 
 /**
- * Length of the no-card trial of a paid plan, in days (routes-final § 8 BL7, D73) — Stripe's
- * `trial_period_days`. A billing constant, not environment-varying (P4).
- */
-export const PAID_TRIAL_DAYS = 7;
-
-/**
  * Days before a trial's end on which its billing recipients get the "trial ending" notice (BL17) —
- * sent by the plan-state check (WC-59, ROUTE row R52), once per subscription and day.
+ * sent by the plan-state check (WC-59, ROUTE row R52), once per subscription and day. No new trial
+ * starts (change-flowdm-no-limits SB5, D6): it serves a trial started before release 1 until that
+ * trial ends; release 2 removes it.
  */
 export const TRIAL_NOTICE_DAYS: readonly number[] = Object.freeze([3, 1]);
 
@@ -49,11 +44,12 @@ export const PLAN_STATE_CHECK_MINUTES = 15;
 export const PLAN_STATE_CHECK_GRACE_END_LOOKBACK_DAYS = 7;
 
 /**
- * The seat sync (BL9, D55 — WC-65, ROUTE row R52): off. Members are unlimited on every plan, so the
- * member count is no longer pushed to Stripe as the quantity (it stays 1) and the hourly seat
- * reconcile is not scheduled. A billing product switch, not an environment setting (P4).
+ * The quantity every Stripe subscription is billed at (change-flowdm-no-limits SB2, D15): one — a
+ * plan is a flat price, a team has any number of members and nothing bills per seat. Sent on create
+ * and on the second phase of a scheduled move down (the current phase keeps what was billed). A
+ * billing constant, not environment-varying (P4).
  */
-export const BILLING_SEAT_SYNC_ENABLED: boolean = false;
+export const STRIPE_SUBSCRIPTION_QUANTITY = 1;
 
 /**
  * Statuses in which the organization's paid plan needs a card on file: removing its only card is

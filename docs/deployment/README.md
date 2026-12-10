@@ -65,3 +65,4 @@ GitHub repo/environment sync is meepzo-be's own tooling:
 | [maintenance-database-role.md](runbooks/maintenance-database-role.md)                  | Dedicated `meepzo_be_maintenance` role + `DATABASE_MAINTENANCE_URL` provisioning.   |
 | [worker-scaling.md](runbooks/worker-scaling.md)                                         | BullMQ worker process: scaling, concurrency, resource envelope.            |
 | [stripe-subscription-reconciliation.md](runbooks/stripe-subscription-reconciliation.md) | API-initiated subscription changes vs Stripe webhooks — reconciliation.    |
+| [stripe-subscription-quantity-reset.md](runbooks/stripe-subscription-quantity-reset.md) | One-off: Stripe subscriptions above one seat set to one, no proration.     |

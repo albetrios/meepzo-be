@@ -19,6 +19,7 @@ import { createTestSubscription } from '@/domains/billing/__tests__/factories/su
 import { getOperatorDatabase } from '@/tests/helpers/operator-database.js';
 import { memberships } from '@/domains/tenancy/sub-domains/membership/membership.schema.js';
 import { subscriptions } from '@/domains/billing/sub-domains/subscription/subscription.schema.js';
+import { plans } from '@/domains/billing/sub-domains/plan/plan.schema.js';
 import { and, eq } from 'drizzle-orm';
 import type { FastifyInstance } from 'fastify';
 import { generatePublicId } from '@/shared/utils/identity/public-id.util.js';
@@ -40,7 +41,6 @@ vi.mock('@/infrastructure/payment/stripe.client.js', async (importOriginal) => {
     cancelStripeSubscription: unreachable,
     resumeStripeSubscription: unreachable,
     updateStripeSubscription: unreachable,
-    updateStripeSubscriptionQuantity: unreachable,
   };
 });
 
@@ -53,6 +53,26 @@ const BILLING_PERMISSIONS = {
 } as const;
 
 const ALL_BILLING_PERMISSIONS = Object.values(BILLING_PERMISSIONS);
+
+/**
+ * A test plan whose stored `included_seats` is `includedSeats` — written straight to the column,
+ * which nothing reads since change-flowdm-no-limits PL5 (the test plan factory no longer sets it;
+ * the column stays until release 2). Proves a stored seat value changes nothing.
+ */
+async function createTestPlanWithStoredSeats({
+  name,
+  includedSeats,
+}: {
+  name?: string;
+  includedSeats: number;
+}) {
+  const plan = await createTestPlan(name === undefined ? {} : { name });
+  await getOperatorDatabase()
+    .update(plans)
+    .set({ included_seats: includedSeats })
+    .where(eq(plans.id, plan.id));
+  return plan;
+}
 
 /**
  * Integration tests for subscription mutation endpoints:
@@ -235,9 +255,10 @@ describe('Billing Subscription Mutations — Integration', () => {
       expect(body.data).toBeDefined();
     });
 
-    it('suspends no member when the organization moves to a one-seat plan (BL9 — F2 retired at R24)', async () => {
-      // Owner + 2 active members = 3 seats used. A move to a 1-seat plan used to suspend the 2
-      // non-owner members (F2); feat-instagram-dm-sending BL9 removed that — nobody is suspended.
+    it('suspends no member when the organization moves to a plan storing one seat (BL9 — F2 retired at R24)', async () => {
+      // Owner + 2 active members. A move to a 1-seat plan used to suspend the 2 non-owner members
+      // (F2); feat-instagram-dm-sending BL9 removed that, and since change-flowdm-no-limits (D15)
+      // nothing reads a plan's stored seats at all — nobody is suspended.
       const {
         user: owner,
         organization,
@@ -265,7 +286,10 @@ describe('Billing Subscription Mutations — Integration', () => {
         roleId: memberRole.id,
       });
 
-      const oneSeatPlan = await createTestPlan({ name: 'Solo Plan', includedSeats: 1 });
+      const oneSeatPlan = await createTestPlanWithStoredSeats({
+        name: 'Solo Plan',
+        includedSeats: 1,
+      });
       const response = await injectAuthenticated(app, {
         method: 'POST',
         url: testApiPath(`/billing/subscriptions/${subscription.public_id}/change-plan`),
@@ -324,7 +348,7 @@ describe('Billing Subscription Mutations — Integration', () => {
         .update(memberships)
         .set({ joined_at: new Date('2026-02-01T00:00:00Z') })
         .where(eq(memberships.id, newerMembership.id));
-      const twoSeatPlan = await createTestPlan({ includedSeats: 2 });
+      const twoSeatPlan = await createTestPlanWithStoredSeats({ includedSeats: 2 });
 
       const response = await injectAuthenticated(app, {
         method: 'POST',
@@ -356,7 +380,10 @@ describe('Billing Subscription Mutations — Integration', () => {
         subscription,
         token,
       } = await createBillingMutationContext();
-      const zeroSeatPlan = await createTestPlan({ name: 'Tiny Plan', includedSeats: 0 });
+      const zeroSeatPlan = await createTestPlanWithStoredSeats({
+        name: 'Tiny Plan',
+        includedSeats: 0,
+      });
 
       const response = await injectAuthenticated(app, {
         method: 'POST',
@@ -381,9 +408,12 @@ describe('Billing Subscription Mutations — Integration', () => {
       expect(ownerStatus).toBe('active');
     });
 
-    it('allows the downgrade when the new plan still has enough seats for the active members (F2)', async () => {
+    it('allows a move to a plan storing five seats — the stored value is never read (change-flowdm-no-limits PL5)', async () => {
       const { subscription, token } = await createBillingMutationContext();
-      const fittingPlan = await createTestPlan({ name: 'Roomy Plan', includedSeats: 5 });
+      const fittingPlan = await createTestPlanWithStoredSeats({
+        name: 'Roomy Plan',
+        includedSeats: 5,
+      });
 
       const response = await injectAuthenticated(app, {
         method: 'POST',

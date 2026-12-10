@@ -14,15 +14,6 @@ vi.mock('@/shared/utils/text/email.util.js', () => ({
   isDisposableEmailBlocked: vi.fn().mockReturnValue(false),
 }));
 
-// The seat-availability check acquires a per-organization advisory lock (real DB in production). Mock only
-// the lock (keep RESOURCE_QUOTA_LOCK_NAMESPACE) so the seat logic runs without a live connection.
-vi.mock('@/infrastructure/database/resource-quota-lock.util.js', async (importOriginal) => ({
-  ...(await importOriginal<
-    typeof import('@/infrastructure/database/resource-quota-lock.util.js')
-  >()),
-  acquireResourceQuotaLock: vi.fn().mockResolvedValue(undefined),
-}));
-
 vi.mock('@/infrastructure/database/contexts/database-context.js', async (importOriginal) => {
   const actual = await importOriginal<Record<string, unknown>>();
   return {
@@ -160,7 +151,6 @@ describe('MembershipService — the invitation endings and a departing login (la
   const leaveStep: MembershipLeavePort = {
     releaseEndedMembership: vi.fn().mockResolvedValue(undefined),
   };
-  const enqueueSeatQuantitySync = vi.fn();
 
   const service = new MembershipService(
     organizationService,
@@ -178,10 +168,6 @@ describe('MembershipService — the invitation endings and a departing login (la
     membershipAdditionalRolesRepository,
   );
   service.wireLeaveStep(leaveStep);
-  service.wireSeatEnforcement({
-    reserveSeatCeilingForMemberAdd: vi.fn().mockResolvedValue(null),
-    enqueueSeatQuantitySync,
-  });
 
   /** A harness that left the invitation service out. */
   const bareService = new MembershipService(
@@ -255,13 +241,10 @@ describe('MembershipService — the invitation endings and a departing login (la
         inviteeUserId: endedRow.user_id,
         inviteeName: 'Ann Lee',
       });
-      // After the commit: the invitee's cached permissions and the freed seat.
+      // After the commit: the invitee's cached permissions.
       expect(invalidatePermissions).toHaveBeenCalledWith({
         userId: 'user_public',
         organizationId: 'org_public',
-      });
-      expect(enqueueSeatQuantitySync).toHaveBeenCalledWith({
-        organization_public_id: 'org_public',
       });
       expect(result).toEqual({
         id: 'inv_public',
@@ -305,7 +288,6 @@ describe('MembershipService — the invitation endings and a departing login (la
       expect(membershipRepository.softDelete).not.toHaveBeenCalled();
       expect(membershipInvitationService.notifyDeclined).not.toHaveBeenCalled();
       expect(invalidatePermissions).not.toHaveBeenCalled();
-      expect(enqueueSeatQuantitySync).not.toHaveBeenCalled();
     });
 
     it('is a 404 when the membership is already gone', async () => {
@@ -343,7 +325,7 @@ describe('MembershipService — the invitation endings and a departing login (la
       expiredBefore,
     };
 
-    it('revokes the long-expired invite, ends the membership as invitation_expired and frees the seat', async () => {
+    it('revokes the long-expired invite and ends the membership as invitation_expired', async () => {
       await expect(service.endExpiredInvitation(sweepInput)).resolves.toBe(true);
       expect(organizationService.findOrganizationByPublicId).toHaveBeenCalledWith('org_public');
       expect(membershipInvitationService.revokeExpiredForMembership).toHaveBeenCalledWith({
@@ -362,9 +344,6 @@ describe('MembershipService — the invitation endings and a departing login (la
         userId: 'user_public',
         organizationId: 'org_public',
       });
-      expect(enqueueSeatQuantitySync).toHaveBeenCalledWith({
-        organization_public_id: 'org_public',
-      });
     });
 
     it('skips an organization that is gone, before any read in its context', async () => {
@@ -372,7 +351,6 @@ describe('MembershipService — the invitation endings and a departing login (la
       await expect(service.endExpiredInvitation(sweepInput)).resolves.toBe(false);
       expect(organizationService.requireOrganizationRecordByPublicId).not.toHaveBeenCalled();
       expect(membershipRepository.findByPublicId).not.toHaveBeenCalled();
-      expect(enqueueSeatQuantitySync).not.toHaveBeenCalled();
     });
 
     it.each([
@@ -395,11 +373,10 @@ describe('MembershipService — the invitation endings and a departing login (la
       expect(invalidatePermissions).not.toHaveBeenCalled();
     });
 
-    it('skips when the leave step refuses the end, without purging or syncing', async () => {
+    it('skips when the leave step refuses the end, without purging', async () => {
       vi.mocked(membershipRepository.softDelete).mockResolvedValueOnce(null);
       await expect(service.endExpiredInvitation(sweepInput)).resolves.toBe(false);
       expect(invalidatePermissions).not.toHaveBeenCalled();
-      expect(enqueueSeatQuantitySync).not.toHaveBeenCalled();
     });
 
     it('is a ConfigurationError in a harness without the invitation service', async () => {
@@ -462,7 +439,6 @@ describe('MembershipService — the invitation endings and a departing login (la
         userId: 'user_public',
         organizationId: 'org_team',
       });
-      expect(enqueueSeatQuantitySync).toHaveBeenCalledWith({ organization_public_id: 'org_team' });
       expect(result).toEqual({ organizationPublicIds: ['org_team'] });
     });
 
@@ -491,7 +467,6 @@ describe('MembershipService — the invitation endings and a departing login (la
       expect(membershipRepository.softDelete).not.toHaveBeenCalled();
       expect(withAppDatabaseContext).not.toHaveBeenCalled();
       expect(invalidatePermissions).not.toHaveBeenCalled();
-      expect(enqueueSeatQuantitySync).not.toHaveBeenCalled();
       // The deleted organization is left out; the past and personal ones still hold the user's details.
       expect(result.organizationPublicIds).toEqual(['org_past', 'org_personal']);
     });
@@ -506,13 +481,12 @@ describe('MembershipService — the invitation endings and a departing login (la
       expect(result.organizationPublicIds).toEqual(['org_team']);
     });
 
-    it('skips the purge and the seat sync for a membership the leave step refused', async () => {
+    it('skips the purge for a membership the leave step refused', async () => {
       vi.mocked(membershipRepository.listForDepartingUser).mockResolvedValueOnce([liveTeamRow]);
       vi.mocked(membershipRepository.softDelete).mockResolvedValueOnce(null);
       const result = await service.removeAllForDepartingUser(10);
       expect(leaveStep.releaseEndedMembership).not.toHaveBeenCalled();
       expect(invalidatePermissions).not.toHaveBeenCalled();
-      expect(enqueueSeatQuantitySync).not.toHaveBeenCalled();
       expect(result.organizationPublicIds).toEqual(['org_team']);
     });
 

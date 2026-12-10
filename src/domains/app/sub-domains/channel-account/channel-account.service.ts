@@ -8,8 +8,7 @@ import {
   startInstagramAccountChainBestEffort,
 } from '@/domains/app/sub-domains/instagram-account/queues/instagram-account-tasks.queue.js';
 import { MessageMonthCountRepository } from '@/domains/app/sub-domains/instagram-sending/message-month-count.repository.js';
-import { can, limit } from '@/domains/billing/sub-domains/entitlement/entitlement-snapshot.util.js';
-import { buildPlanRefusal } from '@/domains/billing/sub-domains/entitlement/entitlement-refusal.util.js';
+import { can } from '@/domains/billing/sub-domains/entitlement/entitlement-snapshot.util.js';
 import type { EntitlementSnapshot } from '@/domains/billing/sub-domains/entitlement/entitlement.types.js';
 import type { OrganizationService } from '@/domains/tenancy/sub-domains/organization/organization.service.js';
 import {
@@ -39,12 +38,10 @@ import { serializeInstagramAccountSettings } from '@/domains/app/sub-domains/ins
 import type { InstagramAccountSettingsChannelAccountPort } from '@/domains/app/sub-domains/instagram-account/instagram-account-settings/instagram-account-settings.types.js';
 import {
   type ChannelAccountEntitlementService,
-  readChannelAccountsMax,
   readEntitlementSnapshot,
 } from './channel-account-entitlement.util.js';
 import {
   CHANNEL_ACCOUNT_CHANNELS,
-  CHANNEL_ACCOUNT_PLAN_STOP_REASON,
   CHANNEL_ACCOUNT_STATUS,
   type ChannelAccountChannel,
   type ChannelAccountPlanStopReason,
@@ -64,11 +61,7 @@ import {
   type ChannelAccountBlocker,
   type ChannelFeature,
 } from './channel-account-capabilities.constants.js';
-import {
-  channelAccountAlreadyActiveError,
-  channelAccountNotFoundError,
-  stopChannelAccountInvalidError,
-} from './channel-account-error.util.js';
+import { channelAccountNotFoundError } from './channel-account-error.util.js';
 import type {
   ChannelAccountRepository,
   ChannelAccountRow,
@@ -96,7 +89,6 @@ import type {
   ChannelFeatureCheckResult,
   ChannelFeatureProblem,
 } from './channel-account.types.js';
-import { pickChannelAccountsInPlan } from './channel-account-plan-stop.util.js';
 
 /**
  * The organization's week as {@link ChannelAccountService.readWeeklySummary} answers it — the shape
@@ -118,7 +110,6 @@ export interface ChannelAccountWeeklySummary {
     topAutomationName: string | null;
   }[];
   monthUsed: number;
-  monthLimit: number | null;
 }
 
 /**
@@ -246,24 +237,23 @@ function toBlocker({
 }
 
 /**
- * The channel account service (feat-instagram-dm-sending routes-final § 1B — routes 6–11): lists and
- * reads the organization's accounts, disconnects one, pauses and resumes its sending, swaps which
- * accounts are active within the plan; the guarded break (CA4); the one feature check (CA11); and
- * the channel connection's account port (MC5–MC8), over `app.channel_accounts` and its Instagram
- * extension.
+ * The channel account service (feat-instagram-dm-sending routes-final § 1B — routes 6–10): lists and
+ * reads the organization's accounts, disconnects one, pauses and resumes its sending; the plan
+ * change's plan stops; the guarded break (CA4); the one feature check (CA11); and the channel
+ * connection's account port (MC5–MC8), over `app.channel_accounts` and its Instagram extension.
  *
  * @remarks
  * Algorithm:
  * - Every database step runs in `withAppDatabaseContext` with the caller's organization scope; a
  *   port call joins the caller's open unit of work.
  * - No Meta call inside a unit of work (1B.10): route 8 reads, closes, unsubscribes, then writes.
- * - Route 11 takes the organization's account-limit lock — the pick's (MC7) — before it counts.
+ * - The plan change's pass takes the organization's account-limit lock — the pick's (MC7) — so a
+ *   pass and a pick never interleave.
  *
  * Failure modes:
  * - `404 channel_account_not_found` (another organization's, a revoked or a missing account);
  *   `404 team_organization_required` on reads and `422` on writes from a personal organization
- *   (CA6); route 11's `409 channel_account_already_active`, `409 plan_account_limit` and
- *   `400 stop_channel_account_id` (CA9).
+ *   (CA6).
  *
  * Side effects:
  * - Writes `app.channel_accounts`, and the Instagram extension only through
@@ -271,10 +261,10 @@ function toBlocker({
  *   Meta's `subscribed_apps` (best effort).
  *
  * Notes:
- * - The lane steps of routes 8–11 and of the break go through {@link ChannelAccountLanePort}
- *   (sub-domain 6's lane service, ROUTE row R18) and the plan stop an activated account takes
- *   through {@link ChannelAccountPlanStopPort} (`plan_limit` from sub-domain 6's month count, R18;
- *   `plan_ended`, R24). Both are optional constructor arguments so a unit test can leave them out.
+ * - The lane steps of routes 8–10, of the plan change and of the break go through
+ *   {@link ChannelAccountLanePort} (sub-domain 6's lane service, ROUTE row R18) and the
+ *   organization's plan stop through {@link ChannelAccountPlanStopPort} (`plan_ended`, R24). Both
+ *   are optional constructor arguments so a unit test can leave them out.
  * - The audit entries are the controller's, after commit (D36).
  */
 export class ChannelAccountService
@@ -611,157 +601,31 @@ export class ChannelAccountService
   }
 
   /**
-   * Route 11 (CA9): makes a "not in your plan" account active, swapping out a named active account
-   * at the plan's limit.
-   *
-   * @remarks
-   * Algorithm:
-   * 1. Outside any unit: the organization's entitlement, resolved once (change-plan-gates AP4,
-   *    P24) — its `channel_accounts_max` (`limit()`, Free's 1 when it reads `null`, P39), passed on
-   *    to the plan stop below.
-   * 2. One unit under the organization's account-limit lock (the pick's, MC7): the team check
-   *    (`422`); the account (`404`); not `plan_downgrade` → `409 channel_account_already_active`;
-   *    the named account must be another active account of the organization (`400
-   *    stop_channel_account_id`); count the active accounts — at the limit with none named →
-   *    `409 plan_account_limit` (the module's `buildPlanRefusal`); the named account takes `plan_downgrade` and its lanes stop; the
-   *    activated account's `plan_downgrade` gives way to the organization's own plan stop
-   *    (`plan_ended` / `plan_limit` through {@link ChannelAccountPlanStopPort}, or none).
-   * 3. After commit: the activated account's lanes wake.
-   *
-   * Failure modes: as above. Side effects: two row updates; the lane steps. Replayed by its
-   * `X-Idempotency-Key`, so a network retry gets the swap's answer, not a `409`.
-   */
-  async activateAccount({
-    scope,
-    channelAccountPublicId,
-    stopChannelAccountPublicId,
-  }: {
-    scope: OrganizationPrincipalDatabaseScope;
-    channelAccountPublicId: string;
-    stopChannelAccountPublicId: string | null;
-  }): Promise<{
-    data: ChannelAccountOutput;
-    change: ChannelAccountChange;
-    stoppedChannelAccountPublicId: string | null;
-  }> {
-    const entitlement = await readEntitlementSnapshot({
-      entitlementService: this.entitlementService,
-      scope,
-    });
-    const accountsMax = readChannelAccountsMax(entitlement);
-    const result = await withAppDatabaseContext({
-      scope,
-      callback: async () => {
-        const organizationId = await this.requireWritableOrganization(scope);
-        await this.accountRepository.lockOrganizationForAccountLimit(organizationId);
-        const account = await this.requireLiveAccount({ organizationId, channelAccountPublicId });
-        if (account.plan_stop_reason !== CHANNEL_ACCOUNT_PLAN_STOP_REASON.PLAN_DOWNGRADE) {
-          throw channelAccountAlreadyActiveError();
-        }
-        const stopAccount = await this.findStopAccount({
-          organizationId,
-          account,
-          stopChannelAccountPublicId,
-        });
-        const activeCount = await this.accountRepository.countActive(organizationId);
-        if (activeCount >= accountsMax && stopAccount === null) {
-          throw buildPlanRefusal({
-            reason: 'plan_account_limit',
-            limit: accountsMax,
-            used: activeCount,
-          });
-        }
-        if (stopAccount !== null) {
-          await this.accountRepository.setPlanStop({
-            organizationId,
-            channelAccountId: stopAccount.id,
-            reason: CHANNEL_ACCOUNT_PLAN_STOP_REASON.PLAN_DOWNGRADE,
-          });
-          await this.lanePort?.stopLanes({
-            scope,
-            organizationId,
-            channelAccountId: stopAccount.id,
-            planStopReason: CHANNEL_ACCOUNT_PLAN_STOP_REASON.PLAN_DOWNGRADE,
-          });
-        }
-        const organizationStop =
-          (await this.planStopPort?.readOrganizationPlanStop({
-            scope,
-            organizationId,
-            entitlement,
-          })) ?? null;
-        const activated = await this.accountRepository.setPlanStop({
-          organizationId,
-          channelAccountId: account.id,
-          reason: organizationStop,
-        });
-        if (activated === null) throw channelAccountNotFoundError();
-        if (organizationStop !== null) {
-          await this.lanePort?.stopLanes({
-            scope,
-            organizationId,
-            channelAccountId: activated.id,
-            planStopReason: organizationStop,
-          });
-        }
-        return {
-          organizationId,
-          channelAccountId: activated.id,
-          data: await this.toAccountOutput({ scope, organizationId, account: activated }),
-          change: {
-            channelAccountPublicId: activated.public_id,
-            oldValue: { plan_stop_reason: account.plan_stop_reason },
-            newValue: { plan_stop_reason: activated.plan_stop_reason },
-          },
-          stoppedChannelAccountPublicId: stopAccount?.public_id ?? null,
-        };
-      },
-    });
-    await this.lanePort?.wakeLanes({
-      scope,
-      organizationId: result.organizationId,
-      channelAccountId: result.channelAccountId,
-    });
-    return {
-      data: result.data,
-      change: result.change,
-      stoppedChannelAccountPublicId: result.stoppedChannelAccountPublicId,
-    };
-  }
-
-  /**
    * Puts the organization's accounts' plan stops in line with its plan now (CA3, CA9 — WC-37, WC-38,
-   * ROUTE row R52): the accounts over the plan's limit take `plan_downgrade`, every account in the
-   * plan takes the organization's own stop (`plan_ended`, else `plan_limit`, else none).
+   * ROUTE row R52): every live account takes the organization's own stop (`plan_ended`, else none)
+   * — no account is held over a count (change-flowdm-no-limits CA3).
    *
    * @remarks
    * Algorithm: outside any unit, the organization's entitlement resolved once (change-plan-gates
-   * AP1, P24 — the limit through `limit()`, Free's 1 when it reads `null`, P39); then one
-   * unit under the organization's account-limit lock (the pick's and route 11's, MC7): the live
-   * accounts (oldest connected first); the organization's stop through
-   * {@link ChannelAccountPlanStopPort} (read in this unit — the month count against the plan's
-   * limit now); the accounts in the plan by {@link pickChannelAccountsInPlan} (while the plan has
-   * ended every account stays — nothing is trimmed or let back); each account whose
-   * stop differs is changed — a new `plan_ended` or `plan_downgrade` stops its lanes with its history
-   * row, a new `plan_limit` writes its history row only (the reply lane goes on, D62). One reason at
-   * a time (CA3): `plan_downgrade` is never replaced by the other two, `plan_ended` replaces
-   * `plan_limit`, and ending `plan_ended` re-derives `plan_limit`. Failure modes: none of its own —
+   * AP1, P24); then one unit under the organization's account-limit lock (the pick's, MC7 — it keeps
+   * this pass and a pick apart): the live accounts (oldest connected first); the organization's stop
+   * through {@link ChannelAccountPlanStopPort} (read in this unit); each account whose stop differs
+   * takes it — a new `plan_ended` stops its lanes with its history row. Nothing takes `plan_limit`
+   * or `plan_downgrade` any more (change-flowdm-no-limits CA1, CA3), so an account still holding one
+   * from before takes the organization's stop: none, or `plan_ended` while read-only (its
+   * `plan_downgrade` history row then ends when `plan_ended` does). Failure modes: none of its own —
    * a read failure rolls the unit back. Side effects: the account rows; the lanes' stops and history.
    * Notes: returns the organization's id, the entitlement snapshot (the plan-change job reads its
-   * switches with `can()`) and the moves; the caller wakes the
-   * lanes of each account whose stop got weaker, after the commit. Running it twice changes nothing
-   * the second time.
+   * switches with `can()`) and the moves; the caller wakes the lanes of each account whose stop got
+   * weaker, after the commit. Running it twice changes nothing the second time.
    */
   async applyOrganizationPlanStops({
     scope,
-    keptChannelAccountPublicIds,
-    mayActivate,
   }: ChannelAccountPlanStopsInput): Promise<ChannelAccountPlanStopsResult> {
     const entitlement = await readEntitlementSnapshot({
       entitlementService: this.entitlementService,
       scope,
     });
-    const accountsMax = readChannelAccountsMax(entitlement);
     return withAppDatabaseContext({
       scope,
       callback: async () => {
@@ -777,38 +641,28 @@ export class ChannelAccountService
             organizationId,
             entitlement,
           })) ?? null;
-        // A plan that ended holds every account where it is (CA3): its Free features trim nothing —
-        // the limit applies again once a plan is picked.
-        const isPlanEnded = organizationStop === CHANNEL_ACCOUNT_PLAN_STOP_REASON.PLAN_ENDED;
-        const inPlan = pickChannelAccountsInPlan({
-          live,
-          accountsMax: isPlanEnded ? live.length : accountsMax,
-          keptChannelAccountPublicIds,
-          mayActivate: mayActivate && !isPlanEnded,
-        });
         const moves: ChannelAccountPlanStopMove[] = [];
         for (const account of live) {
-          const to = inPlan.has(account.id)
-            ? organizationStop
-            : CHANNEL_ACCOUNT_PLAN_STOP_REASON.PLAN_DOWNGRADE;
-          if (account.plan_stop_reason === to) continue;
+          if (account.plan_stop_reason === organizationStop) continue;
           const changed = await this.accountRepository.setPlanStop({
             organizationId,
             channelAccountId: account.id,
-            reason: to,
+            reason: organizationStop,
           });
           if (changed === null) continue;
-          const key = { scope, organizationId, channelAccountId: account.id };
-          if (to === CHANNEL_ACCOUNT_PLAN_STOP_REASON.PLAN_LIMIT) {
-            await this.lanePort?.recordPlanStop?.({ ...key, planStopReason: to });
-          } else if (to !== null) {
-            await this.lanePort?.stopLanes({ ...key, planStopReason: to });
+          if (organizationStop !== null) {
+            await this.lanePort?.stopLanes({
+              scope,
+              organizationId,
+              channelAccountId: account.id,
+              planStopReason: organizationStop,
+            });
           }
           moves.push({
             channelAccountId: account.id,
             channelAccountPublicId: account.public_id,
             from: account.plan_stop_reason as ChannelAccountPlanStopReason | null,
-            to,
+            to: organizationStop,
           });
         }
         return { organizationId, entitlement, moves };
@@ -1208,7 +1062,8 @@ export class ChannelAccountService
 
   /**
    * The organization's active accounts (not revoked, not `plan_downgrade`) — the count route 64 shows
-   * against the plan's `channel_accounts_max` (SN15), in the caller's unit.
+   * as `channel_accounts.used` (SN15; no maximum since change-flowdm-no-limits IS5), in the caller's
+   * unit.
    *
    * @remarks
    * Algorithm: one count. Failure modes: none. Side effects: none.
@@ -1469,13 +1324,12 @@ export class ChannelAccountService
    * The weekly summary's read (feat-instagram-dm-sending UN1, UN12, WC-58) — the app's side of
    * notify's `NotificationWeeklySummaryPort`: per live account of the organization its last days'
    * runs, DMs sent, % tapped, new contacts, emails and phones and top automation, plus this month's
-   * DM count and the plan's limit.
+   * DM count — no limit (change-flowdm-no-limits CA2).
    *
    * @remarks
    * - **Algorithm:** in the given organization scope (joining the job's unit): the organization,
-   *   one statement for every account (`ChannelAccountRepository.readWeeklySummary`), the month's
-   *   slots (`MessageMonthCountRepository.readMonth`) and the plan's `message_month_limit` (one
-   *   entitlement resolve, `limit()` — change-plan-gates AP1).
+   *   one statement for every account (`ChannelAccountRepository.readWeeklySummary`) and the
+   *   month's slots (`MessageMonthCountRepository.readMonth`).
    *   `tappedPercent` = runs with a tap ÷ runs started, rounded; the username is the display name
    *   without its `@`.
    * - **Failure modes:** a missing organization reads an empty week; read errors propagate.
@@ -1508,11 +1362,7 @@ export class ChannelAccountService
         return { accounts, monthUsed: month?.used ?? 0 };
       },
     });
-    if (read === null) return { accounts: [], monthUsed: 0, monthLimit: null };
-    const entitlement = await readEntitlementSnapshot({
-      entitlementService: this.entitlementService,
-      scope,
-    });
+    if (read === null) return { accounts: [], monthUsed: 0 };
     return {
       accounts: read.accounts.map((account) => ({
         channelAccountPublicId: account.channelAccountPublicId,
@@ -1529,7 +1379,6 @@ export class ChannelAccountService
         topAutomationName: account.topAutomationName,
       })),
       monthUsed: read.monthUsed,
-      monthLimit: limit({ snapshot: entitlement, key: 'message_month_limit' }),
     };
   }
 
@@ -1594,7 +1443,10 @@ export class ChannelAccountService
     });
   }
 
-  /** How many not-revoked accounts the organization has (the pick's count, MC7). */
+  /**
+   * How many not-revoked accounts the organization has — route 64's "being set up" check (no plan
+   * counts them since change-flowdm-no-limits CC1).
+   */
   async countLiveAccounts({
     scope,
     organizationId,
@@ -1834,32 +1686,6 @@ export class ChannelAccountService
       });
     }
     return revoked;
-  }
-
-  /** The named account of route 11, checked (CA9) — `null` when none is named. */
-  private async findStopAccount({
-    organizationId,
-    account,
-    stopChannelAccountPublicId,
-  }: {
-    organizationId: number;
-    account: ChannelAccountRow;
-    stopChannelAccountPublicId: string | null;
-  }): Promise<ChannelAccountRow | null> {
-    if (stopChannelAccountPublicId === null) return null;
-    const stopAccount = await this.accountRepository.findByPublicId({
-      organizationId,
-      channelAccountPublicId: stopChannelAccountPublicId,
-    });
-    if (
-      stopAccount === null ||
-      stopAccount.id === account.id ||
-      stopAccount.connection_status === CHANNEL_ACCOUNT_STATUS.REVOKED ||
-      stopAccount.plan_stop_reason === CHANNEL_ACCOUNT_PLAN_STOP_REASON.PLAN_DOWNGRADE
-    ) {
-      throw stopChannelAccountInvalidError();
-    }
-    return stopAccount;
   }
 
   /**

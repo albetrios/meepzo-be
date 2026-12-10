@@ -43,7 +43,7 @@ import type {
 /**
  * The lanes of an Instagram channel account and their stops (feat-instagram-dm-sending routes-final
  * § 6.A — SN12, SN13, SNC10): the four lanes made at the pick, the lane steps of the connection
- * (MC6–MC8), of the channel account (routes 8–11, the break — CA4, CA5, CA7–CA9) and of route 12
+ * (MC6–MC8), of the channel account (routes 8–10, the break — CA4, CA5, CA7–CA9) and of route 12
  * (IA14), the error stops and their history, and the guarded turn of a lane.
  *
  * @remarks
@@ -162,8 +162,8 @@ export class InstagramSendLaneService
   }
 
   /**
-   * Each lane with no error stop gets a new turn now (route 10's resume, route 11's activated
-   * account, route 12's limit change — AC-2.2, AC-3.8); a plan stop the account no longer holds is
+   * Each lane with no error stop gets a new turn now (route 10's resume, a plan stop that ends,
+   * route 12's limit change — AC-2.2, AC-3.8); a plan stop the account no longer holds is
    * ended in the history (`owner`).
    *
    * @remarks

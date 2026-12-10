@@ -268,7 +268,7 @@ export interface AutomationActionInput extends AutomationGetInput {
 
 /**
  * Route 32's input: the action's, plus the plan guard's entitlement snapshot (change-plan-gates
- * RG5, P24) — go-live's month and feature checks read the plan from it, not again.
+ * RG5, P24) — go-live's feature check reads the plan from it, not again.
  */
 export interface AutomationGoLiveInput extends AutomationActionInput {
   /** `request.entitlementSnapshot`; absent (a direct call), go-live resolves once. */
@@ -358,25 +358,6 @@ export interface AutomationAttachmentUploadPort {
     channelAccountPublicId: string;
     uploadPublicIds: readonly string[];
   }): Promise<boolean>;
-}
-
-/**
- * The month limit at go-live (check 4, D34) — sub-domain 6's month count (`readMonthLimitReached`):
- * the count's numbers when the plan's ceiling is reached, with the day it starts again
- * (change-instagram-ux-polish ML3), else `null`.
- */
-export interface AutomationMonthLimitPort {
-  readMonthLimitReached(input: {
-    scope: OrganizationPrincipalDatabaseScope;
-    organizationId: number;
-    /** Go-live's snapshot (K2): the month count reads the ceiling from it. */
-    entitlement?: EntitlementSnapshot | undefined;
-  }): Promise<{
-    limit: number;
-    used: number;
-    /** `YYYY-MM-DD` — the next 1st, or the billing period's end with `BILLING_PERIOD_COUNTERS_ENABLED`. */
-    resetsOn: string;
-  } | null>;
 }
 
 /** The usable-file read at go-live (check 15, D58) — the upload domain's `findUsableMessageFile` (R12). */

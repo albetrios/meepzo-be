@@ -1,9 +1,9 @@
-import { REPAIR_DUTY_BUDGET_MILLISECONDS } from '@/infrastructure/queue/worker-runtime/repair-duty.util.js';
-/** The every-minute backup check of the month notices (WC-56), on the intake queue (no payload). */
+/**
+ * The old every-minute backup check of the month notices (WC-56), on the intake queue (no payload).
+ *
+ * @remarks
+ * Release 1 only (change-flowdm-no-limits IS4, NT3, D34): the check and its scheduler are gone; the
+ * name stays so a job left in Redis at the deploy reaches the intake worker's no-op branch and its
+ * plan-gate declaration. Release 2 removes it.
+ */
 export const MESSAGE_MONTH_NOTICE_CHECK_JOB_NAME = 'check-month-limit-notices';
-
-/** The check looks at the organizations whose month count moved in the last this many minutes. */
-export const MESSAGE_MONTH_NOTICE_CHECK_LOOKBACK_MINUTES = 5;
-
-/** The check's time budget per run, in milliseconds (P94: 40 s of the minute). */
-export const MESSAGE_MONTH_NOTICE_CHECK_BUDGET_MILLISECONDS = REPAIR_DUTY_BUDGET_MILLISECONDS;

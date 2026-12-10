@@ -22,4 +22,26 @@ describe('subscription.validator', () => {
       ValidationError,
     );
   });
+
+  describe('the old fields accepted and ignored for one release (change-flowdm-no-limits D13, AC-48)', () => {
+    it('validateCreateSubscription accepts is_trial (true or false)', () => {
+      for (const isTrial of [true, false]) {
+        expect(
+          validateCreateSubscription({ plan_id: 'p', billing_cycle: 'monthly', is_trial: isTrial }),
+        ).toMatchObject({ plan_id: 'p', billing_cycle: 'monthly' });
+      }
+    });
+
+    it('validateCreateSubscription still refuses any other unknown field', () => {
+      expect(() =>
+        validateCreateSubscription({ plan_id: 'p', billing_cycle: 'monthly', trial_days: 7 }),
+      ).toThrow(ValidationError);
+    });
+
+    it('validateChangePlan still refuses any other unknown field', () => {
+      expect(() => validateChangePlan({ plan_id: 'p', billing_cycle: 'yearly' })).toThrow(
+        ValidationError,
+      );
+    });
+  });
 });

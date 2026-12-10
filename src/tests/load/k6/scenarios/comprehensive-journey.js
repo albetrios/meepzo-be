@@ -15,12 +15,11 @@
  *   create->read->update->delete lifecycles for roles, api-keys, notification-policies, webhooks.
  * Coverage once per VU (first iteration, RARE=true): the idempotent/heavy flows — data-export, an
  *   upload presign, and the member invite chain in an organization of the VU's own (create it ->
- *   subscribe it to a plan with a second seat -> add a member by email -> change their roles ->
- *   remove them -> invite again -> revoke the invitation -> delete the organization).
+ *   add a member by email -> change their roles -> remove them -> invite again -> revoke the
+ *   invitation -> delete the organization).
  *
  * Excludes destructive/external: DELETE /users/me, deleting any organization but the chain's own,
- * Stripe (the rig runs with no STRIPE_SECRET_KEY, so the chain's subscription is recorded locally),
- * MFA/WebAuthn, logout.
+ * Stripe, MFA/WebAuthn, logout.
  *
  * Run:  VUS=1 DURATION=60s  k6 run comprehensive-journey.js   (1-user baseline)
  *       VUS=100 DURATION=90s k6 run comprehensive-journey.js  (load)
@@ -182,8 +181,6 @@ const OP_NAMES = [
   'patch-organization-settings',
   'mark-all-read',
   'create-org',
-  'list-plans',
-  'create-subscription',
   'delete-org',
   'step-up',
   'data-export',
@@ -482,20 +479,14 @@ function phaseRareOnce(uniq) {
   think();
 }
 
-/** A new subscription that grants its plan's seats at once (`INCOMPLETE` waits for payment). */
-const ENTITLED_SUBSCRIPTION_STATUSES = ['TRIALING', 'ACTIVE'];
-
 /**
  * The member invite chain, in an organization of the VU's own.
  *
- * A pool organization cannot take another member: the bulk seed fills it to 12 members on a random
- * plan and billing state, past most seat ceilings (409 `seat_limit_reached`), and inviting into it
- * would touch real seeded members. So the chain creates a TEAM organization, subscribes it to the
- * cheapest plan with a second seat — the rig runs with no STRIPE_SECRET_KEY, so the API records the
- * subscription itself (`TRIALING`) and its seats apply at once — and deletes the organization at the
- * end, which cancels the subscription. The invitee is another pool user; an invited member cannot be
- * suspended (only an active one can, launch T10), so the chain changes their roles instead. The
- * session moves back to the VU's pool organization last.
+ * Inviting into a pool organization would touch its real seeded members, so the chain creates a
+ * TEAM organization — no subscription: no plan limits the team — and deletes it at the end. The
+ * invitee is another pool user; an invited member cannot be suspended (only an active one can,
+ * launch T10), so the chain changes their roles instead. The session moves back to the VU's pool
+ * organization last.
  */
 function memberInviteChain(uniq) {
   const invitee = pool[(__VU - 1 + 60) % pool.length];
@@ -513,27 +504,7 @@ function memberInviteChain(uniq) {
   if (!organizationId) return;
   if (!switchOrganization(organizationId)) return;
 
-  const plans = req('list-plans', 'GET', '/billing/plans').json('data') || [];
-  const plan = plans
-    .filter((candidate) => candidate.is_active)
-    .sort((a, b) => Number(a.price_monthly ?? 0) - Number(b.price_monthly ?? 0))
-    .find((candidate) => candidate.limits?.seats === null || (candidate.limits?.seats ?? 0) >= 2);
-  const subscription = plan
-    ? req(
-        'create-subscription',
-        'POST',
-        '/billing/subscriptions',
-        { plan_id: plan.id, billing_cycle: 'monthly' },
-        true,
-      ).json('data.status')
-    : null;
-  if (ENTITLED_SUBSCRIPTION_STATUSES.includes(subscription)) {
-    inviteChangeRemoveRevoke(uniq, invitee);
-  } else {
-    // No second seat — an API with a payment provider keeps an unpaid subscription on the Free
-    // ceiling. The member steps cannot run, and that fails the run instead of passing quietly.
-    unexpectedFailures.add(true);
-  }
+  inviteChangeRemoveRevoke(uniq, invitee);
 
   // Deleting an organization needs a recent step-up on this session.
   record('step-up', stepUpByEmailCode(token, cred.email));

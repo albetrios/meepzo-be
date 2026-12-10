@@ -86,7 +86,7 @@ export type UserOffboardingDependencies = {
   organizationOwnership?: UserOrganizationOwnershipPort | undefined;
   /**
    * Account deletion leaves every organization: team memberships removed as a manager's removal
-   * would (seat count reconciled), the personal organization tombstoned (tenancy).
+   * would, the personal organization tombstoned (tenancy).
    */
   tenancyDeparture?: UserTenancyDeparturePort | undefined;
   /** Erases the user's details from the stored webhook payloads of those organizations (notify). */
@@ -298,9 +298,9 @@ export class UserService {
     //       deletion can no longer mint a session for the soon-to-be-deleted user (sec-U1).
     //   (4) purge data-exports + uploads → now that sessions/tokens are dead, no concurrent
     //       writer can re-introduce rows.
-    //   (4b) leave every organization: team memberships removed (seat counts reconciled), the
+    //   (4b) leave every organization: team memberships removed, the
     //       personal organization tombstoned, and the user's details erased from the webhook
-    //       payloads of each — otherwise the memberships kept their seats and the account could
+    //       payloads of each — otherwise the memberships stayed live and the account could
     //       never be purged (the personal organization references it).
     //   (5) softDelete → flip deleted_at; this is the final DB-state mutation.
     //   (6) clearAvatarStorage → S3 cleanup after soft-delete succeeds.

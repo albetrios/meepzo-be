@@ -28,7 +28,7 @@ status are read from each Zod field, so this can never disagree with what boots.
 | `AUTH_SESSION_RETENTION_DAYS` | — | `30` |  | — |
 | `BACKLOG_ALERTS_ENABLED` | true \| false (or 1 \| 0) | `false` | ✓ | Step 0 of the DM engine hardening: the backlog alert duties (repair-duty age reporting beyond the metrics, the canary). Off keeps the previous behaviour. |
 | `BILLING_DUNNING_GRACE_DAYS` | — | `14` |  | — |
-| `BILLING_PERIOD_COUNTERS_ENABLED` | true \| false (or 1 \| 0) | `false` | ✓ | Step 1 of the DM engine hardening: counting the DM quota by billing period, delta counters, the in-memory Meta usage meter and the write-through caches. Off keeps the previous behaviour. |
+| `BILLING_PERIOD_COUNTERS_ENABLED` | true \| false (or 1 \| 0) | `false` | ✓ | Step 1 of the DM engine hardening: counting DMs by billing period, delta counters, the in-memory Meta usage meter and the write-through caches. Off keeps the previous behaviour. |
 | `BLOCK_DISPOSABLE_EMAIL` | — | `true` |  | — |
 | `CAPTCHA_BYPASS_ALLOWED` | — | `false` |  | — |
 | `CAPTCHA_BYPASS_HEADER` | — | — *(optional)* |  | — |

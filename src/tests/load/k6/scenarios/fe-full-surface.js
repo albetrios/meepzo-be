@@ -75,14 +75,12 @@ import { SharedArray } from 'k6/data';
  *
  * ## The subscription is opt-in
  *
- * A new organization has no subscription, so it gets the Free plan's single seat — and the owner
- * fills it, so the invite in step 44 is refused (`409 seat_limit_reached`) and steps 44-46 cannot
- * run. `SUBSCRIBE=true` adds step 42: `POST /billing/subscriptions` to the cheapest plan with a
- * second seat, as the app's plan picker does. Against an API with no payment provider
- * (`STRIPE_SECRET_KEY` unset — the nightly job) the API records that subscription itself,
- * `TRIALING`, and its seats apply at once; the member steps are then required. With Stripe
- * configured the call creates a sandbox subscription that waits for payment and keeps the Free
- * ceiling, so it stays off by default; without it the summary reports why steps 44-46 did not run.
+ * A new organization has no subscription and is on the Free plan; the member steps (43-46) need
+ * none — no plan limits the team. `SUBSCRIBE=true` adds step 42: `POST /billing/subscriptions` to
+ * the cheapest paid plan, as the app's plan picker does. Against an API with no payment provider
+ * (`STRIPE_SECRET_KEY` unset — the nightly job) the API records that subscription itself and it
+ * takes effect at once. With Stripe configured the call creates a sandbox subscription that waits
+ * for payment, so it stays off by default.
  *
  * ## Self-cleaning
  *
@@ -101,7 +99,7 @@ import { SharedArray } from 'k6/data';
  *   # include the step-up cluster (adds a 60s wait per VU, in parallel):
  *   BASE_URL=http://localhost:3000 VUS=20 STEP_UP=true k6 run src/tests/load/k6/scenarios/fe-full-surface.js
  *
- *   # include the subscription and so the member steps (an API started without STRIPE_SECRET_KEY):
+ *   # include the subscription (an API started without STRIPE_SECRET_KEY):
  *   BASE_URL=http://localhost:3000 VUS=20 SUBSCRIBE=true k6 run src/tests/load/k6/scenarios/fe-full-surface.js
  *
  *   # re-running within 5 minutes? DELETE /organization is 5 per 5 min per user — move along the pool:
@@ -181,7 +179,7 @@ const STEPS = [
   ['40-put-role-perms', 'PUT', '/tenancy/organization/roles/:id/permissions'],
   ['41-delete-role', 'DELETE', '/tenancy/organization/roles/:id'],
 
-  // ── settings › billing: a plan with a seat for the member, only when SUBSCRIBE=true ──
+  // ── settings › billing: a paid plan, only when SUBSCRIBE=true ──────────────
   ['42-subscribe', 'POST', '/billing/subscriptions'],
 
   // ── settings › members (needs a second identity) ───────────────────────────
@@ -228,7 +226,6 @@ const journeyComplete = new Rate('journey_complete');
 const orgsLeaked = new Counter('orgs_leaked');
 const teardownThrottled = new Counter('teardown_throttled');
 const cleanupVerified = new Counter('cleanup_verified');
-const seatLimitHit = new Counter('seat_limit_hit');
 
 export const options = {
   scenarios: {
@@ -311,19 +308,13 @@ function publicBlock() {
     [200],
   );
 
-  // An organization with no subscription falls back to the CHEAPEST ACTIVE plan's seat allowance
-  // (`SubscriptionService.reserveSeatCeilingForMemberAdd` → `getFreePlanSeatCeiling`). Reading it
-  // here lets the member block decide up front whether an invite can fit, rather than firing a
-  // request that is certain to come back 409. An empty catalogue means no ceiling to enforce.
-  const active = rows(body(plans)).filter((plan) => plan.is_active);
-  active.sort((a, b) => Number(a.price_monthly ?? 0) - Number(b.price_monthly ?? 0));
-  const seatCeiling = active.length > 0 ? (active[0].limits?.seats ?? null) : null;
-  // The plan SUBSCRIBE=true takes: the cheapest with a seat for the owner AND the invitee (a null
-  // seat limit is unlimited).
-  const memberPlan =
-    active.find((plan) => plan.limits?.seats === null || (plan.limits?.seats ?? 0) >= 2) ?? null;
+  // The plan SUBSCRIBE=true takes: the cheapest paid one (a new organization is on Free already).
+  const paid = rows(body(plans)).filter(
+    (plan) => plan.is_active && Number(plan.price_monthly ?? 0) > 0,
+  );
+  paid.sort((a, b) => Number(a.price_monthly) - Number(b.price_monthly));
 
-  return { ok: state.ok, seatCeiling, memberPlan };
+  return { ok: state.ok, subscribePlan: paid[0] ?? null };
 }
 
 /** 07-15 the account surface the app renders once signed in. */
@@ -734,31 +725,25 @@ function roleBlock(auth, unique) {
   return state.ok;
 }
 
-/** A new subscription that grants its plan's seats at once (`INCOMPLETE` waits for payment). */
+/** A new subscription whose plan applies at once (`INCOMPLETE` waits for payment). */
 const ENTITLED_SUBSCRIPTION_STATUSES = ['TRIALING', 'ACTIVE'];
 
 /**
- * 42 settings › billing — only when SUBSCRIBE=true: subscribe the organization to the cheapest plan
- * with a seat for the member the next block invites.
+ * 42 settings › billing — only when SUBSCRIBE=true: subscribe the organization to the cheapest paid
+ * plan.
  *
- * A new organization has no subscription, so it gets the Free plan's single seat, and the owner
- * already fills it. Against an API with no payment provider (`STRIPE_SECRET_KEY` unset — the
- * nightly job) this is the subscription itself: the API records it locally, `TRIALING`, and the
- * plan's seats apply at once. With Stripe configured the same call creates a sandbox subscription
- * that waits for payment (`INCOMPLETE`) and keeps the Free ceiling, so leave SUBSCRIBE off there.
- * Deleting the organization at teardown cancels the subscription with it.
- *
- * Returns the seat ceiling the member block works against: the subscribed plan's, or the Free one
- * from the opening block when step 42 is skipped or grants nothing.
+ * Against an API with no payment provider (`STRIPE_SECRET_KEY` unset — the nightly job) this is the
+ * subscription itself: the API records it locally and the plan applies at once. With Stripe
+ * configured the same call creates a sandbox subscription that waits for payment (`INCOMPLETE`), so
+ * leave SUBSCRIBE off there. Deleting the organization at teardown cancels the subscription with it.
  */
 function subscriptionBlock(auth, opening) {
   const state = { ok: true };
-  const plan = opening.memberPlan;
+  const plan = opening.subscribePlan;
   if (!(SUBSCRIBE && plan)) {
-    // An empty catalogue has no ceiling to raise and nothing to subscribe to. A catalogue with no
-    // plan that seats two cannot host the member steps, and the member block fails for it.
+    // A catalogue with no paid plan has nothing to subscribe to.
     skip('42-subscribe');
-    return { ok: true, seatCeiling: opening.seatCeiling };
+    return true;
   }
 
   const subscribed = http.post(
@@ -772,13 +757,10 @@ function subscriptionBlock(auth, opening) {
   const created = record('42-subscribe', subscribed, [200]);
   const entitled =
     created && ENTITLED_SUBSCRIPTION_STATUSES.includes(String(body(subscribed).status));
-  check(subscribed, { "42 subscription grants the plan's seats": () => entitled });
+  check(subscribed, { '42 subscription applies its plan at once': () => entitled });
   if (!entitled) state.ok = false;
 
-  return {
-    ok: state.ok,
-    seatCeiling: entitled ? (plan.limits?.seats ?? null) : opening.seatCeiling,
-  };
+  return state.ok;
 }
 
 /**
@@ -789,7 +771,7 @@ function subscriptionBlock(auth, opening) {
  * call happens later, in the mail worker, never in this request. Deleting the organization at
  * teardown takes the membership with it.
  */
-function membershipBlock(auth, inviteeEmail, seatCeiling) {
+function membershipBlock(auth, inviteeEmail) {
   const state = { ok: true };
   const step = stepper(state);
 
@@ -818,19 +800,7 @@ function membershipBlock(auth, inviteeEmail, seatCeiling) {
     return false;
   }
 
-  // A seat is consumed by ACTIVE **and** INVITED memberships, and the owner already holds one. With
-  // the real plan catalogue seeded and no subscription, the ceiling is the Free plan's single seat,
-  // so there is no room for anyone else and the invite would come back 409 `seat_limit_reached`.
-  // SUBSCRIBE=true raises it first (step 42). Without it, skip rather than fire a request known to
-  // fail, so the board stays clean and the summary explains why these three did not run; with it,
-  // a full ceiling means the subscription did not take, and the journey fails.
-  const seatsUsed = rows(body(listed)).length;
-  if (seatCeiling !== null && seatsUsed >= seatCeiling) {
-    seatLimitHit.add(1);
-    for (const n of ['44-invite-member', '45-patch-membership', '46-delete-membership']) skip(n);
-    return !SUBSCRIBE;
-  }
-
+  // No plan limits the team, so the invite needs no subscription (step 42 or not).
   const invited = http.post(
     `${API}/tenancy/organization/memberships`,
     JSON.stringify({ emails: [inviteeEmail], role_ids: [member.id] }),
@@ -839,21 +809,9 @@ function membershipBlock(auth, inviteeEmail, seatCeiling) {
       tags: { name: '44-invite-member' },
     },
   );
-  // Without SUBSCRIBE a 409 `seat_limit_reached` is a PLAN constraint, not a failure: a new
-  // organization lands on the Free plan, which allows exactly one seat, so the owner is already the
-  // whole allowance. Accept that outcome so the run reads honestly either way: with no plans seeded
-  // the invite succeeds and the member routes run end to end; with the real catalogue seeded it is
-  // refused, and the summary says which happened instead of reporting a red run. With SUBSCRIBE
-  // the plan has the seat, so a refusal is a failure.
-  const seatLimited =
-    !SUBSCRIBE &&
-    invited.status === 409 &&
-    String(invited.body || '').includes('seat_limit_reached');
-  if (seatLimited) seatLimitHit.add(1);
-  const inviteOk = record('44-invite-member', invited, seatLimited ? [409] : [200, 201]);
+  const inviteOk = record('44-invite-member', invited, [200, 201]);
   if (!inviteOk) state.ok = false;
-  const membershipId =
-    !seatLimited && inviteOk ? (body(invited).results?.[0]?.membership_id ?? null) : null;
+  const membershipId = inviteOk ? (body(invited).results?.[0]?.membership_id ?? null) : null;
 
   if (membershipId) {
     step(
@@ -1182,9 +1140,8 @@ export function feFullJourney() {
   if (!apiKeyBlock(auth, unique)) state.ok = false;
   if (!webhookBlock(auth, unique)) state.ok = false;
   if (!roleBlock(auth, unique)) state.ok = false;
-  const seats = subscriptionBlock(auth, opening);
-  if (!seats.ok) state.ok = false;
-  if (!membershipBlock(auth, invitee.email, seats.seatCeiling)) state.ok = false;
+  if (!subscriptionBlock(auth, opening)) state.ok = false;
+  if (!membershipBlock(auth, invitee.email)) state.ok = false;
   if (!billingBlock(auth)) state.ok = false;
 
   const steppedUp = stepUpBlock(auth, cred.email);
@@ -1271,7 +1228,6 @@ export function handleSummary(data) {
   const throttled = m.teardown_throttled ? m.teardown_throttled.values.count : 0;
   const verified = m.cleanup_verified ? m.cleanup_verified.values.count : 0;
 
-  const seats = m.seat_limit_hit ? m.seat_limit_hit.values.count : 0;
   const summary = [
     ['users (VUs)', VUS],
     ['steps per user', planned],
@@ -1283,14 +1239,6 @@ export function handleSummary(data) {
     [
       'per-call avg/p95',
       `${ms(m.http_req_duration?.values.avg)} / ${ms(m.http_req_duration?.values['p(95)'])} ms`,
-    ],
-    [
-      'member invite',
-      seats > 0
-        ? SUBSCRIBE
-          ? `refused for ${seats} VU(s) — the subscription in step 42 did not grant a second seat`
-          : `refused for ${seats} VU(s) — Free plan allows 1 seat; steps 44-46 need SUBSCRIBE=true`
-        : 'accepted — member routes exercised end to end',
     ],
     [
       'ORGS LEAKED',

@@ -30,18 +30,17 @@ import type { PaymentProvider } from '@/domains/billing/sub-domains/subscription
 
 /**
  * Billing had no work budget of any kind on its list routes, and `GET /billing/subscriptions` is
- * the classic N+1 shape: it joins plans and then decorates **every row** with a cross-domain
- * seat count. The service's contract says that count is "resolved ONCE per request and reused
- * across every row" — a genuine invariant, and one that a refactor moving the count inside the
- * `rows.map` would break silently, since every existing assertion (status, body shape, seat
- * values) stays green while the request issues one extra membership COUNT per subscription.
+ * the classic N+1 shape: one organization lookup, one joined read, then work per row. Since
+ * change-flowdm-no-limits (SB3) no row carries a seat count, so the list reads nothing per row —
+ * a refactor that adds a per-row cross-domain call would break that silently, since every other
+ * assertion (status, body shape) stays green.
  *
  * Two complementary budgets:
  *
- * 1. an **exact call-count budget** on the cross-domain seat lookup, measured directly at the
- *    service with a counting port — no timing, no flake, and it targets the precise call site,
+ * 1. an **exact call-count budget** on the service's reads, measured directly with counting
+ *    ports — no timing, no flake, and it targets the precise call sites,
  * 2. a **scaling guard** at the HTTP boundary, which catches an N+1 introduced anywhere else in
- *    the request path (repository, serializer, RLS context churn) rather than only at that call.
+ *    the request path (repository, serializer, RLS context churn) rather than only at those calls.
  */
 const BILLING_PERMISSIONS = ['subscription:read', 'subscription:manage'] as const;
 
@@ -72,32 +71,28 @@ describe('Performance: billing list routes stay O(1) in cross-domain work', () =
 
   /**
    * Builds a {@link SubscriptionService} whose repository returns `rowCount` synthetic rows and
-   * whose membership port counts its invocations, so the seat-count budget is measured exactly.
+   * whose organization and repository ports count their invocations, so the budget is exact.
    */
   function buildCountingService(rowCount: number) {
-    const countActiveMembers = vi.fn().mockResolvedValue(4);
+    const requireOrganizationByPublicId = vi
+      .fn()
+      .mockResolvedValue({ id: 1, public_id: 'org_budget', type: 'TEAM' });
     const rows = Array.from({ length: rowCount }, (_, index) => ({
       public_id: `sub_row_${index}`,
       status: 'ACTIVE',
       billing_cycle: 'monthly',
-      seats: null,
-      plan_included_seats: 10,
     }));
+    const listByOrganization = vi.fn().mockResolvedValue(rows);
     const service = new SubscriptionService(
-      {
-        requireOrganizationByPublicId: vi
-          .fn()
-          .mockResolvedValue({ id: 1, public_id: 'org_budget', type: 'TEAM' }),
-      } as unknown as OrganizationService,
+      { requireOrganizationByPublicId } as unknown as OrganizationService,
       {} as unknown as PlanService,
-      { listByOrganization: vi.fn().mockResolvedValue(rows) } as unknown as SubscriptionRepository,
+      { listByOrganization } as unknown as SubscriptionRepository,
       {} as unknown as PaymentProvider,
-      { countActiveMembers },
     );
-    return { service, countActiveMembers };
+    return { service, requireOrganizationByPublicId, listByOrganization, rows };
   }
 
-  it('resolves the cross-domain seat count exactly once regardless of row count', async () => {
+  it('reads the organization and the rows exactly once regardless of row count — nothing per row', async () => {
     const single = buildCountingService(1);
     const large = buildCountingService(LARGE_LIST_ROW_COUNT);
 
@@ -106,12 +101,15 @@ describe('Performance: billing list routes stay O(1) in cross-domain work', () =
 
     expect(singleResult).toHaveLength(1);
     expect(largeResult).toHaveLength(LARGE_LIST_ROW_COUNT);
-    // The budget: ONE membership count per request, not one per subscription row.
-    expect(single.countActiveMembers).toHaveBeenCalledTimes(1);
-    expect(large.countActiveMembers).toHaveBeenCalledTimes(1);
-    // And every row still carries the decorated counters — a "budget" met by dropping the
-    // decoration entirely would be a regression, not a win.
-    expect(largeResult.every((row) => row.seats_used === 4 && row.seats_total === 10)).toBe(true);
+    // The budget: ONE organization lookup and ONE list read per request, not one per row.
+    for (const counted of [single, large]) {
+      expect(counted.requireOrganizationByPublicId).toHaveBeenCalledTimes(1);
+      expect(counted.listByOrganization).toHaveBeenCalledTimes(1);
+    }
+    // No per-row decoration: the rows are the repository's, with no seat counters
+    // (change-flowdm-no-limits SB3).
+    expect(largeResult).toEqual(large.rows);
+    expect(largeResult.some((row) => 'seats_used' in row || 'seats_total' in row)).toBe(false);
   });
 
   it('GET /billing/subscriptions does not scale its work with the number of subscriptions', async () => {
@@ -182,7 +180,7 @@ describe('Performance: billing list routes stay O(1) in cross-domain work', () =
         organizationId: organization.id,
         planId: plan.id,
         // Only one subscription may be non-terminal per organization (partial unique index), so the
-        // filler rows are CANCELED — they still exercise the join + per-row decoration.
+        // filler rows are CANCELED — they still exercise the join + per-row serialization.
         status: index === 0 ? 'ACTIVE' : 'CANCELED',
         providerSubscriptionId: null,
         providerCustomerId: 'cus_test_billing_budget',

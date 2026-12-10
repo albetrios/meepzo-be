@@ -94,8 +94,8 @@ function reasonOf(response: InjectHttpResult): string | undefined {
 /**
  * Routes 1–5, 40 and 42 of the channel connection (feat-instagram-dm-sending routes-final § 1,
  * ROUTE R3) over HTTP: the one-use state, the callback's refusals, one connection per business with
- * its encrypted token, the pick under the plan's limit (the organization lock), connected elsewhere
- * and not assigned, the reconnect that moves an account, the list and one read, "Disconnect
+ * its encrypted token, the pick of any number of accounts under the organization lock (no plan caps
+ * them — change-flowdm-no-limits CC1, CC2), connected elsewhere and not assigned, the reconnect that moves an account, the list and one read, "Disconnect
  * business", the gates (P59), team-only and idempotency. Meta is mocked with nock; the database,
  * Redis, auth, permissions and idempotency are real.
  */
@@ -122,7 +122,7 @@ describe('Channel connection routes', () => {
     await metaGraphCircuit.reset();
   });
 
-  /** Gives the team the Creator plan (3 accounts). */
+  /** Gives the team the Creator plan. */
   async function useCreatorPlan(organizationId = team.organization.id): Promise<void> {
     const plan = await createTestPlan({
       features: CREATOR_PLAN_FEATURES,
@@ -231,14 +231,14 @@ describe('Channel connection routes', () => {
         is_reconnect: boolean;
         channel_connection: { id: string; status: string; has_ads_access: boolean };
         accounts: Array<{ provider_account_id: string; state: string }>;
-        plan_room: { accounts_max: number; accounts_used: number; accounts_free: number };
       }>(response);
       expect(data.is_reconnect).toBe(false);
       expect(data.channel_connection.id).toMatch(/^chc_[a-z0-9]{21}$/);
       expect(data.channel_connection.status).toBe('connected');
       expect(data.channel_connection.has_ads_access).toBe(true);
       expect(data.accounts.map((account) => account.state)).toEqual(['free', 'free']);
-      expect(data.plan_room.accounts_used).toBe(0);
+      // change-flowdm-no-limits CC2: no plan caps the accounts, so the answer carries no room.
+      expect(data).not.toHaveProperty('plan_room');
       const [row] = await readChannelConnectionRows(team.organization.id);
       expect(row?.client_business_id).toBe(clientBusinessId);
       const [ciphertext] = await readChannelConnectionTokenCiphertexts({
@@ -433,14 +433,13 @@ describe('Channel connection routes', () => {
       expect(response.statusCode, response.body).toBe(200);
       const results = dataOf<{
         results: Array<{ provider_account_id: string; result: string }>;
-        plan_room: { accounts_used: number; accounts_max: number };
       }>(response);
       expect(results.results.map((item) => item.result)).toEqual([
         'connected',
         'connected_elsewhere',
         'not_assigned',
       ]);
-      expect(results.plan_room).toMatchObject({ accounts_used: 1, accounts_max: 3 });
+      expect(results).not.toHaveProperty('plan_room');
       const rows = await readInstagramAccountRows(team.organization.id);
       expect(rows.map((row) => row.instagram_user_id)).toEqual([free.id]);
       // AC-1.7 (R40): the set-up at Meta is an `instagram-account-setup` task after the commit —
@@ -471,57 +470,29 @@ describe('Channel connection routes', () => {
       expect(audit).toHaveLength(1);
     });
 
-    it('refuses picks over the plan limit with 409 plan_account_limit and saves nothing (AC-1.4)', async () => {
-      const state = await start();
-      const assigned = [nextAccount(), nextAccount()];
-      mockMetaLogin({ clientBusinessId: nextClientBusinessId(), assignedAccounts: assigned });
-      const connection = dataOf<{ channel_connection: { id: string } }>(await callback({ state }))
-        .channel_connection.id;
-      mockMetaPick({ assignedAccounts: assigned, pickedAccounts: assigned, subscription: 'none' });
-      const response = await pick({
-        channelConnectionPublicId: connection,
-        providerAccountIds: assigned.map((account) => account.id),
+    it('connects a second and a third account for an organization on Free — no plan caps them (change-flowdm-no-limits CC1)', async () => {
+      await connectInstagramAccountsThroughRoutes({
+        app,
+        token: team.ownerToken,
+        accounts: [nextAccount()],
       });
-      expect(response.statusCode).toBe(409);
-      expect(reasonOf(response)).toBe('plan_account_limit');
-      // The plan refusal contract (P269): Free's one account, none connected yet.
-      expect((response.json() as { error: object }).error).toMatchObject({
-        limit: 1,
-        used: 0,
-        upgrade_required: true,
-        // CN6: the same room the successful answers carry.
-        plan_room: { accounts_max: 1, accounts_used: 0, accounts_free: 1 },
+      const { pick: answer } = await connectInstagramAccountsThroughRoutes({
+        app,
+        token: team.ownerToken,
+        accounts: [nextAccount(), nextAccount()],
       });
-      // change-plan-gates AP4: the entitlement module's refusal builder answers the body the pick
-      // built itself before — every field, its value and its order.
-      const refusal = (response.json() as { error: Record<string, unknown> }).error;
-      expect(refusal).toEqual({
-        type: 'request_error',
-        code: 'conflict',
-        reason: 'plan_account_limit',
-        detail:
-          'Your plan has no room for these accounts. Pick fewer accounts or upgrade your plan.',
-        limit: 1,
-        used: 0,
-        upgrade_required: true,
-        plan_room: { accounts_max: 1, accounts_used: 0, accounts_free: 1 },
-        documentation_url: expect.stringMatching(/\/errors\/conflict$/),
-      });
-      expect(Object.keys(refusal)).toEqual([
-        'type',
-        'code',
-        'reason',
-        'detail',
-        'limit',
-        'used',
-        'upgrade_required',
-        'plan_room',
-        'documentation_url',
+      expect((answer.results as Array<{ result: string }>).map((item) => item.result)).toEqual([
+        'connected',
+        'connected',
       ]);
-      expect(await readInstagramAccountRows(team.organization.id)).toHaveLength(0);
+      expect(answer).not.toHaveProperty('plan_room');
+      const live = (await readInstagramAccountRows(team.organization.id)).filter(
+        (row) => row.connection_status !== 'revoked',
+      );
+      expect(live).toHaveLength(3);
     });
 
-    it('lets only one of two racing picks pass the limit (the organization lock, AC-1.4)', async () => {
+    it('connects both of two racing picks of different accounts — the organization lock serializes them (change-flowdm-no-limits CC1)', async () => {
       const state = await start();
       const first = nextAccount();
       const second = nextAccount();
@@ -552,11 +523,11 @@ describe('Channel connection routes', () => {
         pick({ channelConnectionPublicId: connection, providerAccountIds: [first.id] }),
         pick({ channelConnectionPublicId: connection, providerAccountIds: [second.id] }),
       ]);
-      expect(answers.map((answer) => answer.statusCode).sort()).toEqual([200, 409]);
+      expect(answers.map((answer) => answer.statusCode)).toEqual([200, 200]);
       const live = (await readInstagramAccountRows(team.organization.id)).filter(
         (row) => row.connection_status !== 'revoked',
       );
-      expect(live).toHaveLength(1);
+      expect(live.map((row) => row.instagram_user_id).sort()).toEqual([first.id, second.id].sort());
     });
 
     it('lets only one of two organizations picking the same account at the same moment connect it: the other 409 instagram_account_connected_elsewhere (MC7)', async () => {
@@ -828,11 +799,10 @@ describe('Channel connection routes', () => {
       expect(stateOf(fresh.id)).toBe('free');
       expect(stateOf(gone.id)).toBe('not_shared_any_more');
       expect(assets.every((asset) => asset.channel === 'instagram')).toBe(true);
-      const meta = (response.json() as { meta: { is_complete: boolean; plan_room: object } }).meta;
-      expect(meta).toMatchObject({
-        is_complete: true,
-        plan_room: { accounts_max: 3, accounts_used: 2, accounts_free: 1 },
-      });
+      const meta = (response.json() as { meta: { is_complete: boolean } }).meta;
+      expect(meta).toMatchObject({ is_complete: true });
+      // change-flowdm-no-limits CC2: no plan caps the accounts, so `meta` carries no room.
+      expect(meta).not.toHaveProperty('plan_room');
     });
 
     it('never names an account not shared any more from a list the page cap cut (CN7, P353)', async () => {
@@ -929,8 +899,8 @@ describe('Channel connection routes', () => {
         provider: 'meta',
         is_configured: true,
         can_manage: true,
-        plan_room: { accounts_max: 1, accounts_used: 0, accounts_free: 1 },
       });
+      expect(dataOf<object>(owner)).not.toHaveProperty('plan_room');
       expect(dataOf<{ can_manage: boolean }>(await read(team.viewerToken)).can_manage).toBe(false);
       const savedPageConfig = process.env.META_PAGE_CONFIG_ID;
       try {

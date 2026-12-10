@@ -5,7 +5,7 @@
       "source": "local",
       "sourceType": "local",
       "skillPath": "agent-os/skills/be-api-contract-guard/SKILL.md",
-      "computedHash": "4a42d2d75ba5f1a47a839ecd1339625fe1f223d4698c41347ca3ea7f6079abfa"
+      "computedHash": "c3f9ab8e689514063d8c71ba23d00039515a8d27701cbc067d15550c15835dec"
     },
     "be-auto-implement": {
       "source": "local",
@@ -263,7 +263,7 @@
       "source": "local",
       "sourceType": "local",
       "skillPath": "agent-os/skills/be-workers-events/SKILL.md",
-      "computedHash": "a8fb246cbfc1586bff6742e95a137b2685521dc698951945a35f49036fb31f28"
+      "computedHash": "1a8cc3c4a0b1766c2a7f8797b1544a7c3f5c775619729d570fc9959f79b3f311"
     },
     "ponytail": {
       "source": "DietrichGebert/ponytail",

@@ -24,15 +24,6 @@ vi.mock('@/shared/utils/text/email.util.js', () => ({
   isDisposableEmailBlocked: vi.fn().mockReturnValue(false),
 }));
 
-// The seat-availability check acquires a per-organization advisory lock (real DB in production). Mock only
-// the lock (keep RESOURCE_QUOTA_LOCK_NAMESPACE) so the seat logic runs without a live connection.
-vi.mock('@/infrastructure/database/resource-quota-lock.util.js', async (importOriginal) => ({
-  ...(await importOriginal<
-    typeof import('@/infrastructure/database/resource-quota-lock.util.js')
-  >()),
-  acquireResourceQuotaLock: vi.fn().mockResolvedValue(undefined),
-}));
-
 vi.mock('@/infrastructure/database/contexts/database-context.js', async (importOriginal) => {
   const actual = await importOriginal<Record<string, unknown>>();
   return {
@@ -50,12 +41,7 @@ vi.mock('@/infrastructure/database/contexts/database-context.js', async (importO
     ),
   };
 });
-import {
-  ConflictError,
-  ForbiddenError,
-  NotFoundError,
-  ValidationError,
-} from '@/shared/errors/index.js';
+import { ForbiddenError, NotFoundError, ValidationError } from '@/shared/errors/index.js';
 import { MembershipService } from '@/domains/tenancy/sub-domains/membership/membership.service.js';
 import type { OrganizationService } from '@/domains/tenancy/sub-domains/organization/organization.service.js';
 import type { MemberRoleService } from '@/domains/tenancy/sub-domains/member-roles/member-role.service.js';
@@ -138,8 +124,6 @@ describe('MembershipService', () => {
         new Map(ids.map((id) => [id, { public_id: `role_public_${id}`, name: 'Admin' }])),
     ),
     resolveLiveInvitationsByMembershipIds: vi.fn(async () => new Map()),
-    // REQ-4 seat enforcement: consulted only when the seat-enforcement port is wired.
-    countActiveByOrganization: vi.fn().mockResolvedValue(0),
     countLiveByMainRole: vi.fn().mockResolvedValue([]),
   } as unknown as MembershipRepository;
 
@@ -578,171 +562,12 @@ describe('MembershipService', () => {
     expect(membershipRepository.update).toHaveBeenCalled();
   });
 
-  describe('REQ-4 seat-cap enforcement (F1) — the suspend→add→reactivate bypass', () => {
-    // The shared `service` has no seat-enforcement port wired (so its create/update tests skip the
-    // check). Wire a LOCAL instance that reuses the same mocks so the check runs, without leaking
-    // the wiring into the sibling tests above.
-    const reserveSeatCeilingForMemberAdd = vi.fn();
-    const enqueueSeatQuantitySync = vi.fn().mockResolvedValue(undefined);
-    const seatEnforcedService = new MembershipService(
-      organizationService,
-      memberRoleService,
-      memberRolePermissionService,
-      membershipRepository,
-      authorizationService,
-      permissionRepository,
-      undefined,
-      undefined,
-      undefined,
-      undefined,
-      userService,
-      membershipInvitationService,
-      membershipAdditionalRolesRepository,
-    );
-    seatEnforcedService.wireSeatEnforcement({
-      reserveSeatCeilingForMemberAdd,
-      enqueueSeatQuantitySync,
-    });
-
-    it('create blocks a new member when the organization is already at its plan seat ceiling', async () => {
-      reserveSeatCeilingForMemberAdd.mockResolvedValue(3); // plan ceiling = 3
-      vi.mocked(membershipRepository.countActiveByOrganization).mockResolvedValue(3); // already full
-
-      await expect(
-        seatEnforcedService.create({
-          scope: asScope('org_public'),
-          body: { email: 'invitee@example.com', role_ids: ['role_public'] },
-          invited_by_user_public_id: 'inviter_public',
-        }),
-      ).rejects.toBeInstanceOf(ConflictError);
-      expect(membershipRepository.create).not.toHaveBeenCalled();
-    });
-
-    it('create consults the seat check and proceeds when the organization is under the ceiling', async () => {
-      reserveSeatCeilingForMemberAdd.mockResolvedValue(5);
-      vi.mocked(membershipRepository.countActiveByOrganization).mockResolvedValue(2);
-
-      await seatEnforcedService.create({
-        scope: asScope('org_public'),
-        body: { email: 'invitee@example.com', role_ids: ['role_public'] },
-        invited_by_user_public_id: 'inviter_public',
-      });
-
-      expect(reserveSeatCeilingForMemberAdd).toHaveBeenCalledWith(organization.id);
-      expect(membershipRepository.create).toHaveBeenCalled();
-    });
-
-    it('reactivating a SUSPENDED member re-runs the seat check and blocks at the ceiling (closes the suspend→add→reactivate bypass)', async () => {
-      // The documented exploit: suspend a member (frees a seat) → add a new member into the slot →
-      // reactivate the suspended one, overshooting the plan ceiling unbounded. SUSPENDED members are
-      // not counted, so a SUSPENDED→ACTIVE transition MUST re-run the same seat availability check.
-      vi.mocked(membershipRepository.findAnyByPublicId).mockResolvedValue({
-        ...membershipRow,
-        status: 'suspended',
-        joined_at: new Date(),
-      } as never);
-      reserveSeatCeilingForMemberAdd.mockResolvedValue(3);
-      vi.mocked(membershipRepository.countActiveByOrganization).mockResolvedValue(3);
-
-      await expect(
-        seatEnforcedService.update({
-          scope: asScope('org_public'),
-          membership_public_id: 'mem_public',
-          body: { status: 'active' },
-          updated_by_user_public_id: 'updater_public',
-        }),
-      ).rejects.toBeInstanceOf(ConflictError);
-      expect(membershipRepository.update).not.toHaveBeenCalled();
-    });
-
-    // A suspend frees a billable seat and a reactivation takes one back, exactly like remove/add.
-    // Neither told billing, so Stripe kept charging for a suspended seat (and under-charged for a
-    // reactivated one) until some unrelated member change happened to reconcile the quantity.
-    describe('REQ-4 seat-quantity sync on a status change', () => {
-      /** Drives `update` with a starting status and the row the write returns. */
-      const updateStatus = async (previousStatus: string, nextStatus: string) => {
-        vi.mocked(membershipRepository.findAnyByPublicId).mockResolvedValue({
-          ...membershipRow,
-          status: previousStatus,
-          joined_at: new Date(),
-        } as never);
-        vi.mocked(membershipRepository.update).mockResolvedValue({
-          ...membershipRow,
-          status: nextStatus,
-        } as never);
-        // Any SUSPENDED→ACTIVE reactivation re-runs the seat check first; keep it under the ceiling.
-        reserveSeatCeilingForMemberAdd.mockResolvedValue(10);
-        vi.mocked(membershipRepository.countActiveByOrganization).mockResolvedValue(1);
-        await seatEnforcedService.update({
-          scope: asScope('org_public'),
-          membership_public_id: 'mem_public',
-          body: { status: nextStatus },
-          updated_by_user_public_id: 'updater_public',
-        });
-      };
-
-      it('reconciles the Stripe quantity when a member is suspended (the seat is freed)', async () => {
-        await updateStatus('active', 'suspended');
-        expect(enqueueSeatQuantitySync).toHaveBeenCalledWith({
-          organization_public_id: 'org_public',
-        });
-      });
-
-      it('reconciles the Stripe quantity when a suspended member is reactivated', async () => {
-        await updateStatus('suspended', 'active');
-        expect(enqueueSeatQuantitySync).toHaveBeenCalledWith({
-          organization_public_id: 'org_public',
-        });
-      });
-
-      it('leaves billing alone when the seat count did not move', async () => {
-        // An active member saved as active again occupies the same seat — nothing to bill.
-        await updateStatus('active', 'active');
-        expect(enqueueSeatQuantitySync).not.toHaveBeenCalled();
-      });
-
-      it('leaves billing alone on a role-only change', async () => {
-        vi.mocked(membershipRepository.findAnyByPublicId).mockResolvedValue(membershipRow as never);
-        vi.mocked(membershipRepository.update).mockResolvedValue(membershipRow as never);
-
-        await seatEnforcedService.update({
-          scope: asScope('org_public'),
-          membership_public_id: 'mem_public',
-          body: { role_ids: ['role_public'] },
-          updated_by_user_public_id: 'updater_public',
-        });
-
-        expect(enqueueSeatQuantitySync).not.toHaveBeenCalled();
-      });
-    });
-  });
-
   describe('revokeInvitation (launch §2.C route 9)', () => {
-    const enqueueSeatQuantitySync = vi.fn();
-    const seatSyncedService = new MembershipService(
-      organizationService,
-      memberRoleService,
-      memberRolePermissionService,
-      membershipRepository,
-      authorizationService,
-      permissionRepository,
-      undefined,
-      undefined,
-      undefined,
-      undefined,
-      userService,
-      membershipInvitationService,
-      membershipAdditionalRolesRepository,
-    );
-    seatSyncedService.wireSeatEnforcement({
-      reserveSeatCeilingForMemberAdd: vi.fn().mockResolvedValue(null),
-      enqueueSeatQuantitySync,
-    });
     const invitedRow = { ...membershipRow, status: 'invited', joined_at: null };
 
-    it('revokes the pending invite, ends the invited membership (not_needed) and frees its seat', async () => {
+    it('revokes the pending invite and ends the invited membership (not_needed)', async () => {
       vi.mocked(membershipRepository.findByPublicId).mockResolvedValue(invitedRow as never);
-      await seatSyncedService.revokeInvitation({
+      await service.revokeInvitation({
         scope: asScope('org_public'),
         membership_public_id: 'mem_public',
       });
@@ -753,27 +578,23 @@ describe('MembershipService', () => {
         delete_reason: 'not_needed',
         delete_note: null,
       });
-      expect(enqueueSeatQuantitySync).toHaveBeenCalledWith({
-        organization_public_id: 'org_public',
-      });
     });
 
-    it('is a 404 with nothing ended or billed when the member has no pending invite', async () => {
+    it('is a 404 with nothing ended when the member has no pending invite', async () => {
       vi.mocked(membershipRepository.findByPublicId).mockResolvedValue(invitedRow as never);
       vi.mocked(membershipInvitationService.revokePendingForMembership).mockResolvedValueOnce(null);
       await expect(
-        seatSyncedService.revokeInvitation({
+        service.revokeInvitation({
           scope: asScope('org_public'),
           membership_public_id: 'mem_public',
         }),
       ).rejects.toBeInstanceOf(NotFoundError);
       expect(membershipRepository.softDelete).not.toHaveBeenCalled();
-      expect(enqueueSeatQuantitySync).not.toHaveBeenCalled();
     });
 
     it('is a 404 for a member who is not invited (already joined)', async () => {
       await expect(
-        seatSyncedService.revokeInvitation({
+        service.revokeInvitation({
           scope: asScope('org_public'),
           membership_public_id: 'mem_public',
         }),

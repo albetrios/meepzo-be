@@ -15,7 +15,7 @@ import {
 } from 'drizzle-orm/pg-core';
 import { billingSchema } from '@/infrastructure/database/pg-schemas.js';
 import { users } from '@/domains/user/user.schema.js';
-import type { PlanFeatures } from './plan.types.js';
+import type { PlanFeaturesStored } from './plan.types.js';
 
 /**
  * Drizzle table for `billing.plans` — the global subscription plan catalog with
@@ -33,9 +33,11 @@ export const plans = billingSchema.table(
     price_yearly: decimal('price_yearly', { precision: 10, scale: 2 }).notNull(),
     currency: varchar('currency', { length: 3 }).notNull().default('USD'),
     // BL12 (P83): typed features — no default; a row must carry the four keys (`chk_plans_features`).
-    features: jsonb('features').$type<PlanFeatures>().notNull(),
+    // Typed as stored (the plan read's input, change-flowdm-no-limits PL3); every read parses it.
+    features: jsonb('features').$type<PlanFeaturesStored>().notNull(),
     // REQ-4: seat allowance baked into the plan tier. NULL = unlimited/unmetered — every plan since
-    // `billing_flowdm_plans` (D55: members are unlimited on every plan).
+    // `billing_flowdm_plans` (D55: members are unlimited on every plan). No code reads or writes it
+    // since change-flowdm-no-limits PL5 (no seats); the column and its check go in release 2.
     included_seats: integer('included_seats'),
     stripe_product_id: varchar('stripe_product_id', { length: 255 }),
     stripe_price_monthly_id: varchar('stripe_price_monthly_id', { length: 255 }),

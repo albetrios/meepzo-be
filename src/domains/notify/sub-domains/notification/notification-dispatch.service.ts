@@ -63,7 +63,7 @@ export function buildNotificationEmailDedupeKey({
  * @remarks
  * - **Algorithm:** `channels` is what the emitter offers; the check before send narrows it per
  *   recipient (the kind's choices, the organization's mute). `dedupe_key` is the emitter's "once"
- *   key (once per stop, per month and line, per week, per invitation — UNQ2, P88): it rides in the
+ *   key (once per stop, per week, per invitation — UNQ2, P88): it rides in the
  *   row's `data.dedupe_key` and names the email's outbox key.
  * - **Failure modes:** none — a value shape.
  * - **Side effects:** none.
@@ -83,7 +83,7 @@ export interface DispatchNotificationInput {
   dedupe_key: string;
   /**
    * The emitter's own facts for the inbox row (`data`, beside `channels`, `locale`, `dedupe_key` —
-   * e.g. the month line's `percent`); never personal data.
+   * e.g. the payment-failed notice's `grace_ends_on`); never personal data.
    */
   data?: Readonly<Record<string, unknown>> | undefined;
 }

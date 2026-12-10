@@ -3,9 +3,7 @@ import {
   ConflictError,
   NotFoundError,
   UnprocessableEntityError,
-  fieldValidationError,
   type AppError,
-  type ValidationError,
 } from '@/shared/errors/index.js';
 import {
   CHANNEL_FEATURES,
@@ -21,21 +19,6 @@ import {
 /** `404 channel_account_not_found` — not this organization's, or revoked (CA6). */
 export function channelAccountNotFoundError(): NotFoundError {
   return new NotFoundError('Channel account').withReason('channel_account_not_found');
-}
-
-/** `409 channel_account_already_active` — route 11 on an account that is not "not in your plan" (CA9). */
-export function channelAccountAlreadyActiveError(): ConflictError {
-  return new ConflictError('errors:channelAccountAlreadyActive').withReason(
-    'channel_account_already_active',
-  );
-}
-
-/** `400` on `stop_channel_account_id` — malformed, the same account, not active, or another organization's (CA9). */
-export function stopChannelAccountInvalidError(): ValidationError {
-  return fieldValidationError({
-    field: 'stop_channel_account_id',
-    messageKey: 'errors:stopChannelAccountInvalid',
-  });
 }
 
 /**

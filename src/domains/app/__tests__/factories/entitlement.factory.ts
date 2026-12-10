@@ -28,7 +28,6 @@ export function planAccessOf(values: Partial<PlanAccess> = {}): PlanAccess {
         ? null
         : { publicId: 'pln_test', name: 'Plan' },
     features: null,
-    seatLimit: null,
     defaultedKeys: [],
     overrides: [],
     isPlanChoiceRequired: false,

@@ -67,8 +67,6 @@ export interface InstagramRepairMessageRow {
   /** The reopen counter (fix-dm-engine-hardening SNM9: the fast ticket's job id). */
   asks: number;
   instagram_message_id: string | null;
-  /** The account's plan stop, when the read asks for it (the 7-day expiry's `plan_limit`). */
-  plan_stop_reason: string | null;
   /** The fast lane's stop end, when the read asks for it (the spread after a stop, WC-13). */
   stop_until: Date | null;
 }
@@ -211,7 +209,7 @@ export class InstagramSendingRepairRepository {
       WHERE l.lane <> 'fast' AND l.id > ${afterLaneId} AND ${accountFree()}
         AND l.state = 'stopped' AND l.stop_reason = ANY(${TESTABLE_STOP_REASONS_ARRAY})
         AND l.stop_until <= ${at}
-        AND (a.plan_stop_reason IS NULL OR (a.plan_stop_reason = 'plan_limit' AND l.lane = 'reply'))
+        AND a.plan_stop_reason IS NULL
         AND (t.testing_until IS NULL OR t.testing_until <= ${at})
         AND EXISTS (
           SELECT 1 FROM app.instagram_outgoing_messages m
@@ -250,7 +248,7 @@ export class InstagramSendingRepairRepository {
         AND l.state IN ('ready', 'sleeping') AND l.stop_reason IS NULL
         AND (l.next_run_at IS NULL
           OR (l.state = 'sleeping' AND l.wait_reason = 'not_before' AND l.next_run_at > ${at}))
-        AND (a.plan_stop_reason IS NULL OR (a.plan_stop_reason = 'plan_limit' AND l.lane = 'reply'))
+        AND a.plan_stop_reason IS NULL
         AND EXISTS (
           SELECT 1 FROM app.instagram_outgoing_messages m
           WHERE m.channel_account_id = l.channel_account_id AND m.lane = l.lane
@@ -294,7 +292,7 @@ export class InstagramSendingRepairRepository {
     limit: number;
   }): Promise<InstagramRepairMessageRow[]> {
     return this.rows<InstagramRepairMessageRow>(sql`
-      SELECT ${MESSAGE_COLUMNS}, NULL::varchar AS plan_stop_reason,
+      SELECT ${MESSAGE_COLUMNS},
         CASE
           WHEN l.stop_reason IS NOT NULL THEN l.stop_until
           WHEN l.stop_cleared_at > ${now.toISOString()}::timestamptz
@@ -347,7 +345,7 @@ export class InstagramSendingRepairRepository {
     // The claim's attempt started at the same `now()` as `sending_at` (to the millisecond): one
     // day part read through `idx_instagram_send_attempts_message` (SNM6).
     return this.rows<InstagramRepairStuckMessageRow>(sql`
-      SELECT ${MESSAGE_COLUMNS}, NULL::varchar AS plan_stop_reason, NULL::timestamptz AS stop_until,
+      SELECT ${MESSAGE_COLUMNS}, NULL::timestamptz AS stop_until,
         f.id AS attempt_id, f.started_at AS attempt_started_at, f.count_group,
         f.call_started_at, f.provider_message_id
       FROM app.instagram_outgoing_messages m
@@ -423,7 +421,8 @@ export class InstagramSendingRepairRepository {
 
   /**
    * Waiting opening DMs, public replies and hides whose comment time is before `triggerBefore`
-   * (WC-15, `idx_instagram_outgoing_messages_expiry`); `plan_stop_reason` is the account's.
+   * (WC-15, `idx_instagram_outgoing_messages_expiry`). The account's plan stop is not read: every
+   * one expires as `expired` (change-flowdm-no-limits IS7).
    */
   async listExpiredWaitingMessages({
     triggerBefore,
@@ -435,7 +434,7 @@ export class InstagramSendingRepairRepository {
     limit: number;
   }): Promise<InstagramRepairMessageRow[]> {
     return this.rows<InstagramRepairMessageRow>(sql`
-      SELECT ${MESSAGE_COLUMNS}, a.plan_stop_reason, NULL::timestamptz AS stop_until
+      SELECT ${MESSAGE_COLUMNS}, NULL::timestamptz AS stop_until
       FROM app.instagram_outgoing_messages m
       JOIN app.channel_accounts a ON a.organization_id = m.organization_id AND a.id = m.channel_account_id
       JOIN tenancy.organizations o ON o.id = m.organization_id
@@ -460,7 +459,7 @@ export class InstagramSendingRepairRepository {
     limit: number;
   }): Promise<InstagramRepairMessageRow[]> {
     return this.rows<InstagramRepairMessageRow>(sql`
-      SELECT ${MESSAGE_COLUMNS}, NULL::varchar AS plan_stop_reason, NULL::timestamptz AS stop_until
+      SELECT ${MESSAGE_COLUMNS}, NULL::timestamptz AS stop_until
       FROM app.instagram_outgoing_messages m
       JOIN app.channel_accounts a ON a.organization_id = m.organization_id AND a.id = m.channel_account_id
       JOIN tenancy.organizations o ON o.id = m.organization_id

@@ -25,10 +25,11 @@ declare module 'fastify' {
     /**
      * The route's plan-gate declaration (change-plan-gates RG1) — required on every write route
      * (`plan-gate-coverage.global.test.ts` reads the live routes): `{ gates: [...] }` with
-     * `read_only`, `feature:<switch key>` or `limit:<limit key>` (typed from the entitlement
-     * registry), or `{ open: '<one line>' }` saying why no plan gate applies. A route declaring
-     * `read_only` gets the one plan guard first in its `preHandler` list (the route hook in
-     * `src/routes.ts`); `feature:` and `limit:` are enforced where they are used (P29).
+     * `read_only` or `feature:<switch key>` (typed from the entitlement registry), or
+     * `{ open: '<one line>' }` saying why no plan gate applies. A route declaring `read_only` gets
+     * the one plan guard first in its `preHandler` list (the route hook in `src/routes.ts`);
+     * `feature:` is enforced where it is used (P29). No `limit:` gate remains: the registry holds
+     * switches only (change-flowdm-no-limits EN1).
      */
     planGate?: PlanGateDeclaration;
     /**

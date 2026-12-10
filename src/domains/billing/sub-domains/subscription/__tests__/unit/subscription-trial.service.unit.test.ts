@@ -6,7 +6,6 @@ import { PRINCIPAL_SCOPE } from '@/infrastructure/database/contexts/database-con
 import { ConflictError } from '@/shared/errors/index.js';
 
 function build(options: {
-  hasOrganizationTrialled?: boolean;
   trialled?: string[];
   written?: number;
   activeSubscription?: { id: number; plan_id: number; status: string } | null;
@@ -18,7 +17,6 @@ function build(options: {
     ),
   };
   const subscriptionRepository = {
-    hasOrganizationTrialled: vi.fn(async () => options.hasOrganizationTrialled ?? false),
     findActiveByOrganization: vi.fn(async () => options.activeSubscription ?? null),
   };
   const service = new SubscriptionTrialService(
@@ -40,48 +38,17 @@ const reasonOf = async (run: () => Promise<unknown>) => {
 
 const scope = PRINCIPAL_SCOPE.VERIFIED({ organizationPublicId: 'org_aaaaaaaaaaaaaaaaaaaaa' });
 
-describe('SubscriptionTrialService — one trial per organization and per Instagram account (BL7, BL18)', () => {
-  it('route 102: a fresh organization with fresh accounts may trial', async () => {
+/**
+ * The trial port kept for a trial started before release 1 (change-flowdm-no-limits CC4, SB9): the
+ * pick's account checks. Route 102's trial checks are gone — no new trial starts (SB5, SB6).
+ */
+describe('SubscriptionTrialService — one trial per Instagram account, for a trial still running (BL7, BL18)', () => {
+  it('the pick: fresh accounts may join the running trial', async () => {
     const { service, trialAccountRepository } = build({});
     await expect(
-      service.assertOrganizationMayTrial({ organizationId: 1, instagramUserIds: ['17841'] }),
+      service.assertAccountsMayTrial({ providerAccountIds: ['17841'] }),
     ).resolves.toBeUndefined();
     expect(trialAccountRepository.findTrialledInstagramUserIds).toHaveBeenCalledWith(['17841']);
-  });
-
-  it('route 102: an organization that had a trial, or an account that had one elsewhere → trial_already_used', async () => {
-    const organizationTrialled = build({ hasOrganizationTrialled: true });
-    expect(
-      await reasonOf(() =>
-        organizationTrialled.service.assertOrganizationMayTrial({
-          organizationId: 1,
-          instagramUserIds: [],
-        }),
-      ),
-    ).toBe('trial_already_used');
-    const accountTrialled = build({ trialled: ['17841'] });
-    expect(
-      await reasonOf(() =>
-        accountTrialled.service.assertOrganizationMayTrial({
-          organizationId: 1,
-          instagramUserIds: ['17841', '17842'],
-        }),
-      ),
-    ).toBe('trial_already_used');
-  });
-
-  it('route 102: a lost race on the unique account key → trial_already_used', async () => {
-    const { service } = build({ written: 1 });
-    expect(
-      await reasonOf(() =>
-        service.recordTrialStart({
-          organizationId: 1,
-          planId: 2,
-          subscriptionId: 3,
-          instagramUserIds: ['1', '2'],
-        }),
-      ),
-    ).toBe('trial_already_used');
   });
 
   it('the pick: an account that had a trial anywhere → trial_used_by_account', async () => {
@@ -122,5 +89,15 @@ describe('SubscriptionTrialService — one trial per organization and per Instag
         raced.service.recordTrialAccounts({ scope, organizationId: 1, providerAccountIds: ['1'] }),
       ),
     ).toBe('trial_used_by_account');
+  });
+
+  it('an organization with no subscription records nothing: no trial runs', async () => {
+    const none = build({ activeSubscription: null });
+    await none.service.recordTrialAccounts({
+      scope,
+      organizationId: 1,
+      providerAccountIds: ['17841'],
+    });
+    expect(none.trialAccountRepository.insertMany).not.toHaveBeenCalled();
   });
 });

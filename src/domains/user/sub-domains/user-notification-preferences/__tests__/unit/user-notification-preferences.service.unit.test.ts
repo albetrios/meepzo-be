@@ -77,9 +77,9 @@ describe('UserNotificationPreferencesService', () => {
     vi.mocked(preferencesRepository.listByUserId).mockResolvedValue([preferenceRow] as never);
   });
 
-  it('get folds the stored rows into the nine kinds', async () => {
+  it('get folds the stored rows into the eight kinds', async () => {
     const result = await service.get(asUserScope('user_public'));
-    expect(result.kinds).toHaveLength(9);
+    expect(result.kinds).toHaveLength(8);
     const contactDetails = result.kinds.find((entry) => entry.kind === 'contact_details_left');
     expect(contactDetails?.channels[0]).toEqual({
       channel: 'EMAIL',
@@ -149,6 +149,23 @@ describe('UserNotificationPreferencesService', () => {
     const rows = vi.mocked(preferencesRepository.upsertMany).mock.calls[0]?.[1] ?? [];
     expect(rows).toHaveLength(5);
     expect(rows.every((row) => row.channel === 'IN_APP' && !row.is_enabled)).toBe(true);
+  });
+
+  it('put drops the retired direct_message_limit before the save, for one release (change-flowdm-no-limits D32)', async () => {
+    await service.put({
+      scope: asUserScope('user_public'),
+      body: {
+        kinds: [
+          { kind: 'direct_message_limit', channel: 'EMAIL', is_enabled: false },
+          { kind: 'weekly_summary', channel: 'EMAIL', is_enabled: false },
+        ],
+      },
+    });
+    expect(preferencesRepository.upsertMany).toHaveBeenCalledWith(
+      user.id,
+      [{ notification_type: 'report.weekly_summary', channel: 'EMAIL', is_enabled: false }],
+      user.id,
+    );
   });
 
   it('put refuses the old per-type body before the repository is reached', async () => {

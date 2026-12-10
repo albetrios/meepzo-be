@@ -5,7 +5,6 @@ import {
   ENTITLEMENT_OVERRIDE_KEYS,
   ENTITLEMENT_OVERRIDE_REASON_MAX_LENGTH,
 } from './entitlement.constants.js';
-import { entitlementOverrideValueSchema } from './entitlement-override.util.js';
 
 const organizationIdSchema = z
   .string()
@@ -33,26 +32,20 @@ export type ListEntitlementOverridesQueryInput = z.infer<typeof listEntitlementO
 
 /**
  * Body of `POST /api/v1/billing/entitlement-overrides` (P270): sets one organization's override of
- * one key — a plan feature switch (`value` boolean) or a limit (`value` an integer in the plan
- * limit's bounds) — until `expires_at` (in the future; absent or `null` = no end), with a `reason`.
+ * one plan feature switch (`value` boolean — every settable key is a switch since the plan limits
+ * left the registry, change-flowdm-no-limits EN5) until `expires_at` (in the future; absent or
+ * `null` = no end), with a `reason`. A retired limit key is a `400` on `key` like any unknown key.
  */
 export const SetEntitlementOverrideDto = z
   .object({
     organization_id: organizationIdSchema,
     key: z.enum(ENTITLEMENT_OVERRIDE_KEYS),
-    value: z.union([z.boolean(), z.number().int()]),
+    value: z.boolean(),
     expires_at: z.iso.datetime({ offset: true }).nullable().optional(),
     reason: trimmedStringMinMax({ min: 1, max: ENTITLEMENT_OVERRIDE_REASON_MAX_LENGTH }),
   })
   .strict()
   .superRefine((body, context) => {
-    if (!entitlementOverrideValueSchema(body.key).safeParse(body.value).success) {
-      context.addIssue({
-        code: 'custom',
-        path: ['value'],
-        message: 'errors:validation.entitlementOverrideValueInvalid',
-      });
-    }
     if (
       body.expires_at !== undefined &&
       body.expires_at !== null &&

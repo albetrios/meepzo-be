@@ -54,19 +54,6 @@ export class PlanService {
   }
 
   /**
-   * Resolves the Free-tier seat ceiling (the cheapest active plan's `included_seats`).
-   *
-   * @remarks
-   * - **Algorithm:** delegates to {@link PlanRepository.findFreePlanSeatCeiling}.
-   * - **Notes:** used by `SubscriptionService.reserveSeatCeilingForMemberAdd` as the entitlement
-   *   floor for organizations with no active subscription or a dunning subscription past grace.
-   *   Returns `null` when no active plan exists or the entry tier grants unlimited seats.
-   */
-  async getFreePlanSeatCeiling(): Promise<number | null> {
-    return this.repository.findFreePlanSeatCeiling();
-  }
-
-  /**
    * The public catalog read — the active plans, cheapest first (route 100) — served from a one-minute in-process memo.
    *
    * @remarks
@@ -74,9 +61,8 @@ export class PlanService {
    *   memoizes the serialized output; concurrent misses share one query.
    * - **Failure modes:** a query failure propagates and is not memoized.
    * - **Side effects:** module-level memo state.
-   * - **Notes:** only this method is memoized. Every plan read that makes a DECISION — the seat
-   *   ceiling (`getFreePlanSeatCeiling`), subscription create and change-plan
-   *   (`requireActivePlanByPublicId`), the Stripe price lookup — goes through a different
+   * - **Notes:** only this method is memoized. Every plan read that makes a DECISION — subscription
+   *   create and change-plan (`requireActivePlanByPublicId`), the Stripe price lookup — goes through a different
    *   repository method and still reads Postgres. That separation is structural, not a
    *   convention: those methods return the record, this one returns the public output shape.
    */

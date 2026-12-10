@@ -24,15 +24,6 @@ vi.mock('@/shared/utils/text/email.util.js', () => ({
   isDisposableEmailBlocked: vi.fn().mockReturnValue(false),
 }));
 
-// The seat-availability check acquires a per-organization advisory lock (real DB in production). Mock only
-// the lock (keep RESOURCE_QUOTA_LOCK_NAMESPACE) so the seat logic runs without a live connection.
-vi.mock('@/infrastructure/database/resource-quota-lock.util.js', async (importOriginal) => ({
-  ...(await importOriginal<
-    typeof import('@/infrastructure/database/resource-quota-lock.util.js')
-  >()),
-  acquireResourceQuotaLock: vi.fn().mockResolvedValue(undefined),
-}));
-
 vi.mock('@/infrastructure/database/contexts/database-context.js', async (importOriginal) => {
   const actual = await importOriginal<Record<string, unknown>>();
   return {
@@ -160,7 +151,6 @@ describe('MembershipService — directory, restore, wired ports and setup reads'
       async (ids: readonly number[]) => new Map(ids.map((id) => [id, roleSummary(id)])),
     ),
     resolveLiveInvitationsByMembershipIds: vi.fn(async () => new Map()),
-    countActiveByOrganization: vi.fn().mockResolvedValue(0),
     countLiveByMainRole: vi.fn().mockResolvedValue([]),
   } as unknown as MembershipRepository;
 
@@ -205,8 +195,6 @@ describe('MembershipService — directory, restore, wired ports and setup reads'
   const leaveStep: MembershipLeavePort = {
     releaseEndedMembership: vi.fn().mockResolvedValue(undefined),
   };
-  const reserveSeatCeilingForMemberAdd = vi.fn().mockResolvedValue(null);
-  const enqueueSeatQuantitySync = vi.fn();
 
   /** The minimal harness: no ports wired, as the existing lifecycle suite builds it. */
   const service = new MembershipService(
@@ -225,7 +213,7 @@ describe('MembershipService — directory, restore, wired ports and setup reads'
     membershipAdditionalRolesRepository,
   );
 
-  /** The container's wiring: locale defaults, API keys, the leave step, seats. */
+  /** The container's wiring: locale defaults, API keys, the leave step. */
   const wiredService = new MembershipService(
     organizationService,
     memberRoleService,
@@ -242,7 +230,6 @@ describe('MembershipService — directory, restore, wired ports and setup reads'
     membershipAdditionalRolesRepository,
   );
   wiredService.wireLeaveStep(leaveStep);
-  wiredService.wireSeatEnforcement({ reserveSeatCeilingForMemberAdd, enqueueSeatQuantitySync });
 
   beforeEach(() => {
     vi.clearAllMocks();
@@ -262,13 +249,11 @@ describe('MembershipService — directory, restore, wired ports and setup reads'
     vi.mocked(membershipRepository.renameEnded).mockResolvedValue(endedRow as never);
     vi.mocked(membershipRepository.restore).mockResolvedValue(membershipRow as never);
     vi.mocked(membershipRepository.softDelete).mockResolvedValue(membershipRow as never);
-    vi.mocked(membershipRepository.countActiveByOrganization).mockResolvedValue(0);
     vi.mocked(membershipAdditionalRolesRepository.listRoleIdsForMembership).mockResolvedValue([]);
     vi.mocked(userSettingsService.getForInvitedUser).mockResolvedValue({
       language: 'en',
       preferred_locales: ['en'],
     } as never);
-    reserveSeatCeilingForMemberAdd.mockResolvedValue(null);
   });
 
   describe('listDirectory (launch §2.A route 1, K5)', () => {
@@ -511,39 +496,21 @@ describe('MembershipService — directory, restore, wired ports and setup reads'
       restored_by_user_public_id: 'restorer_public',
     };
 
-    it('clears the removal, re-checks the seat, purges the cache and reconciles the seat count', async () => {
-      reserveSeatCeilingForMemberAdd.mockResolvedValueOnce(5);
-      vi.mocked(membershipRepository.countActiveByOrganization).mockResolvedValueOnce(2);
+    it('clears the removal and purges the cache', async () => {
       const result = await wiredService.restore(restoreInput);
       expect(membershipRepository.findDeletedByPublicId).toHaveBeenCalledWith(
         'mem_public',
         organization.id,
       );
-      expect(reserveSeatCeilingForMemberAdd).toHaveBeenCalledWith(organization.id);
       expect(membershipRepository.restore).toHaveBeenCalledWith('mem_public', organization.id, 10);
       expect(result).toMatchObject({ id: 'mem_public', status: 'active', ended_at: null });
       expect(invalidatePermissions).toHaveBeenCalledWith({
         userId: 'user_public',
         organizationId: 'org_public',
       });
-      expect(enqueueSeatQuantitySync).toHaveBeenCalledWith({
-        organization_public_id: 'org_public',
-      });
     });
 
-    it('refuses with seat_limit_reached when no seat is free, writing nothing', async () => {
-      reserveSeatCeilingForMemberAdd.mockResolvedValueOnce(3);
-      vi.mocked(membershipRepository.countActiveByOrganization).mockResolvedValueOnce(3);
-      await expect(wiredService.restore(restoreInput)).rejects.toMatchObject({
-        name: 'ConflictError',
-        reason: 'seat_limit_reached',
-        messageParams: { used: 3, limit: 3 },
-      });
-      expect(membershipRepository.restore).not.toHaveBeenCalled();
-      expect(enqueueSeatQuantitySync).not.toHaveBeenCalled();
-    });
-
-    it('skips the seat check and the seat sync for a suspended row (it takes no seat)', async () => {
+    it('brings a suspended row back suspended', async () => {
       vi.mocked(membershipRepository.findDeletedByPublicId).mockResolvedValueOnce({
         ...endedRow,
         status: 'suspended',
@@ -553,8 +520,6 @@ describe('MembershipService — directory, restore, wired ports and setup reads'
         status: 'suspended',
       });
       const result = await wiredService.restore(restoreInput);
-      expect(reserveSeatCeilingForMemberAdd).not.toHaveBeenCalled();
-      expect(enqueueSeatQuantitySync).not.toHaveBeenCalled();
       expect(result.status).toBe('suspended');
       expect(invalidatePermissions).toHaveBeenCalledTimes(1);
     });
@@ -593,7 +558,6 @@ describe('MembershipService — directory, restore, wired ports and setup reads'
         reason: 'membership_already_exists',
       });
       expect(invalidatePermissions).not.toHaveBeenCalled();
-      expect(enqueueSeatQuantitySync).not.toHaveBeenCalled();
     });
 
     it('rethrows any other restore failure unchanged', async () => {
@@ -606,12 +570,11 @@ describe('MembershipService — directory, restore, wired ports and setup reads'
       vi.mocked(membershipRepository.restore).mockResolvedValueOnce(null);
       await expect(wiredService.restore(restoreInput)).rejects.toBeInstanceOf(NotFoundError);
       expect(invalidatePermissions).not.toHaveBeenCalled();
-      expect(enqueueSeatQuantitySync).not.toHaveBeenCalled();
     });
   });
 
   describe('the wired leave step (launch K4) and API-key revocation (reaudit-#7)', () => {
-    it('delete ends the membership, revokes its API keys and releases the app side, then syncs seats', async () => {
+    it('delete ends the membership, revokes its API keys and releases the app side', async () => {
       await wiredService.delete({
         scope: asScope('org_public'),
         membership_public_id: 'mem_public',
@@ -628,9 +591,6 @@ describe('MembershipService — directory, restore, wired ports and setup reads'
       expect(leaveStep.releaseEndedMembership).toHaveBeenCalledWith({
         organizationId: organization.id,
         membershipId: membershipRow.id,
-      });
-      expect(enqueueSeatQuantitySync).toHaveBeenCalledWith({
-        organization_public_id: 'org_public',
       });
     });
 
@@ -681,7 +641,6 @@ describe('MembershipService — directory, restore, wired ports and setup reads'
         reason: 'owner_membership_fixed',
       });
       expect(membershipRepository.softDelete).not.toHaveBeenCalled();
-      expect(enqueueSeatQuantitySync).not.toHaveBeenCalled();
     });
 
     it('surfaces the owner refusal when a concurrent transfer made the member the owner mid-delete', async () => {
@@ -801,27 +760,6 @@ describe('MembershipService — directory, restore, wired ports and setup reads'
       vi.mocked(membershipRepository.findByUserAndOrganization).mockResolvedValueOnce(null);
       await expect(service.getCallerMembershipContext(userScope)).resolves.toBeNull();
       expect(membershipRepository.resolveRoleSummariesByInternalIds).not.toHaveBeenCalled();
-    });
-  });
-
-  describe('countActiveMembers (REQ-4 — billing reads seats_used here)', () => {
-    it('counts the seat-occupying memberships of the organization', async () => {
-      vi.mocked(membershipRepository.countActiveByOrganization).mockResolvedValueOnce(4);
-      await expect(
-        service.countActiveMembers({ organizationPublicId: 'org_public' }),
-      ).resolves.toBe(4);
-      expect(organizationService.requireOrganizationByPublicId).toHaveBeenCalledWith('org_public');
-      expect(membershipRepository.countActiveByOrganization).toHaveBeenCalledWith(organization.id);
-    });
-
-    it('throws when the organization does not resolve', async () => {
-      vi.mocked(organizationService.requireOrganizationByPublicId).mockRejectedValueOnce(
-        new NotFoundError('Organization'),
-      );
-      await expect(
-        service.countActiveMembers({ organizationPublicId: 'org_missing' }),
-      ).rejects.toBeInstanceOf(NotFoundError);
-      expect(membershipRepository.countActiveByOrganization).not.toHaveBeenCalled();
     });
   });
 

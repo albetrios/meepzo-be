@@ -76,8 +76,8 @@ sequenceDiagram
 
 ## login-flow
 
-Passwords are off everywhere (feat-instagram-dm-sending P84; since P251 the four password routes are kept disabled behind `PASSWORD_ROUTES_ENABLED`, default off → 404): with the flag off there is no `POST /auth/login`,
-forgot, reset or change (on, login is one more first factor into `completeFirstFactorAuth`). A returning person signs in exactly as in the `signup-flow` above — the
+There are no passwords (feat-instagram-dm-sending P84): `POST /auth/login` and the password forgot, reset and
+change routes are removed and answer 404. A returning person signs in exactly as in the `signup-flow` above — the
 email code (`POST /auth/email/send-code` then `POST /auth/email/login`) — or with Google/Apple OAuth
 or a passkey. Every first factor ends in `completeFirstFactorAuth`: a session, or an
 `mfa_required` challenge completed with `POST /auth/mfa/login`.
@@ -93,9 +93,27 @@ no email), then by email. A signed-in person with a recent step-up links Google 
 The 2FA step (feat-instagram-dm-sending § 10.C): `POST /auth/mfa/login` with the TOTP or recovery
 code; `trust_device: true` on a right code also stores an `auth.trusted_devices` row (SHA-256 of the
 cookie, 30 days, at most 10 live) and sets the `trusted_device` cookie, so the next first factor on
-this browser skips the step. Step-up before a sensitive action: `POST /auth/step-up` with an email
+this browser skips the step. The person sees their live devices with `GET /auth/me/trusted-devices`
+(newest first, this browser's `is_current` by its cookie's hash) and ends one with
+`DELETE /auth/me/trusted-devices/{trusted_device_id}` behind a strong step-up (change-sign-in § 3):
+`revoked_at` is set, the cookie is cleared when it was this browser's, the sessions stay, and that
+browser's next sign-in asks for the code again. Step-up before a sensitive action: `POST /auth/step-up` with an email
 code (strong for a person without settled 2FA — AT15), or `POST /auth/me/mfa/verify` with the 2FA
-code.
+code, or — for anyone with a live passkey, 2FA or not (change-sign-in § 2) — a passkey:
+`POST /auth/me/webauthn/step-up/options` (a `step_up` challenge bound to this session, 300 seconds,
+single use; `allowCredentials` = the person's live passkeys, user verification required) →
+`navigator.credentials.get()` → `POST /auth/me/webauthn/step-up/verify`, which consumes the challenge,
+verifies the assertion against the person's own passkey, moves its counter and records a `passkey`
+window — or `provisional_passkey` when that passkey was added in the last 72 hours under an email-code
+or weak window (and always on the session that added it) — and answers `{ stepped_up: true, factor }`.
+A passkey step-up is not 2FA: it sets no `mfa_verified_at` and no `amr`. Each step-up replaces the
+session's one window (10 minutes); `email_code`, `mfa` and `passkey` are strong, the two
+`provisional_*` factors weak. A person with an authenticator app replaces their recovery codes with
+`POST /auth/me/mfa/recovery-codes` after a strong step-up (change-sign-in § 4): one unit of work
+under the credential-mutation lock marks every unused code used and stores 10 new hashes (`409
+mfa_not_enabled` without a live app, nothing written); the plaintext codes leave once in the answer
+(never replayed, `no-store`), then the audit row (`auth.mfa.recovery_codes_regenerate`) and the
+"recovery codes changed" email through the mail outbox.
 
 ### Failure modes
 
@@ -104,6 +122,7 @@ code.
 - **Trusted-device cookie of another person, expired or revoked** → ignored; the 2FA step shows as without it.
 - **Suspended, locked or deleted account** → 401 `account_not_active`; **the sign-in way turned off by the owner** → 403 `login_method_turned_off`.
 - **OAuth state spent, expired or not this browser's** → 401 `oauth_expired`; **the provider refused or its answer did not verify** → 401 `oauth_failed`; **link mode, the account is someone else's** → 409 `provider_account_in_use`.
+- **Passkey step-up without a live passkey** → 409 `no_passkey`; **its challenge unknown, spent, expired, a sign-in challenge, or another person's or session's** → 401 `passkey_challenge_invalid`; **the assertion not from one of the person's live passkeys, a bad signature, no user verification or a counter going back** → 401 `passkey_failed` (audited `auth.webauthn.step_up_failure`); **a token without a session** → 403 `recentStepUpRequired`.
 
 ## email-confirmation-flow
 
@@ -119,6 +138,24 @@ by a code) confirms the address with an emailed link (feat-instagram-dm-sending 
 
 - **Unknown, spent or expired token**, or one sent to an address the person no longer has → 400 `email_confirm_token_invalid`.
 - **Mail not configured** → 503 `errors:mailNotConfigured`; the new link rolls back.
+
+## email-change-flow
+
+A signed-in person moves their sign-in address (change-sign-in § 5). The routes live under `/auth/me` because the
+`trusted_device` cookie is path-scoped to `/api/v1/auth`: the confirm must see this browser's device to keep it.
+
+### Sequence
+
+1. `POST /auth/me/email-change { email }` (AUTH + strong step-up within 10 minutes, then the per-address send limit on `email` — 5 per 15 minutes, one bucket with `POST /auth/email/send-code`) → `EmailChangeService.request`: `400 email_unchanged` for the current address, `400 disposable_email`, `403 email_change_not_allowed` when the current address is a global-admin one; then, in one transaction, `429 email_change_resend_too_soon` when the person's newest change is under 60 s old (before any lookup), the earlier change ends, one `EMAIL_CHANGE` token stores the new address and the HMAC of the code (15 minutes) — or, for an address held by a live account or on the global-admin list, of a random value no code matches — and one `mail_outbox` row is recorded: the code (`EMAIL_VERIFICATION_CODE_REQUESTED`, `purpose: email_change`) or "this address already has an account" (`EMAIL_CHANGE_ADDRESS_TAKEN`; none for an admin address without an account). The same `200 { email_change_requested, new_email, expires_at, resend_after_seconds }` after a 300 ms floor; audit `user.email.change_request`.
+2. `POST /auth/me/email-change/confirm { code }` (AUTH, any of the person's sessions) → `EmailChangeService.confirm`, one transaction: read the pending change; at its address's sign-in day limit `429 code_day_limit` (20 wrong tries a day, shared with `POST /auth/email/login`); count a try (5 per person, 15 minutes); consume the code (`consumeOtpForUser(user, EMAIL_CHANGE, hash)`) — a wrong one also counts on the pending address's day counter, which a new request does not clear; re-check the new address against the global-admin list and live accounts; set `email`, `email_hash` and `is_email_verified` (`UserService.updateEmail`); end every open token of the person; and `endOtherSessionsAndTrustedDevices` with this bearer token and this browser's `trusted_device` cookie — every other session and trusted device ends. A failure anywhere rolls the move back, so the same code works on a retry.
+3. After the commit: the ended sessions' cached bearer checks are purged and the try and day counters cleared (best effort); audit `user.email.change` (`WARNING`); `ACCOUNT_SECURITY_NOTICE.EMAIL_CHANGED` to the **old** address (never naming the new one, best effort); audit `auth.trusted_device.revoke` (reason `email_changed`). `200 { email, is_email_verified: true }`.
+4. `DELETE /auth/me/email-change` → `EmailChangeService.cancel` ends a pending change and clears the try counter; `204` always (audit `user.email.change_cancel` only when one ended).
+
+### Failure modes
+
+- **Wrong code, no pending change, or a taken or admin new address** → 401 `code_wrong` + `tries_left`; **the pending change over 15 minutes old** → 401 `code_expired`; **the 5th wrong try and after** → 401 `code_used_up`.
+- **The right code, but the address got an account since the request** (or a same-instant unique-index race) → 409 `email_change_address_taken`; the change ends.
+- **Mail not configured** → 503 `errors:mailNotConfigured` on the request, free or taken alike; nothing is kept.
 
 ## organization-switch-and-capability-discovery-flow
 
@@ -151,7 +188,7 @@ sequenceDiagram
 ### Side effects
 
 - A new access token is minted with the target organization in the `org` claim (the prior token's organization is replaced). No DB write to the organization itself.
-- `switch-to-organization` then remembers the organization as the caller's login default (`auth.users.last_active_organization_id`, written only when it changes). It is best-effort — the session is already re-bound to the new token, so a failed write is logged, never returned. Every later login (password, email code, OAuth, passkey, MFA) mints its token for that organization while the membership is active, else the most recently joined team organization, else the personal organization — so the frontend lands on the organization, not the organization picker. `switch-to-personal` does not change it.
+- `switch-to-organization` then remembers the organization as the caller's login default (`auth.users.last_active_organization_id`, written only when it changes). It is best-effort — the session is already re-bound to the new token, so a failed write is logged, never returned. Every later login (email code, OAuth, passkey, MFA) mints its token for that organization while the membership is active, else the most recently joined team organization, else the personal organization — so the frontend lands on the organization, not the organization picker. `switch-to-personal` does not change it.
 - The organization **chooser** the switch starts from is `GET /users/me/organizations` (feat-instagram-dm-sending UN5): team organizations only — the personal one is never listed — with a `q` name search, the caller's main role, and per organization `members_count`, `channel_accounts_count` and `live_automations_count`. Tenancy reads the page and the roles (the SECURITY DEFINER `tenancy.resolve_main_roles_for_user`) and asks the app for the counts once per page through `OrganizationCountsPort` (UN1, the SECURITY DEFINER `app.list_organization_counts_for_user`, which answers only organizations where the caller is an active member); Postgres stays the only truth.
 - An organization the person **pinned** (`PATCH /users/me/settings { default_organization_id }`, `auth.user_settings.default_organization_id`) comes before the remembered one at every login, while that membership and the organization are active; `null` returns to the automatic choice; their personal organization is refused (`422 team_organization_required`, UN4). The remembered organization keeps updating underneath, ready for when the pin is cleared.
 - Both switch endpoints (`switch-to-organization` / `switch-to-personal`) return the **active-organization delta inline** — `{ access_token, active_organization, my_permissions, global_role }`, the organization carrying its `plan_access` as on `GET /auth/me/context` ([unpaid-organization-read-only-flow](#unpaid-organization-read-only-flow)) (`AuthMeContextService.getActiveOrganizationContext` post-gate read) — so the client repaints the dashboard for the new organization **without** a follow-up `GET /auth/me/context`. The omitted `user` / `organizations[]` are stable across a switch and reused from the client's initial context.
@@ -321,7 +358,7 @@ sequenceDiagram
 
 - `subscriptions.status` transitions: `active` → `past_due` (and back, or onward to `canceled`).
 - Each transition is a `subscription.updated` (the final one a `subscription.cancelled`) to the organization's subscribed webhooks.
-- **Losing the paid entitlement keeps the team.** Once a cancel, expiry, pause or never-paid status commits, `billing.entitlement_lost` is logged and no member is suspended (owner decision, 2026-10-17: suspending everyone past the Free allowance locked an organization's team out mid-day). The end of a dunning grace (`current_period_end + BILLING_DUNNING_GRACE_DAYS`) has no Stripe event, so the 15-minute plan-state check (`subscription-plan-state-check`, feat-instagram-dm-sending R52, WC-59) emits `plan_ended` for it, and the app's plan-change task stops every channel account with `plan_ended`. The seat sync and its hourly reconcile are off (`BILLING_SEAT_SYNC_ENABLED`, BL9, WC-65): members are unlimited and no plan change suspends anyone.
+- **Losing the paid entitlement keeps the team.** Once a cancel, expiry, pause or never-paid status commits, `billing.entitlement_lost` is logged and no member is suspended (owner decision, 2026-10-17: suspending everyone past the Free allowance locked an organization's team out mid-day). The end of a dunning grace (`current_period_end + BILLING_DUNNING_GRACE_DAYS`) has no Stripe event, so the 15-minute plan-state check (`subscription-plan-state-check`, feat-instagram-dm-sending R52, WC-59) emits `plan_ended` for it, and the app's plan-change task stops every channel account with `plan_ended`. Seats were removed by change-flowdm-no-limits (SB3, D15): members are unlimited, nothing pushes a member count to Stripe, and no plan change suspends anyone.
 - **Then read-only, not lock-out.** With `LAPSED_PLAN_READ_ONLY_ENABLED` on, an organization whose entitlement has lapsed keeps writing until `current_period_end + BILLING_DUNNING_GRACE_DAYS`, then turns read-only — see [unpaid-organization-read-only-flow](#unpaid-organization-read-only-flow).
 
 ### Failure modes
@@ -360,7 +397,7 @@ sequenceDiagram
     Guard-->>Client: 403 error.reason organization_read_only (buildPlanRefusal)
   else active or grace
     Guard->>Guard: request.entitlementSnapshot → route permission gate → idempotency claim → handler
-    Note over Guard: the controller passes the snapshot to its service — go-live's and the send's month and feature checks read it, no second plan read (change-plan-gates RG5)
+    Note over Guard: the controller passes the snapshot to its service — go-live's and the send's feature checks read it, no second plan read (change-plan-gates RG5; no month check since change-flowdm-no-limits)
   end
 ```
 
@@ -390,7 +427,7 @@ A write changes one of the public resources the webhook catalog (`GET /api/v1/no
 | `organization.created` | `POST /tenancy/organizations` |
 | `organization.updated` | `PATCH /tenancy/organization`, logo upload / delete |
 | `membership.created` | `POST /tenancy/organization/memberships` (the INVITED membership) |
-| `membership.updated` | membership PATCH (role, suspend, reactivate), invitation accept, downgrade auto-suspend |
+| `membership.updated` | membership PATCH (role, suspend, reactivate), invitation accept |
 | `membership.deleted` | membership DELETE, leave, invitation revoke |
 | `subscription.created` | `POST /billing/subscriptions`, the Stripe `.created` fallback insert |
 | `subscription.updated` | change-plan, cancel at period end, resume, a Stripe sync that changes a customer-visible field (status, cancel at period end, cancelled at, periods, plan) |
@@ -432,7 +469,7 @@ sequenceDiagram
 - **A Stripe event replayed, or a sync that changes nothing customer-visible** (the same-second reconciliation after an HTTP mutation) → no event: the watermark refuses a replay, and a sync is compared with the row's state before it.
 - **The organization is deleted** → organization offboarding emits no `subscription.cancelled` (nothing could deliver it); `webhook-delivery-reclaim` skips its pending attempts, and a delivery job already queued completes as skipped (`attempt_missing`).
 - **`organization.created`** → cannot reach a webhook: the new organization has none yet. It is emitted for completeness.
-- **Ownership transfer, organization settings, seat-quantity sync** → no event: the organization's public JSON does not change, settings are another resource, and Stripe's quantity update returns as a `customer.subscription.updated` that emits `subscription.updated`.
+- **Ownership transfer, organization settings** → no event: the organization's public JSON does not change, and settings are another resource. A `customer.subscription.updated` whose only change is the Stripe quantity emits nothing either: the subscription's public JSON does not change (change-flowdm-no-limits SW4 — there is no seat sync, SB3).
 
 ## instagram-account-connect-flow
 
@@ -440,9 +477,9 @@ sequenceDiagram
 
 A team member holding `channel-account:manage` clicks "Connect Instagram" in the frontend: `POST /api/v1/app/social/channel-connections/meta/start` (route 1) answers Meta's Unified Login address with a one-use `state`; the person logs in to Meta, picks the business portfolio and its Instagram accounts, and lands on the frontend's return page (`META_REDIRECT_URI`), which posts `POST …/meta/callback { code, state }` with `X-Idempotency-Key: channel-connect:<state>` (route 2), shows the picker, then posts `POST …/{channel_connection_id}/accounts { channel, provider_account_ids }` with a key (route 3). The connections screen's Reconnect starts with `POST …/{channel_connection_id}/reconnect` (route 40) instead of route 1. Built by ROUTE row R3 of `iterations/feat-instagram-dm-sending-2026-11-23-oxak/` (routes-final § 1 MC4–MC7, MC17); the launch's Instagram Login connect (`POST /app/social/instagram/connect`) is gone (RC-6). `iterations/feat-meta-connect-flow-2026-11-26-bqmw/` (ROUTE rows R3–R5) added every outcome of the callback, the screen's reads before and after it, and the account's capability read:
 
-- **Before the login** — `GET …/meta/connect-options` (route 152): `is_configured`, `is_page_login_offered`, `can_manage`, `plan_room`; never a `503`.
+- **Before the login** — `GET …/meta/connect-options` (route 152): `is_configured`, `is_page_login_offered`, `can_manage`; never a `503`. No plan room: every plan connects any number of accounts (change-flowdm-no-limits CC2).
 - **The callback's `outcome`** — `cancelled` (Meta's own `{state, error, error_reason?, error_description?}` instead of `code`: the state is spent, nothing saved, no audit), `connected`, `reconnected`, or `no_accounts_shared` (a reconnect sharing none: the token kept, this connection's accounts marked); a **first** connect sharing none is `422 provider_no_accounts_shared`, nothing saved. When Meta's list is complete, this connection's accounts no longer shared are broken with the `account_not_shared` stop and named in `marked_not_shared_account_ids`.
-- **The picker, again later** — `GET …/{channel_connection_id}/shared-assets` (route 151): Meta re-read each time, each asset `free` · `connected_here` · `connected_elsewhere` · `not_shared_any_more`, with `meta.is_complete` and `meta.plan_room`.
+- **The picker, again later** — `GET …/{channel_connection_id}/shared-assets` (route 151): Meta re-read each time, each asset `free` · `connected_here` · `connected_elsewhere` · `not_shared_any_more`, with `meta.is_complete`.
 - **What an account can do** — `GET /app/social/channel-accounts/{channel_account_id}/capabilities` (route 153): every feature through the one feature check (reason, Meta `permission`, `plan_switch`, `fix`) and the stored blockers, never Meta.
 - **"Allow access to messages"** — `POST /app/social/instagram/accounts/{channel_account_id}/message-access-checks` (route 154): see instagram-account-health-flow.
 
@@ -469,14 +506,14 @@ sequenceDiagram
   Service->>DB: BEGIN — upsert the connection (connected, scopes, provider_user_id); store the encrypted token
   Service->>Accounts: reconnect every not-revoked account of the organization still assigned (moved accounts too)
   Service->>DB: revoke a connection a move left empty, with its token; COMMIT
-  Service-->>Client: 200 { is_reconnect, channel_connection, accounts (free / here / elsewhere), plan_room }
+  Service-->>Client: 200 { is_reconnect, channel_connection, accounts (free / here / elsewhere) }
   Client->>Gate: POST …/{channel_connection_id}/accounts {channel, provider_account_ids} + X-Idempotency-Key
   Service->>Meta: re-read the assigned accounts; one profile read per pick (3 s, fails open)
-  Service->>DB: BEGIN — pg_advisory_xact_lock(organization); count the not-revoked accounts
-  Service->>Accounts: over channel_accounts_max → 409; else each pick a connected account with default settings
+  Service->>DB: BEGIN — pg_advisory_xact_lock(organization); re-check the connection
+  Service->>Accounts: each pick a connected account with default settings — no account cap
   Service->>DB: COMMIT
   Service->>Accounts: after the commit, one instagram-account-setup task per account (WC-30, R40)
-  Service-->>Client: 200 { results (connected / already_connected / connected_elsewhere / not_assigned), plan_room }
+  Service-->>Client: 200 { results (connected / already_connected / connected_elsewhere / not_assigned) }
 ```
 
 No Meta call runs inside the database context: read, close the unit of work, call Meta, then write in a new one.
@@ -499,7 +536,7 @@ No Meta call runs inside the database context: read, close the unit of work, cal
 - **The state is missing, used, older than 10 minutes, or another person's, organization's or provider's** → `400 channel_connect_state_invalid`; nothing is saved.
 - **Meta refuses the code** → `422 provider_code_invalid`; **a required permission not granted** → `422 provider_permissions_missing` + `missing_permissions`; **a reconnect from another business** → `409 channel_connection_business_mismatch` + `expected_client_business_id`; **a first connect sharing no account** → `422 provider_no_accounts_shared`. Nothing is saved. **The person cancels at Meta** → `200 outcome: cancelled`, nothing saved.
 - **Meta down or throttling on the code exchange** → `503 instagram_unavailable` with `Retry-After`; **once the one-time code is spent** → `409 instagram_connect_restart_required` (D56); **a `META_*` setting unset** → `503 instagram_not_configured`.
-- **The picks exceed the plan's `channel_accounts_max`** → `409 plan_account_limit` + `limit`, `used`, `plan_room`, nothing saved; two picks at once in one organization are serialized by the organization lock. **A pick live in another organization** → `connected_elsewhere` for that pick, the others connect; a race with another organization at the same moment → `409 instagram_account_connected_elsewhere`.
+- **No account cap** (change-flowdm-no-limits CC1): any number of accounts connects, 1–10 per request (`CHANNEL_ACCOUNT_PICK_MAX`, a request bound); two picks at once in one organization are serialized by the organization lock. **A pick live in another organization** → `connected_elsewhere` for that pick, the others connect; a race with another organization at the same moment → `409 instagram_account_connected_elsewhere`.
 - **The connection is `error` or `revoked`, or Meta refuses its token on the pick** → `409 channel_connection_not_connected`: reconnect first.
 - **The set-up fails after the pick's commit** → never fails the pick: the `instagram-account-setup` task (seven webhook fields, starter questions, message-access probe) tries again after 1, 5, 15, 60 minutes, then hourly, and emails the owners once after the 60-minute try; the account shows `is_webhook_subscribed: false` meanwhile, and the 10-minute subscription check starts the set-up again (feat-instagram-dm-sending R40, P409).
 - **No `channel-account:manage`** → `403 missing_permission`; **a personal organization** → `422`; **a missing or reused `X-Idempotency-Key`** on the callback or the pick → `422`.
@@ -1112,17 +1149,17 @@ sequenceDiagram
 
 ## notification-notices-flow
 
-Notices and emails of the Instagram app (feat-instagram-dm-sending § 11.D, WC-56–WC-58, WC-63; ROUTE row R53). Domains: app (the facts and its two read ports, UN1), notify (recipients, choices, the inbox, the outbox, the weekly and grouped jobs), tenancy (memberships by permission code, the organization's language and time zone).
+Notices and emails of the Instagram app (feat-instagram-dm-sending § 11.D, WC-57, WC-58, WC-63; ROUTE row R53; the month's 80 % / 100 % notices and their backup check, WC-56, are gone — change-flowdm-no-limits IS4). Domains: app (the facts and its two read ports, UN1), notify (recipients, choices, the inbox, the outbox, the weekly and grouped jobs), tenancy (memberships by permission code, the organization's language and time zone).
 
 ### Trigger
 
-The send's claim moving the month over 80 % or 100 %; every minute, the owners' problem check and the month backup check (intake queue); every hour, the weekly summary's sweep (notification queue); an email or phone answer saved; a past-comments read ending `done`; a missed-comment look finding comments; an unmatched Meta callback.
+Every minute, the owners' problem check (intake queue); every hour, the weekly summary's sweep (notification queue); an email or phone answer saved; a past-comments read ending `done`; a missed-comment look finding comments; an unmatched Meta callback.
 
 ### Sequence
 
 ```mermaid
 sequenceDiagram
-  participant App as app (claim / sweeps / run engine)
+  participant App as app (sweeps / run engine)
   participant Notice as notify notifyOrganizationKind
   participant Members as tenancy MembershipService
   participant DB as Postgres
@@ -1141,7 +1178,6 @@ sequenceDiagram
 
 ### Failure modes
 
-- **A lost after-commit month notice** → the every-minute backup check tells the line (`month-limit:<month>:<line>` keeps it once).
-- **Two servers crossing one line** → the key's transaction lock: one notice, one email.
+- **Two servers telling one notice** → the key's transaction lock: one notice, one email.
 - **A replayed or restarted job** → the once keys and job ids keep every notice once; a quiet week sends nothing.
 - **A stop that ended before its email was due** → nothing; one email of a kind per account in 6 hours.

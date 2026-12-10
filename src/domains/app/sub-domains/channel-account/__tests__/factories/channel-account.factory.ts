@@ -13,13 +13,13 @@ export function channelAccountPath(channelAccountPublicId: string): string {
   return `${CHANNEL_ACCOUNTS_PATH}/${channelAccountPublicId}`;
 }
 
-/** `POST …/{channel_account_id}/pause|resume|activate` (routes 9–11). */
+/** `POST …/{channel_account_id}/pause|resume` (routes 9, 10). */
 export function channelAccountActionPath({
   channelAccountPublicId,
   action,
 }: {
   channelAccountPublicId: string;
-  action: 'pause' | 'resume' | 'activate';
+  action: 'pause' | 'resume';
 }): string {
   return `${channelAccountPath(channelAccountPublicId)}/${action}`;
 }

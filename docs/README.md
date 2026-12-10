@@ -115,6 +115,7 @@ Grouped index: **[deployment/README.md](deployment/README.md)** (`setup/`, `ci-c
 | [deployment/github-production-environment.md](deployment/github-production-environment.md)                     | GitHub production Environment protection and required reviewers.                                  |
 | [deployment/restore-drill.md](deployment/restore-drill.md)                                                   | Backup restore drill procedure and RTO evidence.                                                 |
 | [deployment/runbooks/stripe-subscription-reconciliation.md](deployment/runbooks/stripe-subscription-reconciliation.md) | Reconcile Stripe subscriptions against the local ledger.                               |
+| [deployment/runbooks/stripe-subscription-quantity-reset.md](deployment/runbooks/stripe-subscription-quantity-reset.md) | One-off: set every Stripe subscription above one seat to one seat, no proration (dry run first). |
 | [deployment/runbooks/maintenance-database-role.md](deployment/runbooks/maintenance-database-role.md)         | Provisioning the dedicated maintenance database role and connection.                             |
 | [deployment/runbooks/worker-scaling.md](deployment/runbooks/worker-scaling.md)                               | Scaling BullMQ worker processes and concurrency.                                                 |
 
@@ -151,7 +152,7 @@ Grouped index: **[deployment/README.md](deployment/README.md)** (`setup/`, `ci-c
 | [reference/architecture/personal-vs-team-organizations.md](reference/architecture/personal-vs-team-organizations.md) | Personal vs team organization model and the single route surface. |
 | [reference/architecture/typescript-strictness.md](reference/architecture/typescript-strictness.md) | TypeScript strictness settings and rationale. |
 | [reference/architecture/scripts-layout.md](reference/architecture/scripts-layout.md) | `src/scripts/` layout and script conventions. |
-| [reference/architecture/production-audit-decisions.md](reference/architecture/production-audit-decisions.md) | Audit decisions: seat-entitlement policy, `updated_at` triggers, ops-polish, scale milestones. |
+| [reference/architecture/production-audit-decisions.md](reference/architecture/production-audit-decisions.md) | Audit decisions: the retired seat-entitlement policy, `updated_at` triggers, ops-polish, scale milestones. |
 | [reference/api/api-versioning.md](reference/api/api-versioning.md)                                                 | `/api/v1` major-version path prefix, `API-Version` header.                             |
 | [reference/api/response-codes.md](reference/api/response-codes.md)                                                 | Method→status policy, when to use each error code, error envelope.                     |
 | [reference/api/route-consistency-and-organization-model.md](reference/api/route-consistency-and-organization-model.md)               | One route surface for personal/team organizations, team-only availability from the organization `type` + 422 backstop, route-catalog S/I/O columns, `/auth/me/*` vs login flow. |

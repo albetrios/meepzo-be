@@ -6,13 +6,15 @@ import { parsePlanFeaturesWithDefaults } from '@/domains/billing/sub-domains/pla
 
 /**
  * Parses a plan row's `features` with `planFeaturesSchema` (routes-final BL12, P83): a row with an
- * unknown or wrongly typed key, or a missing limit, throws a `ZodError` — a loud error.
+ * unknown or wrongly typed key throws a `ZodError` — a loud error.
  *
  * @remarks
  * Every `billing.plans` read in the repository passes through it, so no caller ever meets an untyped
  * feature map. The database's `chk_plans_features` refuses a bad row first; this is the read half.
- * A feature switch the row lacks reads the plan's switch default, off
- * (`parsePlanFeaturesWithDefaults`, change-plan-gates P19) — the one default; nothing else is filled.
+ * A switch the row lacks — a channel switch or the core `audit_log` — reads the plan's switch
+ * default, off (`parsePlanFeaturesWithDefaults`, change-plan-gates P19) — the one default; nothing
+ * else is filled. The two old limit keys are accepted but no longer required (change-flowdm-no-limits
+ * PL3), so a row release 2 strips still reads; both are dropped from the parsed features.
  */
 export function parsePlanRow<Row extends { features: unknown }>(
   row: Row,
@@ -80,28 +82,6 @@ export class PlanRepository {
       .orderBy(asc(plans.id))
       .limit(1);
     return rows[0] ? parsePlanRow(rows[0]) : null;
-  }
-
-  /**
-   * Returns the `included_seats` of the cheapest active plan — the "Free tier" seat ceiling.
-   *
-   * @remarks
-   * - **Algorithm:** orders active plans by `price_monthly` ascending (served by
-   *   `idx_plans_active_price`) and takes the first row's `included_seats`.
-   * - **Failure modes:** returns `null` when no active plan exists OR the cheapest plan grants
-   *   unlimited seats (`included_seats IS NULL`) — both mean "no Free-tier ceiling to enforce".
-   * - **Notes:** the entitlement floor for an organization with no active subscription (and for a
-   *   dunning subscription past its grace window) is derived from this, so the Free-tier allowance
-   *   tracks whatever the catalog's entry tier is rather than a hard-coded constant.
-   */
-  async findFreePlanSeatCeiling(): Promise<number | null> {
-    const rows = await getRequestDatabase()
-      .select({ included_seats: plans.included_seats })
-      .from(plans)
-      .where(eq(plans.is_active, true))
-      .orderBy(asc(plans.price_monthly))
-      .limit(1);
-    return rows[0]?.included_seats ?? null;
   }
 
   /**

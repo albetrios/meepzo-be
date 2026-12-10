@@ -9,7 +9,6 @@ import {
   assertTeamOrganizationForRead,
 } from '@/domains/tenancy/sub-domains/organization/organization-capability.js';
 import { channelFeatureRefusalError } from '@/domains/app/sub-domains/channel-account/channel-account-error.util.js';
-import { buildPlanRefusal } from '@/domains/billing/sub-domains/entitlement/entitlement-refusal.util.js';
 import type { EntitlementSnapshot } from '@/domains/billing/sub-domains/entitlement/entitlement.types.js';
 import { CHANNEL_CAPABILITIES } from '@/domains/app/sub-domains/channel-account/channel-account-capabilities.constants.js';
 import type { AutomationChannelAccount } from '@/domains/app/sub-domains/channel-account/channel-account.types.js';
@@ -127,7 +126,7 @@ function jsonTextOf(value: unknown): string {
  *   BS2); the button's `start_automation_id` a live automation of the account (`400`). Each
  *   message's own checks are the validator's (`400`).
  * - Every write locks the row (`FOR UPDATE`) and moves it with one guarded statement (BC9); the send
- *   (BC10) checks, in one unit under the lock, the status, the account, the month limit and
+ *   (BC10) checks, in one unit under the lock, the status, the account and
  *   completeness (`422 broadcast_incomplete` naming `messages`, `audience` or `conditions` — the
  *   copied tree re-read strictly, feat-audience BC4), takes the copy of the conditions, and moves
  *   the draft. After the commit the send queue (R46) adds the audience task
@@ -136,7 +135,7 @@ function jsonTextOf(value: unknown): string {
  * Failure modes: `404 broadcast_not_found`, `404 instagram_not_connected` (71), `400` on a field,
  * `403 plan_lacks_feature` (and the feature check's other refusals), `409 broadcast_not_draft`,
  * `409 record_changed`, `409 broadcast_active`, `409 transition_not_allowed`, `409
- * instagram_not_connected` (75), `409 message_month_limit_reached`, `422 broadcast_incomplete`,
+ * instagram_not_connected` (75), `422 broadcast_incomplete`,
  * `404 team_organization_required` / `422` on a personal organization.
  *
  * Side effects: writes `app.broadcasts`; route 75 starts background work after its commit through
@@ -401,16 +400,14 @@ export class BroadcastService {
    * Algorithm: a unit for the team check (`422`) and the broadcast (`404`); the feature check for
    * `broadcasts` and the messages' kinds (BC3, BC18); then one unit under the row lock — not `draft`
    * → `409 transition_not_allowed`; the account not `connected` (or its connection `error` /
-   * `revoked`) → `409 instagram_not_connected`; the month count at its limit → `409
-   * message_month_limit_reached` with `limit`, `used` and `resets_on` (the module's
-   * `buildPlanRefusal`, change-plan-gates AP4, P6); no messages, no live audience or a file not usable → `422
+   * `revoked`) → `409 instagram_not_connected`; no messages, no live audience or a file not usable → `422
    * broadcast_incomplete` with `errors[]`; the copy of the conditions (a segment's, so a later
    * segment edit never changes it — AC-9.8); the move to `sending`, `scheduled` or
    * `waiting_for_chats` with its times (`started_at` now except for `scheduled`, which the start duty
    * sets — R47). After the commit, the send queue (R46). Failure modes: as the class lists. Side
-   * effects: one row; one queued task through the port. Notes: the feature check and the month
-   * check read the plan from `entitlement` — the route guard's snapshot (change-plan-gates RG5,
-   * P24) — so the send reads the plan once.
+   * effects: one row; one queued task through the port. Notes: the feature check reads the plan
+   * from `entitlement` — the route guard's snapshot (change-plan-gates RG5, P24) — so the send reads
+   * the plan once; nothing checks the month's DM count (change-flowdm-no-limits BR1).
    */
   async sendBroadcast({
     caller,
@@ -455,7 +452,6 @@ export class BroadcastService {
         const locked = await this.lockBroadcast({ organizationId, broadcastPublicId });
         if (locked.status !== 'draft') throw transitionNotAllowedError();
         if (!isAccountUsable(account)) throw accountNotConnectedConflict();
-        await this.assertMonthLimitNotReached({ scope: caller.scope, organizationId, entitlement });
         const conditions = await this.requireCompleteDraft({ scope: caller.scope, locked });
         const now = Date.now();
         const isUpdated = await this.broadcastRepository.markSent({
@@ -724,30 +720,6 @@ export class BroadcastService {
     const kinds = CHANNEL_CAPABILITIES[account.channel].messageKinds;
     if (messages.some((message) => !kinds.includes(message.kind))) {
       throw channelFeatureRefusalError({ reason: 'channel_lacks_feature', feature: 'broadcasts' });
-    }
-  }
-
-  /**
-   * `409 message_month_limit_reached` with `limit`, `used` and `resets_on` (change-plan-gates AP4,
-   * P6) when sub-domain 6's month count says the DMs are used up — refused through the
-   * entitlement module's `buildPlanRefusal`.
-   */
-  private async assertMonthLimitNotReached({
-    scope,
-    organizationId,
-    entitlement,
-  }: {
-    scope: OrganizationPrincipalDatabaseScope;
-    organizationId: number;
-    entitlement: EntitlementSnapshot | undefined;
-  }): Promise<void> {
-    const reached = await this.ports.monthLimit?.readMonthLimitReached({
-      scope,
-      organizationId,
-      entitlement,
-    });
-    if (reached != null) {
-      throw buildPlanRefusal({ reason: 'message_month_limit_reached', ...reached });
     }
   }
 

@@ -16,28 +16,26 @@ import {
 import { createPerEmailRateLimitPreHandler } from '@/shared/middlewares/rate-limit/per-email-rate-limit.js';
 import { authenticateWhenBearerPresent } from '@/shared/middlewares/core/auth.middleware.js';
 import { OAUTH_FORM_CALLBACK_BODY_LIMIT_BYTES } from '@/shared/constants/limits.constants.js';
-import { getEnv } from '@/shared/config/env.config.js';
 import { createAuthController } from './auth.controller.js';
 import { OAUTH_LINK_INTENT } from '@/domains/auth/sub-domains/auth-method/oauth/oauth.types.js';
 import {
   AppleFormCallbackDto,
   authMethodPublicIdParamsDto,
-  ChangePasswordDto,
   CreateAuthMethodDto,
+  EmailChangeConfirmDto,
+  EmailChangeRequestDto,
   EmailConfirmDto,
   EmailLoginDto,
   EmailSendCodeDto,
-  ForgotPasswordDto,
-  LoginDto,
   MfaEnrollConfirmDto,
   MfaEnrollDto,
   MfaLoginVerifyDto,
+  MfaRecoveryCodesRegenerateDto,
   MfaVerifyDto,
   mfaMethodIdParamsDto,
   OauthCallbackQueryDto,
   oauthProviderParamsDto,
   OauthStartQueryDto,
-  ResetPasswordDto,
   sessionIdParamsDto,
   StepUpVerifyDto,
 } from './auth.dto.js';
@@ -45,11 +43,14 @@ import {
   webauthnAuthenticateOptionsDto,
   webauthnAuthenticateVerifyDto,
   webauthnCredentialIdParamsDto,
+  webauthnCredentialRenameDto,
   webauthnRegisterVerifyDto,
+  webauthnStepUpOptionsDto,
 } from './sub-domains/auth-webauthn/webauthn.dto.js';
+import { trustedDeviceIdParamsDto } from './sub-domains/auth-trusted-device/auth-trusted-device.dto.js';
 import { PLAN_GATE_OPEN_REASON } from '@/domains/billing/sub-domains/entitlement/entitlement.constants.js';
 
-/** Fastify plugin that registers all `/api/v1/auth/*` routes — logout, refresh, email verification-code login, the confirm-email link, OAuth, MFA, WebAuthn, sessions, and auth-method management; the four password routes only when `PASSWORD_ROUTES_ENABLED` is true (PASSWORD-ROUTES-DISABLED, P251). */
+/** Fastify plugin that registers all `/api/v1/auth/*` routes — logout, refresh, email verification-code login, the confirm-email link, email change, OAuth, MFA, WebAuthn, sessions, trusted devices, and auth-method management. */
 export const authRoutesPlugin: FastifyPluginAsync = async (app) => {
   const controller = createAuthController(app.authDomain);
   const zodApplication = app.withTypeProvider<ZodTypeProvider>();
@@ -57,7 +58,8 @@ export const authRoutesPlugin: FastifyPluginAsync = async (app) => {
   // Public — strict rate limits on the email-code endpoints.
   // Per-identity (per-email) throttle layered on top of the IP-only STRICT_PUBLIC_RATE_LIMIT.
   // Applied to unauthenticated credential and outbound-email endpoints so abuse cannot bypass
-  // the cap by rotating spoofed IPs (defense in depth alongside Turnstile CAPTCHA).
+  // the cap by rotating spoofed IPs (defense in depth alongside Turnstile CAPTCHA) — and to the
+  // email-change ask, whose code goes to the body's new address (D-CL1).
   // A standalone limiter, so it counts even though the route's IP limit already ran this request.
   const perEmailRateLimit = createPerEmailRateLimitPreHandler(app);
 
@@ -310,79 +312,6 @@ export const authRoutesPlugin: FastifyPluginAsync = async (app) => {
     controller.switchToOrganization,
   );
 
-  /**
-   * PASSWORD-ROUTES-DISABLED — the four password routes (RC-98–RC-101), restored from R30 and kept
-   * disabled instead of removed (owner instruction 2026-11-25, P251, superseding P84). Registered
-   * only when `PASSWORD_ROUTES_ENABLED` is true; off (the default), they are not registered and
-   * answer 404. Sign-in otherwise is the email code, Google, Apple or a passkey.
-   */
-  if (getEnv().PASSWORD_ROUTES_ENABLED) {
-    zodApplication.post('/login', {
-      config: {
-        ...STRICT_PUBLIC_RATE_LIMIT.config,
-        planGate: { open: PLAN_GATE_OPEN_REASON.IDENTITY },
-      },
-      preHandler: [perEmailRateLimit, captchaPreHandler],
-      schema: {
-        summary: 'Login with email and password',
-        description:
-          'PASSWORD-ROUTES-DISABLED: registered only when PASSWORD_ROUTES_ENABLED=true (404 otherwise). Authenticates a user with email and password credentials. Returns an access token and sets the session cookie on success; if MFA is enabled or the organization requires it, returns an mfa_required challenge instead. 401 for an unknown email, an account with no password or a wrong password (one uniform message); 429 once this IP has too many failed logins.',
-        tags: ['Password'],
-        body: LoginDto,
-      },
-      handler: controller.login,
-    });
-    zodApplication.post('/password/forgot', {
-      config: {
-        ...STRICT_PUBLIC_RATE_LIMIT.config,
-        planGate: { open: PLAN_GATE_OPEN_REASON.IDENTITY },
-      },
-      preHandler: [perEmailRateLimit, captchaPreHandler],
-      schema: {
-        summary: 'Request password reset',
-        description:
-          'PASSWORD-ROUTES-DISABLED: registered only when PASSWORD_ROUTES_ENABLED=true (404 otherwise). Sends a password reset email to the user. Returns 200 with the same message even if the email is not registered (to prevent enumeration).',
-        tags: ['Password'],
-        body: ForgotPasswordDto,
-      },
-      handler: controller.forgotPassword,
-    });
-    zodApplication.post('/password/reset', {
-      config: {
-        ...STRICT_PUBLIC_RATE_LIMIT.config,
-        planGate: { open: PLAN_GATE_OPEN_REASON.IDENTITY },
-      },
-      preHandler: [captchaPreHandler],
-      schema: {
-        summary: 'Reset password with token',
-        description:
-          'PASSWORD-ROUTES-DISABLED: registered only when PASSWORD_ROUTES_ENABLED=true (404 otherwise). Resets the user password using a valid reset token received via email, revokes all prior sessions, marks the email verified (the token proves email control), clears any failed-login lockout, and logs the user in immediately (returns an access token and sets the session cookie). MFA-enabled users receive an mfa_required challenge instead of a session.',
-        tags: ['Password'],
-        body: ResetPasswordDto,
-      },
-      handler: controller.resetPassword,
-    });
-    zodApplication.post(
-      '/password/change',
-      {
-        onRequest: [app.authenticate],
-        preHandler: [requireRecentStepUpPreHandler],
-        config: {
-          ...STRICT_AUTHED_RATE_LIMIT.config,
-          planGate: { open: PLAN_GATE_OPEN_REASON.IDENTITY },
-        },
-        schema: {
-          summary: 'Change current password',
-          description:
-            "PASSWORD-ROUTES-DISABLED: registered only when PASSWORD_ROUTES_ENABLED=true (404 otherwise). Changes the authenticated user's password after a recent step-up (the email code or MFA). Requires the current password for verification; every other session is signed out.",
-          tags: ['Password'],
-          body: ChangePasswordDto,
-        },
-      },
-      controller.changePassword,
-    );
-  }
-
   // Authenticated
   zodApplication.post(
     '/step-up',
@@ -395,7 +324,7 @@ export const authRoutesPlugin: FastifyPluginAsync = async (app) => {
       schema: {
         summary: 'Step-up (re-authenticate)',
         description:
-          'Opens a short "recent step-up" window on this session, required before sensitive credential mutations. Re-verify with the 6-digit email code (send one with POST /auth/email/send-code). For a person without settled two-factor sign-in the window is strong: it can revoke sessions and remove a passkey, a sign-in way or a 2FA factor. A person with settled 2FA is refused with 403 mfa_step_up_required and steps up with POST /auth/me/mfa/verify instead (a factor enrolled in the last 72 hours under an email-code window is not settled yet). Answers { stepped_up, factor }. A wrong code answers 401 code_wrong with tries_left, 401 code_expired or 401 code_used_up.',
+          'Opens a short "recent step-up" window on this session, required before sensitive credential mutations. Re-verify with the 6-digit email code (send one with POST /auth/email/send-code). For a person without settled two-factor sign-in the window is strong: it can revoke sessions and remove a passkey, a sign-in way or a 2FA factor. A person with settled 2FA is refused with 403 mfa_step_up_required and steps up with POST /auth/me/mfa/verify instead (a factor enrolled in the last 72 hours under an email-code window is not settled yet). Anyone with a passkey may instead re-sign in with it (POST /auth/me/webauthn/step-up/options, then …/verify): a settled passkey opens a strong window. Answers { stepped_up, factor }. A wrong code answers 401 code_wrong with tries_left, 401 code_expired or 401 code_used_up.',
         tags: ['Auth'],
         body: StepUpVerifyDto,
       },
@@ -440,6 +369,28 @@ export const authRoutesPlugin: FastifyPluginAsync = async (app) => {
     },
     controller.confirmEnrollMfa,
   );
+  // change-sign-in route 12 (MF1): replace the 2FA recovery codes without removing the app.
+  zodApplication.post(
+    '/me/mfa/recovery-codes',
+    {
+      onRequest: [app.authenticate],
+      // The codes bypass 2FA: a strong re-sign-in on this session (K3) — the 2FA code, a settled
+      // passkey, or the email code for a person without settled 2FA.
+      preHandler: [requireStrongRecentStepUpPreHandler],
+      config: {
+        ...STRICT_AUTHED_RATE_LIMIT.config,
+        planGate: { open: PLAN_GATE_OPEN_REASON.IDENTITY },
+      },
+      schema: {
+        summary: 'Replace my 2FA recovery codes',
+        description:
+          'Replaces the signed-in person’s 2FA recovery codes without removing their authenticator app: every earlier unused code stops working at once and 10 new codes (12 characters each) are returned in recovery_codes, shown this once — store them now. Send an empty JSON object as the body; a missing body or any field is 400. Requires a strong recent step-up on this session: the 2FA code (POST /auth/me/mfa/verify), a settled passkey (POST /auth/me/webauthn/step-up/verify), or the email code (POST /auth/step-up) for a person without settled 2FA; otherwise 403. A person with no authenticator app (a passkey alone does not count) gets 409 with reason mfa_not_enabled. The answer is never stored for an X-Idempotency-Key replay (a retry makes a new set) and is sent Cache-Control: no-store. The person is emailed that their recovery codes changed.',
+        tags: ['MFA'],
+        body: MfaRecoveryCodesRegenerateDto,
+      },
+    },
+    controller.regenerateRecoveryCodes,
+  );
   zodApplication.post(
     '/me/webauthn/register/options',
     {
@@ -471,7 +422,7 @@ export const authRoutesPlugin: FastifyPluginAsync = async (app) => {
       schema: {
         summary: 'Complete passkey registration',
         description:
-          'Verifies the attestation response from a WebAuthn registration ceremony and persists the credential. Requires recent step-up authentication.',
+          'Verifies the attestation response from a WebAuthn registration ceremony and persists the credential. Requires recent step-up authentication (a weak window is enough). The optional name (1–100 characters after trimming) names the passkey; without it the passkey is named from the browser text in the request language ("Chrome on Mac", "Chrome", or "Passkey"). A passkey added under an email-code or not-settled re-sign-in window is not settled for 72 hours, and never on the session that added it: re-signing in with it meanwhile opens only a weak window. Answers { verified, credential_id, name }.',
         tags: ['WebAuthn'],
         body: webauthnRegisterVerifyDto,
       },
@@ -486,7 +437,7 @@ export const authRoutesPlugin: FastifyPluginAsync = async (app) => {
       schema: {
         summary: 'List registered passkeys',
         description:
-          'Returns the authenticated user’s active WebAuthn passkeys (opaque id, device type, transports, created/last-used timestamps). Never returns credential material or the raw WebAuthn credential blob.',
+          'Returns the authenticated user’s active WebAuthn passkeys, newest first (opaque id, name, device type, transports, created/last-used timestamps). Never returns credential material, the raw WebAuthn credential blob or whether a passkey is settled.',
         tags: ['WebAuthn'],
       },
     },
@@ -505,12 +456,68 @@ export const authRoutesPlugin: FastifyPluginAsync = async (app) => {
       schema: {
         summary: 'Revoke a passkey',
         description:
-          'Revokes one of the authenticated user’s passkeys by its opaque id. Requires a strong recent step-up on this session: the 2FA code (POST /auth/me/mfa/verify), or the email code (POST /auth/step-up) for a person without settled 2FA. Refused with 409 if it would remove a passkey-only user’s last remaining login credential.',
+          'Revokes one of the authenticated user’s passkeys by its opaque id. Requires a strong recent step-up on this session: the 2FA code (POST /auth/me/mfa/verify), a settled passkey (POST /auth/me/webauthn/step-up/verify), or the email code (POST /auth/step-up) for a person without settled 2FA. Refused with 409 if it would remove a passkey-only user’s last remaining login credential.',
         tags: ['WebAuthn'],
         params: webauthnCredentialIdParamsDto,
       },
     },
     controller.webauthnRevokeCredential,
+  );
+  zodApplication.patch<{ Params: { credential_id: string } }>(
+    '/me/webauthn/credentials/:credential_id',
+    {
+      onRequest: [app.authenticate],
+      // A name grants nothing, so no re-sign-in (change-sign-in PK4).
+      config: {
+        ...STRICT_AUTHED_RATE_LIMIT.config,
+        planGate: { open: PLAN_GATE_OPEN_REASON.IDENTITY },
+      },
+      schema: {
+        summary: 'Rename a passkey',
+        description:
+          'Renames one of the authenticated user’s live passkeys by its opaque id. Body { name } — 1–100 characters after trimming, stored trimmed; two passkeys may share a name. No re-sign-in needed. Answers the passkey (id, name, device type, transports, created/last-used timestamps). Another person’s, a revoked or an unknown passkey is a 404.',
+        tags: ['WebAuthn'],
+        params: webauthnCredentialIdParamsDto,
+        body: webauthnCredentialRenameDto,
+      },
+    },
+    controller.webauthnRenameCredential,
+  );
+  zodApplication.post(
+    '/me/webauthn/step-up/options',
+    {
+      onRequest: [app.authenticate],
+      config: {
+        ...STRICT_AUTHED_RATE_LIMIT.config,
+        planGate: { open: PLAN_GATE_OPEN_REASON.IDENTITY },
+      },
+      schema: {
+        summary: 'Begin a passkey re-sign-in',
+        description:
+          'Starts a re-sign-in with a passkey for any signed-in person who has one (2FA or not). Returns WebAuthn request options offering the person’s own live passkeys (allowCredentials, userVerification required) and an opaque challenge_token bound to this person and this session (300 seconds, single use) — the client echoes it back at POST /auth/me/webauthn/step-up/verify. Body {}. A token without a session is a 403; a person without a live passkey is a 409 no_passkey.',
+        tags: ['WebAuthn'],
+        body: webauthnStepUpOptionsDto,
+      },
+    },
+    controller.webauthnStepUpOptions,
+  );
+  zodApplication.post(
+    '/me/webauthn/step-up/verify',
+    {
+      onRequest: [app.authenticate],
+      config: {
+        ...STRICT_AUTHED_RATE_LIMIT.config,
+        planGate: { open: PLAN_GATE_OPEN_REASON.IDENTITY },
+      },
+      schema: {
+        summary: 'Finish a passkey re-sign-in',
+        description:
+          'Verifies the passkey assertion for the challenge from POST /auth/me/webauthn/step-up/options and opens a 10-minute re-sign-in window on this session. A settled passkey opens a strong window (it can revoke sessions and remove a passkey, a sign-in way or a 2FA factor) — factor passkey; a passkey added in the last 72 hours under an email-code or not-settled window, or on this session, opens only a weak one — factor provisional_passkey. A passkey is not two-factor sign-in: the session is not marked as having proved a second factor. Answers { stepped_up, factor }. A token without a session is a 403; 401 passkey_challenge_invalid for an unknown, spent, expired, sign-in, another person’s or another session’s challenge; 401 passkey_failed when the assertion is not one of the person’s live passkeys, its signature is bad, it lacks user verification or its counter goes back.',
+        tags: ['WebAuthn'],
+        body: webauthnAuthenticateVerifyDto,
+      },
+    },
+    controller.webauthnStepUpVerify,
   );
   zodApplication.get(
     '/me/mfa',
@@ -538,7 +545,7 @@ export const authRoutesPlugin: FastifyPluginAsync = async (app) => {
       schema: {
         summary: 'Remove MFA method',
         description:
-          "Deletes an enrolled MFA method. Requires a strong recent step-up on this session: the 2FA code (POST /auth/me/mfa/verify), or the email code (POST /auth/step-up) for a person without settled 2FA. Cannot remove the last MFA method if MFA is required by organization policy. Removing the last one turns 2FA off and ends every trusted device of the person (and clears this browser's trusted_device cookie).",
+          "Deletes an enrolled MFA method. Requires a strong recent step-up on this session: the 2FA code (POST /auth/me/mfa/verify), a settled passkey (POST /auth/me/webauthn/step-up/verify), or the email code (POST /auth/step-up) for a person without settled 2FA. Cannot remove the last MFA method if MFA is required by organization policy. Removing the last one turns 2FA off and ends every trusted device of the person (and clears this browser's trusted_device cookie).",
         tags: ['MFA'],
         params: mfaMethodIdParamsDto,
       },
@@ -562,11 +569,72 @@ export const authRoutesPlugin: FastifyPluginAsync = async (app) => {
       schema: {
         summary: 'Revoke all sessions',
         description:
-          "Revokes all active sessions for the authenticated user except the current one, and ends every trusted device but this browser's (its trusted_device cookie). Requires a strong recent step-up on this session: the 2FA code (POST /auth/me/mfa/verify), or the email code (POST /auth/step-up) for a person without settled 2FA.",
+          "Revokes all active sessions for the authenticated user except the current one, and ends every trusted device but this browser's (its trusted_device cookie). Requires a strong recent step-up on this session: the 2FA code (POST /auth/me/mfa/verify), a settled passkey (POST /auth/me/webauthn/step-up/verify), or the email code (POST /auth/step-up) for a person without settled 2FA.",
         tags: ['Session'],
       },
     },
     controller.revokeAllSessions,
+  );
+  // change-sign-in routes 13–15 (§ 5, EM1): under /auth/me, not /users/me — the trusted_device
+  // cookie reaches only /api/v1/auth, and the confirm must keep this browser's device (D-F2, D-B6).
+  zodApplication.post(
+    '/me/email-change',
+    {
+      onRequest: [app.authenticate],
+      // Moving the sign-in address hands the account to a mailbox: a strong re-sign-in (K3, D-B4).
+      // Then the sign-in's per-address send limit on the new address (D-CL1) — one bucket shared
+      // with POST /auth/email/send-code, so many accounts cannot mail one address a code a minute.
+      // After the re-sign-in, so a caller without one cannot spend an address's budget; before the
+      // service's own checks, so it counts every ask before any lookup (as send-code).
+      preHandler: [requireStrongRecentStepUpPreHandler, perEmailRateLimit],
+      config: {
+        ...STRICT_AUTHED_RATE_LIMIT.config,
+        planGate: { open: PLAN_GATE_OPEN_REASON.IDENTITY },
+      },
+      schema: {
+        summary: 'Ask to change my email',
+        description:
+          'Starts moving the signed-in person’s sign-in address to email (trimmed and lower-cased): a 6-digit code goes to the new address, valid for 15 minutes; confirm it with POST /auth/me/email-change/confirm. A new request ends the earlier one. Answers { email_change_requested, new_email, expires_at, resend_after_seconds } — the same answer whether or not the address already has an account (that address then gets an "already has an account" email instead of a code, and no code can confirm the change). Requires a strong recent step-up on this session: the 2FA code (POST /auth/me/mfa/verify), a settled passkey (POST /auth/me/webauthn/step-up/verify), or the email code (POST /auth/step-up) for a person without settled 2FA; otherwise 403. Refusals carry a reason: 400 email_unchanged (the current address), 400 disposable_email, 403 email_change_not_allowed (a platform admin address cannot change), 429 email_change_resend_too_soon (+ retry_after_seconds; under 60 seconds since the last request); a plain 429 (code rate_limited, + Retry-After) after 5 asks for one address in 15 minutes, counted together with POST /auth/email/send-code. 503 when email delivery is not configured.',
+        tags: ['Auth'],
+        body: EmailChangeRequestDto,
+      },
+    },
+    controller.requestEmailChange,
+  );
+  zodApplication.post(
+    '/me/email-change/confirm',
+    {
+      onRequest: [app.authenticate],
+      config: {
+        ...STRICT_AUTHED_RATE_LIMIT.config,
+        planGate: { open: PLAN_GATE_OPEN_REASON.IDENTITY },
+      },
+      schema: {
+        summary: 'Confirm my email change',
+        description:
+          'Confirms the pending email change with the 6-digit code sent to the new address: the sign-in address becomes the new one, marked verified, and every open sign-in code, confirm link and change of the person ends. Answers { email, is_email_verified }. In the same step every other session and trusted device of the person ends — this session and this browser’s trusted device (its trusted_device cookie) stay — and then the old address gets a security notice. Any of the person’s sessions can confirm; no re-sign-in is needed. A wrong code answers like POST /auth/step-up: 401 code_wrong (+ tries_left; also when nothing is pending), 401 code_expired, 401 code_used_up (5 wrong tries — ask again); a wrong code also counts toward the new address’s sign-in day limit (shared with POST /auth/email/login, not reset by a new request): at 20 wrong tries in 24 hours, 429 code_day_limit (+ retry_after_seconds). 403 email_change_not_allowed when either address is a platform admin address; 409 email_change_address_taken when the address got an account since the request (the change ends).',
+        tags: ['Auth'],
+        body: EmailChangeConfirmDto,
+      },
+    },
+    controller.confirmEmailChange,
+  );
+  zodApplication.delete(
+    '/me/email-change',
+    {
+      onRequest: [app.authenticate],
+      config: {
+        ...STRICT_AUTHED_RATE_LIMIT.config,
+        planGate: { open: PLAN_GATE_OPEN_REASON.IDENTITY },
+      },
+      schema: {
+        summary: 'Cancel my email change',
+        description:
+          'Ends the signed-in person’s pending email change: its code stops working. Answers 204 whether or not a change was pending.',
+        tags: ['Auth'],
+      },
+    },
+    controller.cancelEmailChange,
   );
   zodApplication.post(
     '/me/mfa/verify',
@@ -579,7 +647,7 @@ export const authRoutesPlugin: FastifyPluginAsync = async (app) => {
       schema: {
         summary: 'Verify MFA code',
         description:
-          "Validates a TOTP code as an authenticated MFA step-up. On success the current session is marked as having proved a second factor, so organizations requiring MFA admit it: re-mint the token (switch organization or refresh) to receive `amr: ['mfa']`. A factor enrolled under an email-code step-up window opens only a weak step-up window (enough to enroll, not to revoke sessions or delete a credential) for 72 hours after enrollment, and always on the session that enrolled it — meanwhile the email code (POST /auth/step-up) still opens a strong one.",
+          "Validates a TOTP code as an authenticated MFA step-up. On success the current session is marked as having proved a second factor, so organizations requiring MFA admit it: re-mint the token (switch organization or refresh) to receive `amr: ['mfa']`. A factor enrolled under an email-code step-up window opens only a weak step-up window (enough to enroll, not to revoke sessions or delete a credential) for 72 hours after enrollment, and always on the session that enrolled it — meanwhile the email code (POST /auth/step-up) or a settled passkey (POST /auth/me/webauthn/step-up/verify) still opens a strong one.",
         tags: ['MFA'],
         body: MfaVerifyDto,
       },
@@ -646,7 +714,7 @@ export const authRoutesPlugin: FastifyPluginAsync = async (app) => {
       schema: {
         summary: 'Remove auth method',
         description:
-          "Removes an authentication method from the user's account. Requires a strong recent step-up on this session: the 2FA code (POST /auth/me/mfa/verify), or the email code (POST /auth/step-up) for a person without settled 2FA. The email-code way can never be removed (409 email_code_always_on); the last sign-in way cannot be removed either.",
+          "Removes an authentication method from the user's account. Requires a strong recent step-up on this session: the 2FA code (POST /auth/me/mfa/verify), a settled passkey (POST /auth/me/webauthn/step-up/verify), or the email code (POST /auth/step-up) for a person without settled 2FA. The email-code way can never be removed (409 email_code_always_on); the last sign-in way cannot be removed either.",
         tags: ['Auth Method'],
         params: authMethodPublicIdParamsDto,
       },
@@ -680,11 +748,46 @@ export const authRoutesPlugin: FastifyPluginAsync = async (app) => {
       schema: {
         summary: 'Revoke a specific session',
         description:
-          'Revokes a specific session by its ID. Cannot revoke the current session (use logout instead). Requires a strong recent step-up on this session: the 2FA code (POST /auth/me/mfa/verify), or the email code (POST /auth/step-up) for a person without settled 2FA.',
+          'Revokes a specific session by its ID. Cannot revoke the current session (use logout instead). Requires a strong recent step-up on this session: the 2FA code (POST /auth/me/mfa/verify), a settled passkey (POST /auth/me/webauthn/step-up/verify), or the email code (POST /auth/step-up) for a person without settled 2FA.',
         tags: ['Session'],
         params: sessionIdParamsDto,
       },
     },
     controller.revokeSession,
+  );
+  zodApplication.get(
+    '/me/trusted-devices',
+    {
+      onRequest: [app.authenticate],
+      // A read: the rate limit and no plan gate, like GET /me/sessions (change-sign-in K5).
+      ...STRICT_AUTHED_RATE_LIMIT,
+      schema: {
+        summary: 'List my trusted devices',
+        description:
+          "Returns the authenticated user's live trusted devices — the browsers that skip the 2FA code at sign-in for 30 days after a right code with trust_device — newest first, at most 10, no pagination: id, browser and device (parsed from the stored user agent, or null), user_agent, is_current (true for this browser's trusted_device cookie; false for every row without one), created_at (when trusted), last_used_at (the last sign-in that skipped the code there) and expires_at. Revoked and expired devices are not listed. No IP address or place is stored. A person without 2FA has none.",
+        tags: ['Trusted Device'],
+      },
+    },
+    controller.listTrustedDevices,
+  );
+  zodApplication.delete<{ Params: { trusted_device_id: string } }>(
+    '/me/trusted-devices/:trusted_device_id',
+    {
+      onRequest: [app.authenticate],
+      // Destructive: a strong step-up, like revoking a session (change-sign-in TD4, K3).
+      preHandler: [requireStrongRecentStepUpPreHandler],
+      config: {
+        ...STRICT_AUTHED_RATE_LIMIT.config,
+        planGate: { open: PLAN_GATE_OPEN_REASON.IDENTITY },
+      },
+      schema: {
+        summary: 'Revoke a trusted device',
+        description:
+          "Ends one of the authenticated user's live trusted devices by its id: that browser's next sign-in asks for the 2FA code again. Its sessions stay signed in — revoke them with DELETE /auth/me/sessions/{session_id}. Revoking this browser's own device is allowed and clears its trusted_device cookie. Requires a strong recent step-up on this session: the 2FA code (POST /auth/me/mfa/verify), a settled passkey (POST /auth/me/webauthn/step-up/verify), or the email code (POST /auth/step-up) for a person without settled 2FA. Another person's, an unknown, a revoked or an expired device is a 404 — so repeating the call answers 404.",
+        tags: ['Trusted Device'],
+        params: trustedDeviceIdParamsDto,
+      },
+    },
+    controller.revokeTrustedDevice,
   );
 };

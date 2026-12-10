@@ -26,9 +26,11 @@ export const VERIFICATION_CODE_MAX_VERIFY_ATTEMPTS = 5;
 export const VERIFICATION_CODE_RESEND_COOLDOWN_SECONDS = 60;
 
 /**
- * Wrong email-code sign-in tries one email may spend in {@link EMAIL_CODE_WRONG_TRIES_DAY_SECONDS}
- * before `POST /auth/email/login` answers `429 code_day_limit` (AT8). Counted in Redis by the email's
- * hash — it limits, it does not record; a successful sign-in clears it.
+ * Wrong email-code tries one email may spend in {@link EMAIL_CODE_WRONG_TRIES_DAY_SECONDS} before
+ * `POST /auth/email/login` answers `429 code_day_limit` (AT8) — and the email-change confirm, which
+ * counts its wrong tries on the pending new address (change-sign-in D-CL1). Counted in Redis by the
+ * email's hash — it limits, it does not record; a successful sign-in or email change clears it, a
+ * new change request does not.
  */
 export const EMAIL_CODE_WRONG_TRIES_PER_DAY = 20;
 

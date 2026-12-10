@@ -44,7 +44,7 @@ import { MILLISECONDS_PER_DAY } from '@/shared/constants/index.js';
 /**
  * An invited person who signs in (launch D84, ROUTE #172–#175): they read their pending
  * invitations, accept one in the app without the emailed token, or decline it — which ends the
- * invited membership, frees its seat and tells the inviter — and an invitation left 7 days past
+ * invited membership and tells the inviter — and an invitation left 7 days past
  * its expiry is ended by the sweep. Every invitation here is issued through the real add-member
  * route.
  */

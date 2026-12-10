@@ -118,7 +118,6 @@ export const channelAccountSummarySchema = {
     channel_connection_id: { type: 'string' },
     is_paused: { type: 'boolean' },
     is_suspended: { type: 'boolean' },
-    is_in_plan: { type: 'boolean' },
     is_automation_enabled: { type: 'boolean' },
     has_sending_stop: { type: 'boolean' },
     connected_at: { type: 'string', format: 'date-time' },
@@ -139,7 +138,6 @@ export const channelAccountSummaryExample = {
   channel_connection_id: 'chc_p4k8m2x9q1w7n3v5a1b2c',
   is_paused: false,
   is_suspended: false,
-  is_in_plan: true,
   is_automation_enabled: true,
   has_sending_stop: false,
   connected_at: '2026-11-21T09:00:00.000Z',
@@ -165,11 +163,12 @@ export const channelAccountSchema = {
     is_paused: { type: 'boolean' },
     paused_at: { type: 'string', format: 'date-time', nullable: true },
     is_suspended: { type: 'boolean' },
-    is_in_plan: { type: 'boolean' },
     plan_stop_reason: {
       type: 'string',
       enum: ['plan_limit', 'plan_ended', 'plan_downgrade'],
       nullable: true,
+      description:
+        'The plan stop the account holds. Only `plan_ended` is still written (the organization read-only); `plan_limit` and `plan_downgrade` are stored values an account can hold until its next plan pass ends them — no plan caps the accounts (change-flowdm-no-limits CA3, CA5).',
     },
     plan_stopped_at: { type: 'string', format: 'date-time', nullable: true },
     active_stop: {
@@ -226,7 +225,6 @@ export const channelAccountExample = {
   is_paused: false,
   paused_at: null,
   is_suspended: false,
-  is_in_plan: true,
   plan_stop_reason: null,
   plan_stopped_at: null,
   active_stop: null,
@@ -327,17 +325,6 @@ export const channelConnectStartExample = {
   state_expires_at: '2026-11-24T09:10:00.000Z',
 };
 
-export const channelAccountPlanRoomSchema = {
-  type: 'object',
-  properties: {
-    accounts_max: { type: 'integer' },
-    accounts_used: { type: 'integer' },
-    accounts_free: { type: 'integer' },
-  },
-};
-
-const channelAccountPlanRoomExample = { accounts_max: 3, accounts_used: 1, accounts_free: 2 };
-
 // Route 2.
 export const channelConnectResultSchema = {
   type: 'object',
@@ -366,7 +353,6 @@ export const channelConnectResultSchema = {
     },
     reconnected_account_ids: { type: 'array', items: { type: 'string' } },
     marked_not_shared_account_ids: { type: 'array', items: { type: 'string' } },
-    plan_room: channelAccountPlanRoomSchema,
   },
 };
 
@@ -386,7 +372,6 @@ export const channelConnectResultExample = {
   ],
   reconnected_account_ids: [],
   marked_not_shared_account_ids: [],
-  plan_room: { accounts_max: 3, accounts_used: 0, accounts_free: 3 },
 };
 
 // Route 151 (feat-meta-connect-flow CN7) — mirrors serializeNotSharedAnyMoreAsset / toConnectAccount.
@@ -422,7 +407,6 @@ export const channelConnectOptionsSchema = {
     is_configured: { type: 'boolean' },
     is_page_login_offered: { type: 'boolean' },
     can_manage: { type: 'boolean' },
-    plan_room: channelAccountPlanRoomSchema,
   },
 };
 
@@ -431,7 +415,6 @@ export const channelConnectOptionsExample = {
   is_configured: true,
   is_page_login_offered: false,
   can_manage: true,
-  plan_room: { accounts_max: 3, accounts_used: 1, accounts_free: 2 },
 };
 
 // Route 153 (feat-meta-connect-flow AC1, AC2).
@@ -462,7 +445,12 @@ export const channelAccountCapabilitiesSchema = {
         properties: {
           blocker: { type: 'string', enum: [...CHANNEL_ACCOUNT_BLOCKERS] },
           since: { type: 'string', format: 'date-time', nullable: true },
-          fix: { type: 'string', enum: [...CHANNEL_CAPABILITY_FIXES] },
+          fix: {
+            type: 'string',
+            enum: [...CHANNEL_CAPABILITY_FIXES],
+            description:
+              'What lifts the blocker. `plan_limit` and `plan_downgrade` answer `none` — a stop that ends by itself at the next plan pass; upgrading no longer lifts it (change-flowdm-no-limits CA6). `plan_ended` answers `upgrade`.',
+          },
         },
       },
     },
@@ -531,7 +519,6 @@ export const channelAccountPickResultSchema = {
         },
       },
     },
-    plan_room: channelAccountPlanRoomSchema,
   },
 };
 
@@ -544,7 +531,6 @@ export const channelAccountPickResultExample = {
       channel_account: channelConnectionAccountExample,
     },
   ],
-  plan_room: channelAccountPlanRoomExample,
 };
 
 // ── The ad picker (routes 41 and 15, MC13) ──
@@ -1840,14 +1826,14 @@ export const appUsageSchema = {
       type: 'object',
       properties: {
         used: { type: 'integer', minimum: 0 },
-        limit: { type: 'integer', nullable: true },
         resets_on: { type: 'string', format: 'date' },
-        state: { type: 'string', enum: ['ok', 'nearly', 'reached'] },
       },
     },
     channel_accounts: {
       type: 'object',
-      properties: { used: { type: 'integer' }, maximum: { type: 'integer' } },
+      description:
+        'The active channel accounts — `used` only: no plan caps them (change-flowdm-no-limits IS5).',
+      properties: { used: { type: 'integer' } },
     },
     notices: {
       type: 'array',
@@ -1856,15 +1842,7 @@ export const appUsageSchema = {
         properties: {
           kind: {
             type: 'string',
-            enum: [
-              'direct_message_limit_nearly',
-              'direct_message_limit_reached',
-              'payment_failed',
-              'plan_ended',
-              'trial_ending',
-              'being_set_up',
-              'paused',
-            ],
+            enum: ['payment_failed', 'plan_ended', 'trial_ending', 'being_set_up', 'paused'],
           },
           ends_on: { type: 'string', format: 'date', nullable: true },
         },
@@ -1874,9 +1852,9 @@ export const appUsageSchema = {
 };
 
 export const appUsageExample = {
-  direct_messages: { used: 820, limit: 1000, resets_on: '2026-12-01', state: 'nearly' },
-  channel_accounts: { used: 1, maximum: 1 },
-  notices: [{ kind: 'direct_message_limit_nearly', ends_on: '2026-12-01' }],
+  direct_messages: { used: 820, resets_on: '2026-12-01' },
+  channel_accounts: { used: 1 },
+  notices: [],
 };
 
 // ── Segment (feat-instagram-dm-sending routes-final § 7.B.6) ──

@@ -99,7 +99,7 @@ export const PUBLIC_ID_PREFIXES = {
    */
   broadcast: 'brc',
   /**
-   * One organization's exception to its plan — a feature switch or a limit
+   * One organization's exception to its plan — a feature switch
    * (`billing.organization_entitlement_overrides`, plan-gating close P270).
    */
   organizationEntitlementOverride: 'ovr',
@@ -186,6 +186,7 @@ export const PARAM_NAME_TO_ENTITY = {
   session_id: 'authSession',
   mfa_method_id: 'authMethod',
   credential_id: 'webauthnCredential',
+  trusted_device_id: 'trustedDevice',
   notification_id: 'notification',
   webhook_id: 'webhook',
   plan_id: 'plan',

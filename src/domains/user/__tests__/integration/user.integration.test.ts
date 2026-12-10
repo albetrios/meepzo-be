@@ -397,7 +397,7 @@ describe('User Domain — Integration', () => {
         .select({ deleted_at: memberships.deleted_at })
         .from(memberships)
         .where(eq(memberships.id, membership.id));
-      // The membership no longer holds a seat in the team organization.
+      // The membership in the team organization has ended.
       expect(removed?.deleted_at).not.toBeNull();
       const [personalAfter] = await operator
         .select({ deleted_at: organizations.deleted_at })
@@ -592,7 +592,10 @@ describe('User Domain — Integration', () => {
         token: token,
       });
       expect(response.statusCode, response.body).toBe(200);
-      expect((response.json() as { data: { kinds: unknown[] } }).data.kinds).toHaveLength(9);
+      const kinds = (response.json() as { data: { kinds: Array<{ kind: string }> } }).data.kinds;
+      // 8 since change-flowdm-no-limits NT1: the month-limit kind is no longer listed.
+      expect(kinds).toHaveLength(8);
+      expect(kinds.map((entry) => entry.kind)).not.toContain('direct_message_limit');
     });
   });
 

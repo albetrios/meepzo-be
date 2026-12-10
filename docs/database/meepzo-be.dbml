@@ -1715,8 +1715,11 @@ Table auth.webauthn_credentials {
   created_at timestamptz [not null]
   credential_id text [not null]
   device_type varchar(32) [not null]
+  enrolled_on_session_public_id varchar(28)
   id bigint [pk, increment, not null]
   last_used_at timestamptz
+  name varchar(100) [not null]
+  provisional_until timestamptz
   public_id varchar(28) [not null]
   public_key text [not null]
   revoked_at timestamptz

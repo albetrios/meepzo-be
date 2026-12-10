@@ -18,7 +18,10 @@ import {
   setTrustedDeviceCookie,
 } from '@/domains/auth/auth.http.util.js';
 import { getUserAgent } from '@/shared/utils/http/user-agent.util.js';
-import { validateMfaMethodIdParam } from '@/domains/auth/auth.validator.js';
+import {
+  validateMfaMethodIdParam,
+  validateMfaRecoveryCodesRegenerate,
+} from '@/domains/auth/auth.validator.js';
 import { AuthSerializer } from '@/domains/auth/auth.serializer.js';
 import type { AuthContainer } from '@/domains/auth/auth.container.js';
 import { toSupportedLanguage } from '@/shared/constants/i18n.constants.js';
@@ -42,7 +45,7 @@ function mfaLoginSourceFromBody(body: unknown): LoginAuditSource {
   return 'mfa_totp';
 }
 
-/** Builds the MFA Fastify handlers: `verifyMfaLogin` (public login completion via `mfa_session_token`), `verifyMfa` (authenticated step-up), `enrollMfa`, `listMfaMethods`, and `deleteMfa`. */
+/** Builds the MFA Fastify handlers: `verifyMfaLogin` (public login completion via `mfa_session_token`), `verifyMfa` (authenticated step-up), `enrollMfa`, `confirmEnrollMfa`, `regenerateRecoveryCodes`, `listMfaMethods`, and `deleteMfa`. */
 export function createAuthMfaHandlers({
   mfaService,
   authSessionService,
@@ -192,6 +195,33 @@ export function createAuthMfaHandlers({
       });
       return successResponse({
         data: AuthSerializer.mfaEnrollConfirm(data),
+        request_id: getRequestIdentifier(request),
+      });
+    },
+    // change-sign-in route 12 (MF1–MF5): the strong re-sign-in is the route's preHandler.
+    regenerateRecoveryCodes: async (request: FastifyRequest, _reply: FastifyReply) => {
+      const auth = requireAuth(request);
+      validateMfaRecoveryCodesRegenerate(request.body);
+      const data = await mfaService.regenerateRecoveryCodes({ userPublicId: auth.userId });
+      // After the commit; never a code in the metadata (MF5).
+      await recordScopedAuditEvent({
+        request,
+        input: {
+          actorUserPublicId: auth.userId,
+          action: 'auth.mfa.recovery_codes_regenerate',
+          resource_type: 'mfa_method',
+          severity: 'WARNING',
+          metadata: { mfa_method_id: data.method_public_id },
+        },
+      });
+      // Best effort: a mail outage never fails the route (the codes are already replaced).
+      await authMethodService.sendAccountSecurityNotice({
+        userPublicId: auth.userId,
+        notice: ACCOUNT_SECURITY_NOTICE.RECOVERY_CODES_CHANGED,
+        locale: toSupportedLanguage(request.language),
+      });
+      return successResponse({
+        data: AuthSerializer.mfaRecoveryCodes(data),
         request_id: getRequestIdentifier(request),
       });
     },

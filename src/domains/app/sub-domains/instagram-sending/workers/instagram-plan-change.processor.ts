@@ -12,10 +12,7 @@ import type { EntitlementSnapshot } from '@/domains/billing/sub-domains/entitlem
 import type { AutomationService } from '@/domains/app/sub-domains/automation/automation.service.js';
 import type { AutomationBackfillService } from '@/domains/app/sub-domains/automation/automation-backfill/automation-backfill.service.js';
 import type { BroadcastService } from '@/domains/app/sub-domains/broadcast/broadcast.service.js';
-import {
-  CHANNEL_ACCOUNT_PLAN_STOP_REASON,
-  type ChannelAccountPlanStopReason,
-} from '@/domains/app/sub-domains/channel-account/channel-account.constants.js';
+import type { ChannelAccountPlanStopReason } from '@/domains/app/sub-domains/channel-account/channel-account.constants.js';
 import type { ChannelAccountService } from '@/domains/app/sub-domains/channel-account/channel-account.service.js';
 import type { ChannelAccountPlanStopMove } from '@/domains/app/sub-domains/channel-account/channel-account.types.js';
 import { INSTAGRAM_PLAN_WAKE_SPREAD_MINUTES } from '@/domains/app/sub-domains/instagram-sending/instagram-sending.constants.js';
@@ -25,31 +22,26 @@ import type {
   InstagramPlanChangeTaskInput,
 } from '@/domains/app/sub-domains/instagram-sending/queues/instagram-plan-change.job.schema.js';
 
-/** The changes that may bring "not in your plan" accounts back (a move up, BL8). */
-const MOVE_UP_CHANGES: ReadonlySet<InstagramPlanChangeReason> = new Set([
-  PLAN_STATE_CHANGE.UPGRADED,
-  PLAN_STATE_CHANGE.RESUMED,
-  PLAN_STATE_CHANGE.TRIAL_STARTED,
-]);
-
 /** The changes that turn off the plan switches the new plan lacks (a move down, P83). */
 const MOVE_DOWN_CHANGES: ReadonlySet<InstagramPlanChangeReason> = new Set([
   PLAN_STATE_CHANGE.MOVED_DOWN,
   PLAN_STATE_CHANGE.TRIAL_ENDED,
 ]);
 
-/** How much a plan stop holds (CA3): `plan_limit` three lanes, the other two all four. */
+/**
+ * How much a plan stop holds (CA3): a stop holds (1), none (0) — no stop ranks above another since
+ * nothing writes `plan_limit` any more (change-flowdm-no-limits IS7).
+ */
 function stopStrength(reason: ChannelAccountPlanStopReason | null): number {
-  if (reason === null) return 0;
-  return reason === CHANNEL_ACCOUNT_PLAN_STOP_REASON.PLAN_LIMIT ? 1 : 2;
+  return reason === null ? 0 : 1;
 }
 
 /**
  * Whether the move left the account's lanes freer than before — then they are woken (WC-37).
  *
  * @remarks
- * Algorithm: none < `plan_limit` (three lanes) < `plan_ended` / `plan_downgrade` (all four).
- * Failure modes: none — pure. Side effects: none.
+ * Algorithm: none < any plan stop (change-flowdm-no-limits IS7: a stored `plan_limit` ending, the
+ * month wake's drain, wakes the lanes). Failure modes: none — pure. Side effects: none.
  */
 export function isWeakerPlanStop(move: Pick<ChannelAccountPlanStopMove, 'from' | 'to'>): boolean {
   return stopStrength(move.to) < stopStrength(move.from);
@@ -95,12 +87,11 @@ export interface InstagramPlanChangeResult {
  * @remarks
  * - **Algorithm:** in the job's organization scope, each unit of work in a database slot:
  *   (1) the accounts' plan stops put in line with the plan now
- *   (`ChannelAccountService.applyOrganizationPlanStops` — the accounts over the limit take
- *   `plan_downgrade`, the kept ones and then the oldest connected stay; a move up lets
- *   `plan_downgrade` accounts back up to the new limit; every account in the plan takes the
- *   organization's own stop: `plan_ended` while the plan has ended, else `plan_limit` while the
- *   month is full, else none) — over one entitlement snapshot resolved there, whose switches this
- *   job reads with `can()` (change-plan-gates AP1, P24); (2) on a move down or a trial end, exactly
+ *   (`ChannelAccountService.applyOrganizationPlanStops` — every live account takes the
+ *   organization's own stop: `plan_ended` while the plan has ended, else none; no account is held
+ *   over a count, so a stored `plan_limit` or `plan_downgrade` ends, change-flowdm-no-limits IS6,
+ *   CA3) — over one entitlement snapshot resolved there, whose switches this job reads with `can()`
+ *   (change-plan-gates AP1, P24); (2) on a move down or a trial end, exactly
  *   the switches the new plan lacks (P83): `broadcasts` off → scheduled and waiting broadcasts `cancelled` ·
  *   `plan_feature_off`; `past_comments` off → unfinished reads `failed` · `plan_feature_off`. The
  *   email and phone asks and the other PRO parts are read per job by the engine and the lanes
@@ -113,7 +104,8 @@ export interface InstagramPlanChangeResult {
  * - **Side effects:** the account rows, the lanes' stops and history, the broadcasts, the reads,
  *   the lane tickets.
  * - **Notes:** safe to run twice — the second run changes nothing. Waiting messages stay waiting
- *   while `plan_ended` holds and still expire by the 7-day rule (AC-11.10).
+ *   while `plan_ended` holds and still expire by the 7-day rule (AC-11.10). The task input's
+ *   `keptChannelAccountPublicIds` is ignored (change-flowdm-no-limits IS9).
  */
 export async function runInstagramPlanChangeTask({
   services,
@@ -128,11 +120,7 @@ export async function runInstagramPlanChangeTask({
 }): Promise<InstagramPlanChangeResult> {
   const scope = PRINCIPAL_SCOPE.JOB({ organizationPublicId });
   const { organizationId, entitlement, moves } = await runInDatabaseSlot(() =>
-    services.channelAccountService.applyOrganizationPlanStops({
-      scope,
-      keptChannelAccountPublicIds: taskInput.keptChannelAccountPublicIds,
-      mayActivate: MOVE_UP_CHANGES.has(taskInput.change),
-    }),
+    services.channelAccountService.applyOrganizationPlanStops({ scope }),
   );
   let cancelledBroadcastCount = 0;
   let failedBackfillCount = 0;

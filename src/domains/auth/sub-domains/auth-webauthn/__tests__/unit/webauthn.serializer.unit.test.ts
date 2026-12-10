@@ -9,7 +9,8 @@ import type { WebauthnCredentialRow } from '@/domains/auth/sub-domains/auth-weba
  * Mirror of `auth-session.serializer.no-secret.unit.test.ts` for the passkey serializer. The row
  * it shapes carries credential material (`public_key`), the raw WebAuthn `credential_id` blob, the
  * clone-detection signature `counter`, and internal ids — none of which may reach the owner-facing
- * `GET /auth/me/webauthn/credentials` response.
+ * `GET /auth/me/webauthn/credentials` response — nor may the "not settled" marks (change-sign-in
+ * PK12): the list shows a passkey's `name`, never whether it is settled.
  */
 
 const PUBLIC_KEY_SENTINEL = 'pk-'.concat('z'.repeat(64));
@@ -29,6 +30,9 @@ function buildRow(overrides: Partial<WebauthnCredentialRow> = {}): WebauthnCrede
     created_at: new Date('2026-01-01T00:00:00.000Z'),
     last_used_at: new Date('2026-01-02T03:04:05.000Z'),
     revoked_at: null,
+    name: 'Chrome on Mac',
+    provisional_until: new Date('2026-01-04T00:00:00.000Z'),
+    enrolled_on_session_public_id: 'ses_a1b2c3d4e5f6g7h8i9j0k',
     ...overrides,
   } as WebauthnCredentialRow;
 }
@@ -42,6 +46,7 @@ describe('webauthn.serializer', () => {
       'device_type',
       'id',
       'last_used_at',
+      'name',
       'transports',
     ]);
     // Every emitted key is snake_case (the API body-casing contract) — `id` is the sole exception
@@ -76,9 +81,18 @@ describe('webauthn.serializer', () => {
     expect(JSON.stringify(output)).not.toContain('"id":1');
   });
 
+  it('never shows the "not settled" marks (PK12)', () => {
+    const output = serializeWebauthnCredential(buildRow());
+    const keys = Object.keys(output);
+    expect(keys).not.toContain('provisional_until');
+    expect(keys).not.toContain('enrolled_on_session_public_id');
+    expect(JSON.stringify(output)).not.toContain('ses_a1b2c3d4e5f6g7h8i9j0k');
+  });
+
   it('passes the display fields through, including a never-used passkey', () => {
     expect(serializeWebauthnCredential(buildRow())).toEqual({
       id: 'wac_a1b2c3d4e5f6g7h8i9j0k',
+      name: 'Chrome on Mac',
       device_type: 'multiDevice',
       backed_up: true,
       transports: ['internal', 'hybrid'],

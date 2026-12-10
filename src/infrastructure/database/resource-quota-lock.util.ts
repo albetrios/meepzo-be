@@ -19,8 +19,6 @@ export const RESOURCE_QUOTA_LOCK_NAMESPACE = {
   ORGANIZATION_API_KEY: 0x41_50_49_4b,
   /** Custom member-role cap, keyed by organization id. ASCII `ROLE`. */
   MEMBER_ROLE: 0x52_4f_4c_45,
-  /** Plan seat cap on member-add, keyed by organization id. ASCII `SEAT`. */
-  MEMBERSHIP_SEAT: 0x53_45_41_54,
   /** Organization notification-policy cap, keyed by organization id. ASCII `NPOL`. */
   ORGANIZATION_NOTIFICATION_POLICY: 0x4e_50_4f_4c,
   /** Organization webhook cap, keyed by organization id. ASCII `WHKS`. */
@@ -46,10 +44,10 @@ export const RESOURCE_QUOTA_LOCK_NAMESPACE = {
    */
   AUTOMATION_NEXT_POST: 0x41_4e_58_50,
   /**
-   * Per-organization channel account limit, keyed by organization id. ASCII `CHAP`. The pick of
-   * a channel connection (feat-instagram-dm-sending routes-final § 1 MC7) counts the organization's
-   * not-revoked accounts and connects the picks under it, so two first connects never both pass
-   * the plan's `channel_accounts_max` (plan:L3553); route 11 takes it too (CA9, ROUTE row R5).
+   * Per-organization channel account lock, keyed by organization id. ASCII `CHAP`. Not a quota
+   * since change-flowdm-no-limits (no account cap, CC1, CA3): the pick of a channel connection
+   * (feat-instagram-dm-sending routes-final § 1 MC7) and the plan-stop pass of a plan change run
+   * under it, so they never interleave on one organization's accounts.
    */
   CHANNEL_ACCOUNT_LIMIT: 0x43_48_41_50,
   /**
@@ -58,14 +56,6 @@ export const RESOURCE_QUOTA_LOCK_NAMESPACE = {
    * (feat-instagram-dm-sending routes-final § 4.C AU32, ROUTE row R41).
    */
   AUTOMATION_BACKFILL_READ: 0x41_42_46_52,
-  /**
-   * Per-organization message month limit, keyed by organization id. ASCII `MMON`. Not a quota of
-   * rows: the send claim takes it only when the month's count is within the organization's send
-   * lanes of the plan's `message_month_limit`, then locks every lane and re-reads, so parallel
-   * accounts never push the month over its limit (feat-instagram-dm-sending SN8, the hard cap of
-   * owner 2026-11-26 superseding D34's soft cap).
-   */
-  MESSAGE_MONTH_LIMIT: 0x4d_4d_4f_4e,
   /**
    * Per Instagram webhook event key, keyed by `<organization id>:<channel account id>:<event key>`.
    * ASCII `IWEK`. Not a quota: the store function's nearby-day look and its key insert run under

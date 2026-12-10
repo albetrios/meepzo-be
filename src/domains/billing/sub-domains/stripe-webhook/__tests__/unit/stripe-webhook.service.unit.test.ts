@@ -85,7 +85,7 @@ describe('StripeWebhookService', () => {
     // sec-B finding #5: existence check used by the webhook service to distinguish
     // stale-event from race-condition when sync returns null.
     existsByStripeProviderSubscriptionId: vi.fn().mockResolvedValue(false),
-    // Entitlement loss → Free seat allowance once the event commits.
+    // Entitlement loss → logged once the event commits.
     logEntitlementLossAfterCommit: vi.fn().mockResolvedValue(undefined),
   } as unknown as SubscriptionService;
 
@@ -382,9 +382,16 @@ describe('StripeWebhookService', () => {
       expect(infoSpy).not.toHaveBeenCalledWith(expect.anything(), 'stripe.webhook.reclaimed');
     });
 
-    it('REQ-4: reconciles the purchased seat quantity FROM the Stripe subscription item', async () => {
+    it('a quantity-only update emits nothing: the quantity never reaches the sync (change-flowdm-no-limits SW2, SW4)', async () => {
+      await service.handleEvent({ event: buildEvent() });
+      const baselineSync = vi.mocked(subscriptionService.syncFromStripeProviderSubscription).mock
+        .calls[0]?.[0].data;
+      vi.mocked(subscriptionService.syncFromStripeProviderSubscription).mockClear();
+
+      // The same subscription, its item's quantity reset (R7) — the only change.
       await service.handleEvent({
         event: buildEvent({
+          id: 'evt_quantity_only',
           data: {
             object: buildSubscription({
               items: {
@@ -402,23 +409,13 @@ describe('StripeWebhookService', () => {
         }),
       });
 
-      expect(subscriptionService.syncFromStripeProviderSubscription).toHaveBeenCalledWith({
-        provider_subscription_id: 'sub_123',
-        data: expect.objectContaining({ seats: 5 }),
-        stripe_event_created_at: expect.anything(),
-        repositoryOverride: expect.anything(),
-      });
-    });
-
-    it('REQ-4: omits seats (never clobbers to 0) when the Stripe item carries no quantity', async () => {
-      // The default item has no `quantity`; the guard must yield `undefined`, not `0`, so the sync
-      // does not zero out a subscription's seats when Stripe simply omitted the field.
-      await service.handleEvent({ event: buildEvent() });
-
-      const syncCall = vi.mocked(subscriptionService.syncFromStripeProviderSubscription).mock
-        .calls[0];
-      const syncPayload = syncCall?.[0].data as Record<string, unknown> | undefined;
-      expect(syncPayload?.seats).toBeUndefined();
+      const quantityOnlySync = vi.mocked(subscriptionService.syncFromStripeProviderSubscription)
+        .mock.calls[0]?.[0].data;
+      // Nothing of the quantity is written, so the synced customer-visible state equals the stored
+      // one and the emit (which compares exactly that state) sends nothing.
+      expect(quantityOnlySync).toEqual(baselineSync);
+      expect(quantityOnlySync).not.toHaveProperty('seats');
+      expect(quantityOnlySync).not.toHaveProperty('quantity');
     });
 
     it('upper-cases an unmapped status rather than dropping it', async () => {

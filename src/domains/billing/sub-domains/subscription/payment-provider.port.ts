@@ -34,11 +34,11 @@ export interface PaymentProvider {
     organization: OrganizationBillingContext;
     plan: PlanRecord;
     billingCycle: 'monthly' | 'yearly';
-    /** Seats billed from the first invoice (the organization's current members, at least 1). */
+    /**
+     * The quantity billed — always `STRIPE_SUBSCRIPTION_QUANTITY` (1): nothing bills per seat
+     * (change-flowdm-no-limits SB2).
+     */
     quantity?: number;
-    trialEnd?: string;
-    /** The no-card trial of a paid plan, in days (feat-instagram-dm-sending BL7); omitted otherwise. */
-    trialPeriodDays?: number;
     idempotencyKey?: string;
   }): Promise<PaymentProviderCreateResult>;
 
@@ -68,18 +68,9 @@ export interface PaymentProvider {
   }): Promise<void>;
 
   /**
-   * Sets the purchased seat quantity on the subscription (REQ-4). Synced out-of-band from the
-   * organization's member count by the seat-quantity-sync worker; idempotent via `idempotencyKey`.
-   */
-  updateSubscriptionQuantity(options: {
-    providerSubscriptionId: string;
-    quantity: number;
-    idempotencyKey?: string | undefined;
-  }): Promise<void>;
-
-  /**
    * Moves the subscription to `providerPriceId` at the end of its current period (a move down, BL5 —
-   * a Stripe subscription schedule, P77); a second call replaces the target.
+   * a Stripe subscription schedule, P77); a second call replaces the target. The new phase is billed
+   * at `STRIPE_SUBSCRIPTION_QUANTITY` (change-flowdm-no-limits SB2).
    */
   schedulePriceChangeAtPeriodEnd(options: {
     providerSubscriptionId: string;

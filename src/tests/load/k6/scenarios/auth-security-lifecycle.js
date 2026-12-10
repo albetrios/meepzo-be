@@ -10,7 +10,7 @@ import { sendCodeAndReadEcho, stepUpByEmailCode } from '../helpers/auth.js';
 /**
  * Distinct real accounts: session revocation under an email-code step-up, the email-code way always
  * on, the password routes gone, and the full MFA ceremony with "trust this device"
- * (feat-instagram-dm-sending R32). Every sign-in and step-up sends an email code; a target with the
+ * (feat-instagram-dm-sending R32) — its list and the revoke of one (change-sign-in routes 10–11). Every sign-in and step-up sends an email code; a target with the
  * 60 s send spacing on makes each VU wait between them (set
  * `AUTH_EMAIL_CODE_RESEND_COOLDOWN_ENABLED=false` on a local or development target).
  */
@@ -58,7 +58,7 @@ function request(method, path, token, body, expected = 200, phase = 'credential'
       },
       tags: {
         route: path.split('?')[0],
-        name: `${method} ${path.replace(/\/(?:asm|ses)_[a-z0-9]+/g, '/:id')}`,
+        name: `${method} ${path.replace(/\/(?:asm|ses|tdv)_[a-z0-9]+/g, '/:id')}`,
         phase,
       },
       responseCallback: http.expectedStatuses(expected),
@@ -209,9 +209,22 @@ function verifyMfaLifecycle({ token, credential, state }) {
     Boolean(trusted.access_token) && !trusted.mfa_required,
     'a trusted browser skips the 2FA code',
   );
+  // change-sign-in routes 10–11: the jar's cookie marks this browser's device current; revoking it
+  // needs a strong re-sign-in, and the provisional factor's verify above opened only a weak one.
+  const devices = requireData(
+    request('GET', '/auth/me/trusted-devices', token, null, 200, 'read'),
+    'trusted devices',
+  );
+  const currentDevice = devices.find((device) => device.is_current === true);
+  assertCondition(
+    Boolean(currentDevice) && !devices.some((device) => 'token_hash' in device),
+    "this browser's trusted device listed as current, without its hash",
+  );
+  request('DELETE', `/auth/me/trusted-devices/${currentDevice.id}`, token, null, 403);
   // The factor was enrolled under an email-code window, so it is provisional for 72 hours: the
   // email code still opens the strong step-up that removing it needs (AT15).
   emailCodeStepUp({ token, credential, name: 'email-code step-up with a provisional factor' });
+  request('DELETE', `/auth/me/trusted-devices/${currentDevice.id}`, token, null, 204);
   request('DELETE', `/auth/me/mfa/${state.mfaMethod}`, token, null, 204);
   const cleared = requireData(
     request('GET', '/auth/me/mfa', token, null, 200, 'read'),

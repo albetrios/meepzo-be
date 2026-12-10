@@ -154,20 +154,6 @@ export type BroadcastAccountRead = (options: {
   account: { channelAccountPublicId: string } | { channelAccountId: number };
 }) => Promise<AutomationChannelAccount | null>;
 
-/**
- * Sub-domain 6's month count as route 75 asks it (BC10): this month's numbers when the
- * organization's DMs are used up, else `null` — `MessageMonthCountService.readMonthLimitReached`
- * (R18), reading the ceiling from the request's entitlement snapshot (change-plan-gates AP4, P6).
- */
-export interface BroadcastMonthLimitPort {
-  readMonthLimitReached(input: {
-    scope: OrganizationPrincipalDatabaseScope;
-    organizationId: number;
-    /** The route guard's snapshot (K2); without one the month count resolves once. */
-    entitlement?: EntitlementSnapshot | undefined;
-  }): Promise<{ limit: number; used: number; resetsOn: string } | null>;
-}
-
 /** The upload domain's usable-file read (R12) — a message's file at send (BC10, D58). */
 export interface BroadcastMessageFilePort {
   findUsableMessageFile(input: {
@@ -220,15 +206,14 @@ export interface BroadcastAudienceResumeQueuePort {
 }
 
 /**
- * The ports the broadcast service reads (KICKOFF build-order rule): the month count (R18), the
- * usable-file read (R12) and the send's background work (R46).
+ * The ports the broadcast service reads (KICKOFF build-order rule): the usable-file read (R12) and
+ * the send's background work (R46).
  *
  * @remarks
- * Notes: all optional — no month count checks no month limit, no file read checks no file, no send
- * queue starts no background work (a unit test passes none).
+ * Notes: all optional — no file read checks no file, no send queue starts no background work (a
+ * unit test passes none).
  */
 export interface BroadcastServicePorts {
-  monthLimit?: BroadcastMonthLimitPort | undefined;
   messageFilePort?: BroadcastMessageFilePort | undefined;
   sendQueue?: BroadcastSendQueuePort | undefined;
 }

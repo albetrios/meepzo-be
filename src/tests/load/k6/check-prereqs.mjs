@@ -187,9 +187,7 @@ if (serverUp && pool.length) {
   }
 }
 
-// 6. No payment provider: the member chain (RARE=true) subscribes its organization, and only an API
-// without STRIPE_SECRET_KEY records that subscription itself. With a key the subscription waits for
-// payment and keeps the Free plan's single seat. A blank value is unset (the env loader drops it).
+// 6. No payment provider: a run never calls Stripe. A blank value is unset (the env loader drops it).
 {
   // The loader's order: the process environment, the overrides it exports, the machine-local file.
   const stripeKey =

@@ -100,11 +100,11 @@ The canonical exports live under [src/shared/constants/](src/shared/constants/) 
 
 - **Value**: 10 live trusted devices per person
 - **Source**: [src/domains/auth/sub-domains/auth-trusted-device/auth-trusted-device.constants.ts](src/domains/auth/sub-domains/auth-trusted-device/auth-trusted-device.constants.ts)
-- **Rationale**: Bounds the rows and the trusted surface per person (AT17); an 11th revokes the oldest under a per-user advisory lock.
+- **Rationale**: Bounds the rows and the trusted surface per person (AT17); an 11th revokes the oldest under a per-user advisory lock. Also the `LIMIT` of `GET /auth/me/trusted-devices`, which is not paginated (change-sign-in TD2).
 - **Consequences of change**:
   - Decreasing → people with many browsers lose trust on the oldest sooner.
-  - Increasing → more live trusted cookies per account.
-- **Last reviewed**: 2026-11-24
+  - Increasing → more live trusted cookies per account, and a longer unpaginated list.
+- **Last reviewed**: 2026-12-09
 
 ## WEBAUTHN_CHALLENGE_TTL_SECONDS
 
@@ -218,7 +218,7 @@ The canonical exports live under [src/shared/constants/](src/shared/constants/) 
 
 - **Value**: 20 wrong tries per email per 24 hours (`EMAIL_CODE_WRONG_TRIES_DAY_SECONDS`, from the first wrong try)
 - **Source**: [src/domains/auth/sub-domains/auth-method/verification-code.ts](src/domains/auth/sub-domains/auth-method/verification-code.ts)
-- **Rationale**: Passwords are off (feat-instagram-dm-sending P84), so the six-digit email code is the main way in; besides the 5 wrong tries per code (`VERIFICATION_CODE_MAX_VERIFY_ATTEMPTS`), one email may spend 20 wrong tries a day before `POST /auth/email/login` answers `429 code_day_limit` with the wait. Counted in Redis by the email's hash (it limits, it does not record — a lost counter only resets the limit); a successful sign-in clears it. A stranger can spend it (routes-final § 10.A.10) — Google, Apple and passkeys still work, and the signed-in step-up has its own count.
+- **Rationale**: Passwords are off (feat-instagram-dm-sending P84), so the six-digit email code is the main way in; besides the 5 wrong tries per code (`VERIFICATION_CODE_MAX_VERIFY_ATTEMPTS`), one email may spend 20 wrong tries a day before `POST /auth/email/login` answers `429 code_day_limit` with the wait. The email-change confirm (`POST /auth/me/email-change/confirm`) counts its wrong tries on the pending new address's counter and answers the same `429` at the limit — a new change request does not clear it (change-sign-in D-CL1). Counted in Redis by the email's hash (it limits, it does not record — a lost counter only resets the limit); a successful sign-in or email change clears it. A stranger can spend it (routes-final § 10.A.10) — Google, Apple and passkeys still work, and the signed-in step-up has its own count.
 - **Consequences of change**:
   - Decreasing → a stranger locks a person's email-code sign-in out sooner.
   - Increasing → more online guesses per email per day against the 10^6 code space.
@@ -244,44 +244,34 @@ The canonical exports live under [src/shared/constants/](src/shared/constants/) 
   - Increasing → a broken event retries longer before anyone is told.
 - **Last reviewed**: 2026-10-05
 
-## PAID_TRIAL_DAYS
-
-- **Value**: 7 days
-- **Source**: [src/domains/billing/sub-domains/subscription/subscription.constants.ts](src/domains/billing/sub-domains/subscription/subscription.constants.ts)
-- **Rationale**: The no-card trial of a paid plan (Creator or Studio — feat-instagram-dm-sending routes-final § 8 BL7, D73): `POST /billing/subscriptions` with `is_trial` sends it to Stripe as `trial_period_days`, writes `trial_end` = now + 7 days and gives the plan's features at once. One trial per organization and per Instagram account, ever (`billing.trial_accounts`). Not environment-varying (P4).
-- **Consequences of change**:
-  - Decreasing → less time to try the paid switches before Stripe cancels an unpaid trial.
-  - Increasing → longer free use of the paid plans; the plan-state check's notices (`TRIAL_NOTICE_DAYS`) still fire 3 and 1 days before the end.
-- **Last reviewed**: 2026-11-24
-
 ## TRIAL_NOTICE_DAYS
 
 - **Value**: 3 and 1 days before `trial_end`
 - **Source**: [src/domains/billing/sub-domains/subscription/subscription.constants.ts](src/domains/billing/sub-domains/subscription/subscription.constants.ts)
-- **Rationale**: The days on which a trial's billing recipients get the "trial ending" notice (BL17), sent once per subscription and day by the plan-state check (WC-59). Stripe's own `trial_will_end` fires only once, 3 days ahead, so the check sends both.
+- **Rationale**: The days on which a trial's billing recipients get the "trial ending" notice (BL17), sent once per subscription and day by the plan-state check (WC-59). Stripe's own `trial_will_end` fires only once, 3 days ahead, so the check sends both. No new trial starts since change-flowdm-no-limits (SB5, D6): the notice serves only a trial started before release 1 (at most 7 days), and release 2 removes it.
 - **Consequences of change**:
   - Adding a day → one more notice per trial (its own dedupe key).
   - Removing the 1-day notice → an owner who missed the first may lose the plan without warning.
-- **Last reviewed**: 2026-11-24
+- **Last reviewed**: 2026-12-08
 
 ## PLAN_STATE_CHECK_MINUTES
 
 - **Value**: 15 minutes
 - **Source**: [src/domains/billing/sub-domains/subscription/subscription.constants.ts](src/domains/billing/sub-domains/subscription/subscription.constants.ts)
-- **Rationale**: How often the plan-state check sweeps (feat-instagram-dm-sending BL17, WC-59, ROUTE row R52): a grace that ended (no Stripe event marks it) stops the lanes with `plan_ended` within 15 minutes, the trial notices go out within 15 minutes of their day, and a subscription on a switched-off plan row is moved to Free's limits once. The app's plan-stop backup (`INSTAGRAM_PLAN_STOP_BACKUP_MINUTES`, WC-38) runs at the same pace. A grace that ended more than `PLAN_STATE_CHECK_GRACE_END_LOOKBACK_DAYS` (7) ago is not swept again — the app's plan-change job keeps its id for 7 days, and Stripe cancels the row at the end of its retries. Not environment-varying (P4).
+- **Rationale**: How often the plan-state check sweeps (feat-instagram-dm-sending BL17, WC-59, ROUTE row R52): a grace that ended (no Stripe event marks it) stops the lanes with `plan_ended` within 15 minutes, the trial notices go out within 15 minutes of their day, and a subscription on a switched-off plan row is moved to Free's features once. The app's plan-stop backup (`INSTAGRAM_PLAN_STOP_BACKUP_MINUTES`, WC-38) runs at the same pace. A grace that ended more than `PLAN_STATE_CHECK_GRACE_END_LOOKBACK_DAYS` (7) ago is not swept again — the app's plan-change job keeps its id for 7 days, and Stripe cancels the row at the end of its retries. Not environment-varying (P4).
 - **Consequences of change**:
   - Decreasing → the stops follow the plan sooner, at one more cross-organization read per run.
   - Increasing → a lapsed plan keeps sending longer after its grace.
 - **Last reviewed**: 2026-11-25
 
-## BILLING_SEAT_SYNC_ENABLED
+## STRIPE_SUBSCRIPTION_QUANTITY
 
-- **Value**: `false`
+- **Value**: 1
 - **Source**: [src/domains/billing/sub-domains/subscription/subscription.constants.ts](src/domains/billing/sub-domains/subscription/subscription.constants.ts)
-- **Rationale**: Members are unlimited on every plan (feat-instagram-dm-sending D55, BL9, WC-65 — ROUTE row R52): the member count is not pushed to Stripe (the quantity stays 1) and the hourly seat reconcile is not scheduled. A billing product switch, not an environment setting (P4); the seat machinery is kept for a plan that carries seats again.
+- **Rationale**: The quantity every Stripe subscription bills (change-flowdm-no-limits SB2, D15): a plan is a flat price and a team has any number of members, so nothing bills per seat. Sent on create and on the next phase of a scheduled move down; the current phase keeps what was billed. Nothing pushes a member count to Stripe — the seat sync, its hourly reconcile and `BILLING_SEAT_SYNC_ENABLED` are gone (SB3). A subscription created before release 1 is set to it once, with no proration, by the one-off `pnpm ops:stripe:quantity-reset` (SB11, D15). A billing product constant, not an environment setting (P4).
 - **Consequences of change**:
-  - Turning it on → member adds and removes push the quantity to Stripe again and the hourly reconcile is scheduled; only worth it with a plan that has `included_seats`.
-- **Last reviewed**: 2026-11-25
+  - Raising it → every new subscription bills that many times the plan's price; nothing ties it to the team's size.
+- **Last reviewed**: 2026-12-08
 
 ## INSTAGRAM_WEBHOOK_EVENT_MAX_PROCESSING_ATTEMPTS
 

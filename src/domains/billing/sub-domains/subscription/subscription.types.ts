@@ -1,5 +1,5 @@
 import type { PlanFeatures } from '@/domains/billing/sub-domains/plan/plan.types.js';
-import type { PlanFeatureKey } from '@/domains/billing/sub-domains/plan/plan.constants.js';
+import type { PlanSwitchKey } from '@/domains/billing/sub-domains/plan/plan.constants.js';
 import type { EntitlementOverrideEntry } from '@/domains/billing/sub-domains/entitlement/entitlement-override.util.js';
 /** MVCC token and provider watermark used to guard an authoritative same-second reconciliation. */
 export interface StripeSubscriptionOrderingState {
@@ -23,14 +23,13 @@ export interface SubscriptionPublicState {
 
 /**
  * A Stripe-backed row before a webhook sync or cancel (routes-final § 8.D BL22): its public state
- * plus what decides the plan-state case — the trial end, the scheduled move down and its kept
- * accounts, and the billing cycle.
+ * plus what decides the plan-state case — the trial end, the scheduled move down and the billing
+ * cycle. No kept accounts: `downgrade_keep` is no longer read (change-flowdm-no-limits SW3).
  */
 export interface StripeSubscriptionPriorState extends SubscriptionPublicState {
   billing_cycle: string;
   trial_end: Date | null;
   scheduled_plan_id: number | null;
-  downgrade_keep: string[] | null;
 }
 
 /** Repository-level input for {@link SubscriptionRepository.create} — already-resolved numeric IDs. */
@@ -86,14 +85,11 @@ export interface SubscriptionUpdateData {
   scheduled_plan_id?: number | null;
   /** When the scheduled change applies (the period end); set exactly with `scheduled_plan_id`. */
   scheduled_change_at?: Date | null;
-  /** BL6: the `cha_…` ids kept active after the move down; set only with a scheduled change. */
-  downgrade_keep?: string[] | null;
   /**
-   * REQ-4: purchased seat quantity, written by the Stripe webhook reconcile path from the
-   * subscription item's `quantity`. Left unset by every other update path so a partial patch
-   * never clobbers the seat count.
+   * BL6: the `cha_…` ids kept active after the move down — only ever written `null` since
+   * change-flowdm-no-limits SB1 (a move down keeps every account); the column goes in release 2.
    */
-  seats?: number;
+  downgrade_keep?: null;
   updated_at?: Date;
   /**
    * Set by HTTP-side mutations (`cancel`/`resume`/`changePlan`) to `new Date()` so a
@@ -136,16 +132,11 @@ export interface PlanAccess {
    */
   features: PlanFeatures | null;
   /**
-   * The seats of the plan whose features apply (its `included_seats`); `null` = unlimited — every
-   * plan since D55 (BL9) — or no plan in the catalog. Read by `GET /billing/entitlements` (P271).
-   */
-  seatLimit: number | null;
-  /**
    * The feature switches the plan row whose features apply did not carry, so they read their
    * entitlement registry default — off (change-plan-gates P19, P36); empty when the row carried every
    * switch, and always empty with no plan. An override on one of them still wins.
    */
-  defaultedKeys: PlanFeatureKey[];
+  defaultedKeys: PlanSwitchKey[];
   /**
    * The organization's overrides in force now (P270) — already laid over `features`; empty when
    * none. Listed so `GET /billing/entitlements` can name them.
@@ -176,25 +167,13 @@ export interface PlanAccessOutput {
   is_plan_choice_required: boolean;
 }
 
-/** One not-revoked channel account as billing reads it through the accounts port (8.10). */
-export interface BillingChannelAccount {
-  /** `cha_…` */
-  publicId: string;
-  /** The Instagram user id (the account's provider id). */
-  instagramUserId: string;
-  connectedAt: Date;
-}
-
 /**
  * The accounts port (routes-final § 8.10): billing never reads app tables — the app's channel account
- * service implements this and the composition roots wire it (`wireChannelAccounts`). Read by routes 102
- * (the trial's accounts), 103 (the kept accounts) and 108 (`channel_accounts_count`).
+ * service implements this and the composition roots wire it (`wireChannelAccounts`). Read by route 108
+ * (`channel_accounts_count`) only: route 103 no longer checks kept accounts (change-flowdm-no-limits
+ * SB1) and route 102 no longer starts a trial over the accounts (SB5, SB6).
  */
 export interface BillingChannelAccountsPort {
-  /** The organization's not-revoked channel accounts, oldest connected first. */
-  listActiveChannelAccounts(options: {
-    organizationPublicId: string;
-  }): Promise<BillingChannelAccount[]>;
   /** How many not-revoked channel accounts the organization has. */
   countConnectedChannelAccounts(options: { organizationPublicId: string }): Promise<number>;
 }
@@ -212,9 +191,7 @@ export interface PlanAccessPlan {
    * The feature switches the stored row lacked, filled with their registry default (off) before the
    * strict parse (change-plan-gates P19); empty when it carried every switch.
    */
-  defaulted_keys: PlanFeatureKey[];
-  /** The plan's seats; `null` = unlimited (D55). */
-  included_seats: number | null;
+  defaulted_keys: PlanSwitchKey[];
 }
 
 /**

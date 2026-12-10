@@ -1,13 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 
-// REQ-4: stub the seat-sync producer queue so changePlan's best-effort enqueue never opens Redis.
-vi.mock(
-  '@/domains/billing/sub-domains/subscription/queues/subscription-seat-sync.queue.js',
-  () => ({
-    enqueueSubscriptionSeatSyncBestEffort: vi.fn(),
-  }),
-);
-
 // changePlan serializes per subscription — run the critical section transparently (the lock itself
 // is covered in redis-lock.util.unit.test.ts); here it must not open a real Redis connection.
 vi.mock('@/infrastructure/cache/redis-lock.util.js', () => ({
@@ -111,7 +103,6 @@ function buildService() {
     cancelSubscriptionImmediately: vi.fn().mockResolvedValue(undefined),
     resumeSubscription: vi.fn().mockResolvedValue(undefined),
     updateSubscriptionPrice: vi.fn().mockResolvedValue(undefined),
-    updateSubscriptionQuantity: vi.fn().mockResolvedValue(undefined),
     compensateFailedCreate: vi.fn().mockResolvedValue(undefined),
     compensatePlanChange: vi.fn().mockResolvedValue(undefined),
     schedulePriceChangeAtPeriodEnd: vi.fn().mockResolvedValue(undefined),

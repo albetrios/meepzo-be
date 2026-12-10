@@ -35,7 +35,7 @@ describe('verification-code util', () => {
     expect(hashVerificationCode(base)).not.toBe(hashVerificationCode({ ...base, code: 'ZZZZZZ' }));
     expect(hashVerificationCode(base)).not.toBe(hashVerificationCode({ ...base, userId: 8 }));
     expect(hashVerificationCode(base)).not.toBe(
-      hashVerificationCode({ ...base, tokenType: 'PASSWORD_RESET' }),
+      hashVerificationCode({ ...base, tokenType: 'EMAIL_CONFIRM' }),
     );
   });
 

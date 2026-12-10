@@ -68,7 +68,7 @@ async function recordPickedAccountAudits({
 
 /**
  * The connect flow's reads (feat-meta-connect-flow CN7, CN8): route 151 (what the login shares now,
- * with `meta.is_complete` and `meta.plan_room`) and route 152 (the connect-start preconditions).
+ * with `meta.is_complete`) and route 152 (the connect-start preconditions).
  * Reads only — no audit entry.
  */
 function createConnectReadHandlers(service: ChannelConnectionService) {

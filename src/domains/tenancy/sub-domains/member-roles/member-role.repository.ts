@@ -36,11 +36,9 @@ interface MemberRoleListPagination {
 /**
  * Membership lifecycle statuses that count toward a role's `member_count`.
  *
- * ACTIVE + INVITED mirrors the organization seat count
- * ({@link MembershipRepository.countActiveByOrganization}) and the set the
- * members list surfaces per role, so the Roles panel's per-role count reconciles
- * with the Members list. SUSPENDED memberships are a per-organization ban and are
- * excluded (a suspended seat is not in use). This constant is the single lever
+ * ACTIVE + INVITED is the set the members list surfaces per role, so the Roles
+ * panel's per-role count reconciles with the Members list. SUSPENDED memberships
+ * are a per-organization ban and are excluded. This constant is the single lever
  * for the counted-status policy — change it here to change every `member_count`.
  */
 const MEMBER_COUNT_STATUSES = [MEMBERSHIP_STATUS.ACTIVE, MEMBERSHIP_STATUS.INVITED] as const;
@@ -121,8 +119,8 @@ export class MemberRoleRepository {
    * - **Algorithm:** a single `GROUP BY role_id` over `memberships`, filtered to
    *   {@link MEMBER_COUNT_STATUSES} (ACTIVE + INVITED) and `deleted_at IS NULL`.
    *   Returns a `Map` keyed by internal `role_id`; roles with no counted members
-   *   are simply absent, so callers default to 0. One grouped scan bounded by the
-   *   per-organization member cap — this is what keeps the roles-list `member_count`
+   *   are simply absent, so callers default to 0. One grouped scan over the
+   *   organization's memberships — this is what keeps the roles-list `member_count`
    *   projection free of an N+1 (never call {@link countMembersForRole} per row).
    * - **Failure modes:** none beyond the underlying query; runs under the organization RLS
    *   context (`memberships` is organization-scoped), so the organization predicate is belt-and-suspenders.

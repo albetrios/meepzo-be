@@ -8,11 +8,6 @@ import { createTestSubscription } from '@/domains/billing/__tests__/factories/su
 import { SubscriptionRepository } from '@/domains/billing/sub-domains/subscription/subscription.repository.js';
 import { database } from '@/infrastructure/database/connection.js';
 import { subscriptions } from '@/domains/billing/sub-domains/subscription/subscription.schema.js';
-import {
-  createMembership,
-  createRoleWithPermissions,
-  seedAllPermissions,
-} from '@/domains/tenancy/__tests__/factories/permission.factory.js';
 
 describe('SubscriptionRepository (database)', () => {
   const repository = new SubscriptionRepository();
@@ -107,80 +102,6 @@ describe('SubscriptionRepository (database)', () => {
         provider_subscription_id: `${providerSubscriptionId}_other`,
       }),
     ).rejects.toMatchObject({ cause: expect.objectContaining({ code: '23505' }) });
-  });
-
-  it('findSeatReconcileCandidates finds billed-quantity drift and organizations past the Free allowance', async () => {
-    await seedAllPermissions();
-    const owner = await createTestUser();
-    const freePlan = await createTestPlan({ priceMonthly: '0.00', includedSeats: 1 });
-    const paidPlan = await createTestPlan({ priceMonthly: '29.00', includedSeats: 10 });
-
-    async function teamWithActiveMembers(memberCount: number) {
-      const organization = await createTestOrganization({ ownerUserId: owner.id, type: 'TEAM' });
-      const role = await createRoleWithPermissions({
-        organizationId: organization.id,
-        permissionCodes: [],
-      });
-      for (let index = 0; index < memberCount; index++) {
-        const member = await createTestUser();
-        await createMembership({
-          userId: member.id,
-          organizationId: organization.id,
-          roleId: role.id,
-        });
-      }
-      return organization;
-    }
-
-    // Stripe bills 1 (synced) for 2 seats in use → drift.
-    const drifted = await teamWithActiveMembers(2);
-    const driftedSubscription = await createTestSubscription({
-      organizationId: drifted.id,
-      planId: paidPlan.id,
-      providerSubscriptionId: `sub_drift_${Date.now()}`,
-    });
-    await database
-      .update(subscriptions)
-      .set({ seats: 1 })
-      .where(eq(subscriptions.id, driftedSubscription.id));
-    // Stripe bills exactly the seats in use → no drift.
-    const inSync = await teamWithActiveMembers(2);
-    const inSyncSubscription = await createTestSubscription({
-      organizationId: inSync.id,
-      planId: paidPlan.id,
-      providerSubscriptionId: `sub_in_sync_${Date.now()}`,
-    });
-    await database
-      .update(subscriptions)
-      .set({ seats: 2 })
-      .where(eq(subscriptions.id, inSyncSubscription.id));
-    // Cancelled: back on Free with 3 members against an allowance of 1 → lapsed.
-    const cancelled = await teamWithActiveMembers(3);
-    await createTestSubscription({
-      organizationId: cancelled.id,
-      planId: paidPlan.id,
-      status: 'CANCELED',
-    });
-    // Dunning, still inside its grace → keeps the plan.
-    const inGrace = await teamWithActiveMembers(3);
-    await createTestSubscription({
-      organizationId: inGrace.id,
-      planId: paidPlan.id,
-      status: 'PAST_DUE',
-    });
-    // Never subscribed, within the allowance → nothing to do.
-    const withinFree = await teamWithActiveMembers(1);
-
-    const candidates = await repository.findSeatReconcileCandidates({
-      limit: 50,
-      dunningGraceDays: 7,
-    });
-
-    expect(candidates.quantityDrift).toEqual([drifted.public_id]);
-    expect(candidates.entitlementLapsed).toEqual([cancelled.public_id]);
-    expect(candidates.entitlementLapsed).not.toContain(inGrace.public_id);
-    expect(candidates.entitlementLapsed).not.toContain(withinFree.public_id);
-    expect(freePlan.included_seats).toBe(1);
   });
 
   it('syncFromStripeProviderSubscription applies fresh events and ignores stale ones', async () => {

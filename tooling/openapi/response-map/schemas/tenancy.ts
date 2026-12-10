@@ -123,6 +123,12 @@ export const apiKeySchema = {
     organization_id: { type: 'string' },
     name: { type: 'string' },
     key_prefix: { type: 'string' },
+    scopes: {
+      type: 'array',
+      items: { type: 'string' },
+      description:
+        'The permission codes the key was granted. It acts with at most what its creator still holds.',
+    },
     last_used_at: { type: 'string', format: 'date-time', nullable: true },
     expires_at: { type: 'string', format: 'date-time', nullable: true },
     status: {
@@ -147,6 +153,7 @@ export const apiKeyExample = {
   organization_id: 'org_k7x9m2pqr4w8n1v3a1b2c',
   name: 'Production API Key',
   key_prefix: 'ak_redacted',
+  scopes: ['api-key:read', 'organization:read'],
   last_used_at: '2026-02-14T07:45:00.000Z',
   expires_at: '2027-02-14T00:00:00.000Z',
   status: 'ACTIVE',
@@ -154,9 +161,18 @@ export const apiKeyExample = {
   updated_at: '2026-02-10T14:20:00.000Z',
 };
 
-export const apiKeyCreatedExample = {
-  ...apiKeyExample,
-  key: '<api-key-shown-once>',
+/** Create and rotate answer the key beside its raw secret, which is shown this once. */
+export const apiKeyWithSecretSchema = {
+  type: 'object',
+  properties: {
+    api_key: apiKeySchema,
+    raw_key: { type: 'string', description: 'The secret, shown only in this response.' },
+  },
+};
+
+export const apiKeyWithSecretExample = {
+  api_key: apiKeyExample,
+  raw_key: '<api-key-shown-once>',
 };
 
 // ── Organization Notification Policy ──

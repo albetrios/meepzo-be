@@ -14,12 +14,9 @@ import {
 import { getPostgresConstraintName } from '@/shared/utils/infrastructure/postgres-error.util.js';
 import { ChannelAccountRepository } from '@/domains/app/sub-domains/channel-account/channel-account.repository.js';
 import { CHANNEL_ACCOUNT_UNIQUE_INDEXES } from '@/domains/app/sub-domains/channel-account/channel-account.constants.js';
-import { CREATOR_PLAN_FEATURES } from '@/domains/billing/sub-domains/plan/seed/plan.reference.seed.js';
-import { createTestSubscription } from '@/domains/billing/__tests__/factories/subscription.factory.js';
 import { seedAllPermissions } from '@/domains/tenancy/__tests__/factories/permission.factory.js';
 import { APP_PERMISSIONS } from '@/domains/app/app.permissions.js';
 import { env } from '@/shared/config/env.config.js';
-import { createTestPlan } from '@/tests/factories/plan.factory.js';
 import { operatorQuery } from '@/tests/helpers/operator-database.js';
 import { createTestApp } from '@/tests/helpers/test-app.js';
 import { cleanupDatabase } from '@/tests/helpers/test-database.js';
@@ -89,20 +86,19 @@ interface ChannelAccountAnswer {
   display_name: string;
   connection_status: string;
   is_paused: boolean;
-  is_in_plan: boolean;
   plan_stop_reason: string | null;
   channel_connection: { id: string; provider: string; status: string };
   instagram: { instagram_user_id: string; settings: Record<string, unknown> } | null;
 }
 
 /**
- * Routes 6–11 of the channel account (feat-instagram-dm-sending routes-final § 1B, ROUTE R5) over
+ * Routes 6–10 of the channel account (feat-instagram-dm-sending routes-final § 1B, ROUTE R5) over
  * HTTP: every success and error of 1B.9, the gates (AC-2.10), team-only (CA6), another
  * organization's account (AC-2.1), the disconnect that keeps the token while another account uses
  * the connection and erases it with the last (AC-2.4), a revoked account brought back by a pick with
- * its settings (AC-2.5), pause and resume, the swap at the limit and two swaps racing (CA9), the
- * audit entries (AC-2.11). Meta is mocked with nock; the database, Redis, auth, permissions and
- * idempotency are real.
+ * its settings (AC-2.5), pause and resume, the audit entries (AC-2.11); route 11 answers 404 and no
+ * answer carries `is_in_plan` (change-flowdm-no-limits CA4, CA5). Meta is mocked with nock; the
+ * database, Redis, auth, permissions and idempotency are real.
  */
 describe('Channel account routes', () => {
   let app: FastifyInstance;
@@ -126,16 +122,6 @@ describe('Channel account routes', () => {
     nock.cleanAll();
     await metaGraphCircuit.reset();
   });
-
-  /** Gives the organization the Creator plan (3 accounts). */
-  async function useCreatorPlan(organizationId = team.organization.id): Promise<void> {
-    const plan = await createTestPlan({
-      features: CREATOR_PLAN_FEATURES,
-      priceMonthly: '29.00',
-      priceYearly: '276.00',
-    });
-    await createTestSubscription({ organizationId, planId: plan.id, status: 'ACTIVE' });
-  }
 
   /** Connects `accounts` through one connection (routes 1–3) and answers their `cha_` ids, in order. */
   async function connect(
@@ -171,34 +157,22 @@ describe('Channel account routes', () => {
     action,
     token = team.ownerToken,
     payload,
-    idempotencyKey,
   }: {
     channelAccountPublicId: string;
-    action: 'pause' | 'resume' | 'activate';
+    action: 'pause' | 'resume';
     token?: string;
     payload?: Record<string, unknown>;
-    idempotencyKey?: string | null;
   }) {
-    const key = idempotencyKey === undefined ? `activate-${randomUUID()}` : idempotencyKey;
     return injectAuthenticated(app, {
       method: 'POST',
       url: channelAccountActionPath({ channelAccountPublicId, action }),
       token,
       ...(payload === undefined ? {} : { payload }),
-      ...(action === 'activate' && key !== null ? { headers: { 'x-idempotency-key': key } } : {}),
     });
   }
 
-  /** Puts an account "not in your plan" (D57) as a move down would. */
-  async function markNotInPlan(channelAccountPublicId: string): Promise<void> {
-    await operatorQuery`
-      UPDATE app.channel_accounts SET plan_stop_reason = 'plan_downgrade', plan_stopped_at = now()
-      WHERE public_id = ${channelAccountPublicId}`;
-  }
-
   describe('GET /app/social/channel-accounts (route 6)', () => {
-    it('lists the not-revoked accounts oldest first, an Editor and a Viewer included (AC-2.1, AC-2.10)', async () => {
-      await useCreatorPlan();
+    it('lists the not-revoked accounts oldest first, an Editor and a Viewer included — no is_in_plan (AC-2.1, AC-2.10, change-flowdm-no-limits CA5)', async () => {
       const first = nextAccount();
       const second = nextAccount();
       const { ids, channelConnectionPublicId } = await connect([first, second]);
@@ -215,10 +189,10 @@ describe('Channel account routes', () => {
           channel_connection_id: channelConnectionPublicId,
           is_paused: false,
           is_suspended: false,
-          is_in_plan: true,
           is_automation_enabled: true,
           has_sending_stop: false,
         });
+        expect(data[0]).not.toHaveProperty('is_in_plan');
       }
     });
 
@@ -270,7 +244,6 @@ describe('Channel account routes', () => {
         display_name: `@${account.username}`,
         connection_status: 'connected',
         is_paused: false,
-        is_in_plan: true,
         plan_stop_reason: null,
         channel_connection: {
           id: channelConnectionPublicId,
@@ -280,6 +253,7 @@ describe('Channel account routes', () => {
         instagram: { instagram_user_id: account.id },
       });
       expect(data.id).toMatch(/^cha_[a-z0-9]{21}$/);
+      expect(data).not.toHaveProperty('is_in_plan');
       expect(data.instagram?.settings).toMatchObject({ is_automation_enabled: true });
     });
 
@@ -372,7 +346,6 @@ describe('Channel account routes', () => {
 
   describe('DELETE /app/social/channel-accounts/{channel_account_id} (route 8)', () => {
     it('keeps the token while another account uses the connection and erases it with the last (AC-2.4, AC-2.11)', async () => {
-      await useCreatorPlan();
       const first = nextAccount();
       const second = nextAccount();
       const { ids } = await connect([first, second]);
@@ -469,7 +442,6 @@ describe('Channel account routes', () => {
           await disconnect(id, token),
           await act({ channelAccountPublicId: id, action: 'pause', token }),
           await act({ channelAccountPublicId: id, action: 'resume', token }),
-          await act({ channelAccountPublicId: id, action: 'activate', token }),
         ];
         for (const response of responses) {
           expect(response.statusCode).toBe(403);
@@ -486,12 +458,10 @@ describe('Channel account routes', () => {
       const otherTeam = await createInstagramTeam();
       const { ids } = await connect([nextAccount()], otherTeam);
       const foreign = ids[0] ?? '';
-      await markNotInPlan(foreign);
       const responses = [
         await disconnect(foreign),
         await act({ channelAccountPublicId: foreign, action: 'pause' }),
         await act({ channelAccountPublicId: foreign, action: 'resume' }),
-        await act({ channelAccountPublicId: foreign, action: 'activate' }),
       ];
       for (const response of responses) {
         expect(response.statusCode).toBe(404);
@@ -500,7 +470,7 @@ describe('Channel account routes', () => {
       expect((await readChannelAccountRows(otherTeam.organization.id))[0]).toMatchObject({
         connection_status: 'connected',
         paused_at: null,
-        plan_stop_reason: 'plan_downgrade',
+        plan_stop_reason: null,
       });
     });
 
@@ -666,158 +636,17 @@ describe('Channel account routes', () => {
     });
   });
 
-  describe('choose active accounts (route 11, CA9)', () => {
-    it('answers 409 channel_account_already_active for an account in the plan', async () => {
+  describe('route 11 is gone (change-flowdm-no-limits CA4)', () => {
+    it('answers 404 to POST …/activate — no plan caps the accounts, so there is nothing to activate', async () => {
       const { ids } = await connect([nextAccount()]);
-      const response = await act({ channelAccountPublicId: ids[0] ?? '', action: 'activate' });
-      expect(response.statusCode).toBe(409);
-      expect(errorOf(response).reason).toBe('channel_account_already_active');
-    });
-
-    it('answers 409 plan_account_limit at the limit with no account named, then swaps one named (AC-2.11)', async () => {
-      // Free: one active account. Two connected under Creator, then one left the plan.
-      await useCreatorPlan();
-      const { ids } = await connect([nextAccount(), nextAccount()]);
-      const [kept, outside] = [ids[0] ?? '', ids[1] ?? ''];
-      await operatorQuery`DELETE FROM billing.subscriptions WHERE organization_id = ${team.organization.id}`;
-      await markNotInPlan(outside);
-
-      const refused = await act({ channelAccountPublicId: outside, action: 'activate' });
-      expect(refused.statusCode).toBe(409);
-      expect(errorOf(refused).reason).toBe('plan_account_limit');
-      // The plan refusal contract (P269): Free's one account, one in use, a plan change lifts it.
-      expect(errorOf(refused)).toMatchObject({ limit: 1, used: 1, upgrade_required: true });
-      // change-plan-gates AP4: the entitlement module's refusal builder answers the body the app
-      // built itself before — every field, its value and its order.
-      expect(errorOf(refused)).toEqual({
-        type: 'request_error',
-        code: 'conflict',
-        reason: 'plan_account_limit',
-        detail:
-          'Your plan has no room for these accounts. Pick fewer accounts or upgrade your plan.',
-        limit: 1,
-        used: 1,
-        upgrade_required: true,
-        // feat-meta-connect-flow CN6: the one builder carries the plan room on every account limit.
-        plan_room: { accounts_max: 1, accounts_used: 1, accounts_free: 0 },
-        documentation_url: expect.stringMatching(/\/errors\/conflict$/),
+      const response = await injectAuthenticated(app, {
+        method: 'POST',
+        url: `${channelAccountPath(ids[0] ?? '')}/activate`,
+        token: team.ownerToken,
+        payload: {},
+        headers: { 'x-idempotency-key': `activate-${randomUUID()}` },
       });
-      expect(Object.keys(errorOf(refused))).toEqual([
-        'type',
-        'code',
-        'reason',
-        'detail',
-        'limit',
-        'used',
-        'upgrade_required',
-        'plan_room',
-        'documentation_url',
-      ]);
-
-      const swapped = await act({
-        channelAccountPublicId: outside,
-        action: 'activate',
-        payload: { stop_channel_account_id: kept },
-      });
-      expect(swapped.statusCode, swapped.body).toBe(200);
-      expect(dataOf<ChannelAccountAnswer>(swapped)).toMatchObject({
-        id: outside,
-        is_in_plan: true,
-        plan_stop_reason: null,
-      });
-      const rows = await readChannelAccountRows(team.organization.id);
-      expect(rows.find((row) => row.public_id === kept)?.plan_stop_reason).toBe('plan_downgrade');
-      const audit = await readStagedAuditRows({
-        organizationPublicId: team.organization.public_id,
-        action: 'app.channel_account.activate',
-      });
-      expect(audit[0]).toMatchObject({
-        severity: 'WARNING',
-        metadata: {
-          channel_account_public_id: outside,
-          stopped_channel_account_public_id: kept,
-          old_value: { plan_stop_reason: 'plan_downgrade' },
-          new_value: { plan_stop_reason: null },
-        },
-      });
-    });
-
-    it('activates without a swap below the limit', async () => {
-      await useCreatorPlan();
-      const { ids } = await connect([nextAccount(), nextAccount()]);
-      await markNotInPlan(ids[1] ?? '');
-      const response = await act({ channelAccountPublicId: ids[1] ?? '', action: 'activate' });
-      expect(response.statusCode, response.body).toBe(200);
-      expect(dataOf<ChannelAccountAnswer>(response).is_in_plan).toBe(true);
-    });
-
-    it('answers 400 stop_channel_account_id for a malformed, the same, a stopped or a foreign account', async () => {
-      await useCreatorPlan();
-      const { ids } = await connect([nextAccount(), nextAccount()]);
-      const otherTeam = await createInstagramTeam();
-      const { ids: foreign } = await connect([nextAccount()], otherTeam);
-      const outside = ids[1] ?? '';
-      await markNotInPlan(outside);
-      for (const stop of ['nope', outside, foreign[0] ?? '']) {
-        const response = await act({
-          channelAccountPublicId: outside,
-          action: 'activate',
-          payload: { stop_channel_account_id: stop },
-        });
-        expect(response.statusCode, stop).toBe(400);
-        expect(errorOf(response).errors?.map((error) => error.field)).toEqual([
-          'stop_channel_account_id',
-        ]);
-      }
-    });
-
-    it('requires X-Idempotency-Key (422) and replays the swap for a retried key', async () => {
-      await useCreatorPlan();
-      const { ids } = await connect([nextAccount(), nextAccount()]);
-      await markNotInPlan(ids[1] ?? '');
-      const missing = await act({
-        channelAccountPublicId: ids[1] ?? '',
-        action: 'activate',
-        idempotencyKey: null,
-      });
-      expect(missing.statusCode).toBe(422);
-
-      const key = `activate-${randomUUID()}`;
-      const first = await act({
-        channelAccountPublicId: ids[1] ?? '',
-        action: 'activate',
-        idempotencyKey: key,
-      });
-      const replay = await act({
-        channelAccountPublicId: ids[1] ?? '',
-        action: 'activate',
-        idempotencyKey: key,
-      });
-      expect(first.statusCode).toBe(200);
-      expect(replay.statusCode).toBe(200);
-      expect(replay.json()).toEqual(first.json());
-    });
-
-    it('lets one of two racing activations pass the limit (the organization lock)', async () => {
-      await useCreatorPlan();
-      const { ids } = await connect([nextAccount(), nextAccount(), nextAccount()]);
-      await operatorQuery`DELETE FROM billing.subscriptions WHERE organization_id = ${team.organization.id}`;
-      // Free allows one: ids[0] active, ids[1] and ids[2] outside.
-      await markNotInPlan(ids[1] ?? '');
-      await markNotInPlan(ids[2] ?? '');
-      await operatorQuery`
-        UPDATE app.channel_accounts SET connection_status = 'revoked', disconnected_at = now()
-        WHERE public_id = ${ids[0] ?? ''}`;
-
-      const answers = await Promise.all([
-        act({ channelAccountPublicId: ids[1] ?? '', action: 'activate' }),
-        act({ channelAccountPublicId: ids[2] ?? '', action: 'activate' }),
-      ]);
-      expect(answers.map((answer) => answer.statusCode).sort()).toEqual([200, 409]);
-      const rows = await readChannelAccountRows(team.organization.id);
-      expect(
-        rows.filter((row) => row.connection_status !== 'revoked' && row.plan_stop_reason === null),
-      ).toHaveLength(1);
+      expect(response.statusCode).toBe(404);
     });
   });
 

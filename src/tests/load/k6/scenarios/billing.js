@@ -68,9 +68,7 @@ export default function billingOps(actor) {
     'get-subscription',
   );
   assertCondition(
-    subscription.id === subscriptions[0].id &&
-      subscription.plan_id === subscriptions[0].plan_id &&
-      typeof subscription.seats_used === 'number',
+    subscription.id === subscriptions[0].id && subscription.plan_id === subscriptions[0].plan_id,
     'subscription detail matches the owned list resource',
   );
   // Invoice/payment-method reads use live providers for bulk fake customer IDs.

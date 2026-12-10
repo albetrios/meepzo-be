@@ -17,6 +17,7 @@ vi.mock('@/infrastructure/observability/sentry/sentry.js', () => ({
 }));
 
 import { organizationRoutes } from '@/domains/tenancy/sub-domains/organization/organization.routes.js';
+import { requireStrongRecentStepUpPreHandler } from '@/shared/middlewares/core/recent-step-up.middleware.js';
 
 /**
  * Unit tests for the `organizationRoutes` Fastify plugin — specifically the
@@ -111,5 +112,35 @@ describe('organizationRoutes — route configuration (sec-new-M1)', () => {
     const route = capturedRoutes.get('POST /organization/api-keys/:api_key_id/rotate');
     const config = route?.config as Record<string, unknown> | undefined;
     expect(config?.rateLimit, 'API key rotate route must carry config.rateLimit').toBeDefined();
+  });
+
+  // change-sign-in AK1: minting or rotating a key needs a strong re-sign-in, checked AFTER the
+  // permission — a member who can never manage keys hears missing_permission, not a re-sign-in
+  // prompt. The idempotency plugin appends its claim after these, so a refused re-sign-in never
+  // touches the X-Idempotency-Key.
+  it.each(['POST /organization/api-keys', 'POST /organization/api-keys/:api_key_id/rotate'])(
+    '%s runs the permission check, then the strong re-sign-in',
+    async (routeKey) => {
+      const { app: testApp, capturedRoutes } = await buildTestApp();
+      app = testApp;
+
+      const preHandlers = capturedRoutes.get(routeKey)?.preHandler;
+      expect(Array.isArray(preHandlers), `${routeKey} must declare a preHandler list`).toBe(true);
+      const handlers = preHandlers as unknown[];
+      expect(handlers).toHaveLength(2);
+      expect(handlers[0]).not.toBe(requireStrongRecentStepUpPreHandler);
+      expect(handlers[1]).toBe(requireStrongRecentStepUpPreHandler);
+    },
+  );
+
+  it('POST /organization/api-keys keeps idempotencyRequired beside its rate limit', async () => {
+    const { app: testApp, capturedRoutes } = await buildTestApp();
+    app = testApp;
+
+    const config = capturedRoutes.get('POST /organization/api-keys')?.config as
+      | Record<string, unknown>
+      | undefined;
+    expect(config?.idempotencyRequired).toBe(true);
+    expect(config?.rateLimit).toBeDefined();
   });
 });

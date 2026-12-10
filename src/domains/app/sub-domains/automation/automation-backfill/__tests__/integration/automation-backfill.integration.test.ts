@@ -265,7 +265,11 @@ describe('Automation backfill routes 38–39 (past comments, § 4.C)', () => {
     });
 
     it('refuses a plan without past comments with 403 plan_lacks_feature (AC-8.2)', async () => {
-      await usePlan(FREE_PLAN_FEATURES);
+      // Free has past comments since change-flowdm-no-limits PL1: a test plan keeps the switch off.
+      await usePlan({
+        ...FREE_PLAN_FEATURES,
+        feature_switches: { ...FREE_PLAN_FEATURES.feature_switches, past_comments: false },
+      });
       const automation = await liveAutomation();
       const response = await start({ automationPublicId: automation.public_id });
       expect(response.statusCode).toBe(403);

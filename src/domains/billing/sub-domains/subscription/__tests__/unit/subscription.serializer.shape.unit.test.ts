@@ -18,9 +18,6 @@ function makeRow(overrides: Record<string, unknown> = {}) {
     canceled_at: null,
     provider: 'stripe',
     plan_public_id: 'pln_publicpublicpublic',
-    // REQ-4: seat counters attached by the service before serialization.
-    seats_total: 25,
-    seats_used: 3,
     created_at: '2026-01-01T00:00:00.000Z',
     updated_at: '2026-01-01T00:00:00.000Z',
     ...overrides,
@@ -56,8 +53,6 @@ describe('subscription.serializer shape (sec-T #17 strip-only regression-guard)'
         'plan_id',
         'provider',
         'scheduled_change',
-        'seats_total',
-        'seats_used',
         'status',
         'trial_end',
         'updated_at',
@@ -65,16 +60,10 @@ describe('subscription.serializer shape (sec-T #17 strip-only regression-guard)'
     );
   });
 
-  it('REQ-4: surfaces seats_total / seats_used from the decorated row', () => {
+  it('answers no seat counters, even from a row carrying them (change-flowdm-no-limits SB3)', () => {
     const result = SubscriptionSerializer.one(makeRow({ seats_total: 25, seats_used: 7 }));
-    expect(result).toHaveProperty('seats_total', 25);
-    expect(result).toHaveProperty('seats_used', 7);
-  });
-
-  it('REQ-4: seats_total is null for an unlimited plan', () => {
-    const result = SubscriptionSerializer.one(makeRow({ seats_total: null, seats_used: 2 }));
-    expect(result).toHaveProperty('seats_total', null);
-    expect(result).toHaveProperty('seats_used', 2);
+    expect(result).not.toHaveProperty('seats_total');
+    expect(result).not.toHaveProperty('seats_used');
   });
 
   it('sec-re-07: emits plan_id as the joined plan public id (not the internal bigserial)', () => {
@@ -111,6 +100,21 @@ describe('subscription.serializer shape (sec-T #17 strip-only regression-guard)'
     expect(result).not.toHaveProperty('provider_customer_id');
     // `provider` (the literal "stripe") is retained so callers can branch UI.
     expect(result).toHaveProperty('provider', 'stripe');
+  });
+
+  it('change-flowdm-no-limits SB1: a scheduled change answers its plan and date only, never kept accounts', () => {
+    const result = SubscriptionSerializer.one(
+      makeRow({
+        scheduled_plan_public_id: 'pln_creatorcreatorcre',
+        scheduled_change_at: '2026-02-01T00:00:00.000Z',
+        // A pick a previous release stored stays on the row until the move applies; never answered.
+        downgrade_keep: ['cha_keptaccount00000000000'],
+      }),
+    );
+    expect(result.scheduled_change).toStrictEqual({
+      plan_id: 'pln_creatorcreatorcre',
+      change_at: '2026-02-01T00:00:00.000Z',
+    });
   });
 
   it('SubscriptionSerializer.many preserves order and applies the strip-only projection per row', () => {

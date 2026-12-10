@@ -9,9 +9,11 @@ export interface CreatePlanOptions {
   priceMonthly?: string;
   priceYearly?: string;
   currency?: string;
-  /** REQ-4: seat allowance baked into the plan (null/undefined = unlimited). */
-  includedSeats?: number | null;
-  /** The typed plan features (BL12, P83); Free's by default. */
+  /**
+   * The typed plan features (BL12, P83); Free's by default. A test may pass the read shape without
+   * the two limit keys: the factory fills them with Free's numbers, because `chk_plans_features`
+   * still requires them until release 2 (change-flowdm-no-limits PL3).
+   */
   features?: PlanFeatures;
   /** Whether the plan is offered (default true). */
   isActive?: boolean;
@@ -35,10 +37,12 @@ export async function createTestPlan(options: CreatePlanOptions = {}) {
       price_monthly: options.priceMonthly ?? '9.99',
       price_yearly: options.priceYearly ?? '99.99',
       currency: options.currency ?? 'USD',
-      features: options.features ?? FREE_PLAN_FEATURES,
+      features: {
+        message_month_limit: FREE_PLAN_FEATURES.message_month_limit,
+        channel_accounts_max: FREE_PLAN_FEATURES.channel_accounts_max,
+        ...(options.features ?? FREE_PLAN_FEATURES),
+      },
       is_active: options.isActive ?? true,
-      // REQ-4: defaults to null (unlimited) so existing callers keep the no-seat-limit behaviour.
-      included_seats: options.includedSeats ?? null,
       stripe_price_monthly_id: options.stripePriceMonthlyId ?? null,
       stripe_price_yearly_id: options.stripePriceYearlyId ?? null,
     })

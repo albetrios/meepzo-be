@@ -461,8 +461,12 @@ describe('Instagram account settings route (route 12)', () => {
   });
 
   describe('the extra delay (PRO, P83) and mark as seen (P36) — the one feature check', () => {
-    it('on Free: setting the extra delay is refused with 403 plan_lacks_feature; clearing it is allowed (AC-3.4)', async () => {
-      await usePlan(FREE_PLAN_FEATURES);
+    it('on a plan without the extra delay: setting it is refused with 403 plan_lacks_feature; clearing it is allowed (AC-3.4)', async () => {
+      // Free has the extra delay since change-flowdm-no-limits PL1: a test plan keeps the switch off.
+      await usePlan({
+        ...FREE_PLAN_FEATURES,
+        feature_switches: { ...FREE_PLAN_FEATURES.feature_switches, extra_delay: false },
+      });
       const { id } = await connectAccount();
 
       const refused = await patchSettings({

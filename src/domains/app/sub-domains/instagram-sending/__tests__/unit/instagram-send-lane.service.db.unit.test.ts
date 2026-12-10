@@ -12,12 +12,10 @@ import { InstagramSendLaneService } from '@/domains/app/sub-domains/instagram-se
 import { InstagramSendStopRepository } from '@/domains/app/sub-domains/instagram-sending/instagram-send-stop.repository.js';
 import { MessageMonthCountRepository } from '@/domains/app/sub-domains/instagram-sending/message-month-count.repository.js';
 import { MessageMonthCountService } from '@/domains/app/sub-domains/instagram-sending/message-month-count.service.js';
-import { FREE_PLAN_FEATURES } from '@/domains/billing/sub-domains/plan/seed/plan.reference.seed.js';
 import {
   readLaneRows,
   readStopRows,
 } from '@/domains/app/sub-domains/instagram-sending/__tests__/factories/instagram-sending.factory.js';
-import { entitlementSnapshotOf } from '@/domains/app/__tests__/factories/entitlement.factory.js';
 import { operatorQuery } from '@/tests/helpers/operator-database.js';
 
 /** The account's stop history with its times, oldest first. */
@@ -294,25 +292,11 @@ describe('InstagramSendLaneService (database)', () => {
     ]);
   });
 
-  it('the month count answers plan_limit once the plan limit is reached (CA9, D34)', async () => {
-    const monthService = new MessageMonthCountService(new MessageMonthCountRepository(), {
-      resolve: async () =>
-        entitlementSnapshotOf({
-          state: 'active',
-          graceEndsAt: null,
-          seatLimit: null,
-          defaultedKeys: [],
-          overrides: [],
-          isPlanChoiceRequired: false,
-          trialEndsAt: null,
-          plan: { publicId: 'pln_test', name: 'Free' },
-          features: { ...FREE_PLAN_FEATURES, message_month_limit: 5 },
-        }),
-    });
+  it('the month count only counts — no limit read, no plan stop answered (change-flowdm-no-limits IS3, K6)', async () => {
+    const monthService = new MessageMonthCountService(new MessageMonthCountRepository());
     await monthService.addMessages({ ...target, count: 4 });
-    expect(await monthService.readOrganizationPlanStop(target)).toBeNull();
     await monthService.addMessages({ ...target, count: 1 });
-    expect(await monthService.readOrganizationPlanStop(target)).toBe('plan_limit');
     expect((await monthService.readMonthFromDatabase(target)).used).toBe(5);
+    expect('readOrganizationPlanStop' in monthService).toBe(false);
   });
 });

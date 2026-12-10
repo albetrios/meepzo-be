@@ -34,7 +34,6 @@ export const appRouteResponses: Record<string, ResponseDefinition> = {
       [schemas.channelSharedAssetExample],
       {
         is_complete: { type: 'boolean' },
-        plan_room: schemas.channelAccountPlanRoomSchema,
       },
     ),
     example: null,
@@ -128,11 +127,6 @@ export const appRouteResponses: Record<string, ResponseDefinition> = {
     example: null,
   },
   'POST /api/v1/app/social/channel-accounts/{channel_account_id}/resume': {
-    statusCode: 200,
-    schema: wrapSuccess(schemas.channelAccountSchema, schemas.channelAccountExample),
-    example: null,
-  },
-  'POST /api/v1/app/social/channel-accounts/{channel_account_id}/activate': {
     statusCode: 200,
     schema: wrapSuccess(schemas.channelAccountSchema, schemas.channelAccountExample),
     example: null,

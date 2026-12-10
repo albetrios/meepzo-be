@@ -8,12 +8,12 @@ export function buildTagDefinitions(
     Auth: 'Authentication — logout, refresh, active organization (no passwords)',
     'Email Login': 'Passwordless sign-in with an emailed verification code',
     OAuth: 'OAuth 2.0 social login flows',
-    Password:
-      'Password sign-in and management (login, forgot, reset, change) — PASSWORD-ROUTES-DISABLED: registered only when PASSWORD_ROUTES_ENABLED=true',
     'Email Verification': 'Email address verification',
     MFA: 'Multi-factor authentication enrollment and verification',
     Token: 'Token refresh and management',
     Session: 'Session management — list and revoke active sessions',
+    'Trusted Device':
+      'Trusted devices — the browsers that skip the 2FA code at sign-in for 30 days: list them and revoke one',
     'Auth Method': 'Manage linked authentication methods (email code, OAuth, MFA)',
     User: 'Current user profile management',
     'User Settings': 'User personal settings (dark mode, language, etc.)',
@@ -37,9 +37,9 @@ export function buildTagDefinitions(
     Webhook: 'Webhook endpoint management and delivery history',
     Upload: 'Pre-signed URL generation for file uploads',
     'Channel connection':
-      "The organization's provider logins — Meta's Unified Login for a business portfolio: start, finish, reconnect, pick its Instagram accounts under the plan's limit, list, read and disconnect the business, and Meta's deauthorize and data-deletion callbacks",
+      "The organization's provider logins — Meta's Unified Login for a business portfolio: start, finish, reconnect, pick any number of its Instagram accounts, list, read and disconnect the business, and Meta's deauthorize and data-deletion callbacks",
     'Channel account':
-      "The organization's connected accounts, whatever their channel (Instagram now): list, read, disconnect one, pause and resume its sending, and choose which accounts are active within the plan",
+      "The organization's connected accounts, whatever their channel (Instagram now): list, read, disconnect one, and pause and resume its sending",
     'Instagram account':
       "The organization's connected Instagram professional accounts — change their settings, and browse their posts and stories",
     'Instagram sending':
@@ -67,11 +67,11 @@ export function buildTagDefinitions(
     'Auth',
     'Email Login',
     'OAuth',
-    'Password',
     'Email Verification',
     'MFA',
     'Token',
     'Session',
+    'Trusted Device',
     'Auth Method',
     'User',
     'User Settings',

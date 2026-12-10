@@ -167,7 +167,8 @@ export const STRICT_PUBLIC_RATE_LIMIT = {
 
 /**
  * Per-identity cap (5 requests / 15 min per normalized email in production) for unauthenticated
- * credential and outbound-email endpoints (email-code request, passkey options).
+ * credential and outbound-email endpoints (email-code request, passkey options) and the signed-in
+ * email-change ask, whose code goes to the body's address.
  * The IP-only {@link STRICT_PUBLIC_RATE_LIMIT} is spoofable, so this complements it by binding the
  * limit to the targeted account/email — blunting credential stuffing, account enumeration, and
  * mailbomb abuse on public auth routes. Lifted when RATE_LIMIT_RELAXED_CAPS is set (development/test)

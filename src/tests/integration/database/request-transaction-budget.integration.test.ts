@@ -32,16 +32,13 @@ import { injectAuthenticated } from '@/tests/helpers/test-http-inject.helper.js'
  * likely cause is a lookup that should have happened INSIDE the context the handler already opens
  * — see `UserService.resolveInternalIdByPublicId`.
  *
- * **Why an organization-scoped row is worth its extra fixture.** `GET /billing/subscriptions` makes
- * TWO `withAppDatabaseContext` calls and still costs one transaction, and the reason is three files
- * away from the route. `SubscriptionService.decorateWithSeatCounts` reaches across into
- * `MembershipService.countActiveMembers`, which mints a fresh
- * `PRINCIPAL_SCOPE.VERIFIED({ organizationPublicId })`; the reuse predicate in
- * `database-context.ts` matches on the **organization public id alone**, not on scope kind, so the
- * nested call reuses the handle the outer context pinned rather than taking a second checkout.
- * (That outer pin is the service's own — no request-wide transaction exists.) Narrow that predicate, move the seat count outside the context, or
- * have it resolve a different organization, and this route silently doubles its pool cost with
- * nothing else objecting. Hence the row.
+ * **Why an organization-scoped row is worth its extra fixture.** `GET /billing/subscriptions` is
+ * the one organization-scoped read here: `SubscriptionService.list` opens one
+ * `withAppDatabaseContext` and does its cross-domain organization lookup and its joined read inside
+ * it. (That pin is the service's own — no request-wide transaction exists.) Since
+ * change-flowdm-no-limits (SB3) it no longer reaches across into a member count; a cross-domain
+ * read added outside that context, or one that resolves a different organization, would silently
+ * double this route's pool cost with nothing else objecting. Hence the row.
  */
 const TRANSACTIONS_PER_READ = 1;
 

@@ -4,7 +4,10 @@ import { trimmedString, trimmedStringMinMax } from '@/shared/utils/validation/va
 import { publicIdPatternFor } from '@/shared/utils/identity/public-id.util.js';
 import { PAYMENT_METHOD_ID_PATTERN } from './subscription.constants.js';
 
-/** The most channel accounts a move down may keep — Studio's limit (routes-final § 8.B.8). */
+/**
+ * The shape bound of the ignored `keep_channel_account_ids` (routes-final § 8.B.8), kept for one
+ * release while the field is accepted and ignored (change-flowdm-no-limits SB1, D13).
+ */
 const KEEP_CHANNEL_ACCOUNT_IDS_MAX = 10;
 
 /** Zod schema for the `:subscription_id` path param (get/update/change-plan/cancel/resume). */
@@ -30,8 +33,9 @@ export const paymentMethodIdParamsDto = z
 export const emptyPaymentMethodBodyDto = z.object({}).strict().nullish();
 
 /**
- * Zod schema for `POST /api/v1/billing/subscriptions` request body — with `is_trial: true` it starts
- * the 7-day no-card trial of a paid plan (routes-final § 8.B BL14).
+ * Zod schema for `POST /api/v1/billing/subscriptions` request body (routes-final § 8.B BL14).
+ * `is_trial` (a boolean) keeps today's shape check but is accepted and ignored for one release: no
+ * new trial starts (change-flowdm-no-limits SB5, D13); release 2 stops accepting it.
  */
 export const CreateSubscriptionDto = z
   .object({
@@ -46,8 +50,8 @@ export type CreateSubscriptionInput = z.infer<typeof CreateSubscriptionDto>;
 
 /**
  * Zod schema for `POST /api/v1/billing/subscriptions/:subscription_id/change-plan` — the target plan's
- * `public_id` and, on a move down, the channel accounts to keep active after the period end
- * (`keep_channel_account_ids`: 0–10 `cha_…` ids, no repeats — routes-final § 8.B BL6, BL15).
+ * `public_id`. `keep_channel_account_ids` (0–10 `cha_…` ids, no repeats) keeps today's shape check but
+ * is accepted and ignored: a move down keeps every account (change-flowdm-no-limits SB1, D13).
  */
 export const ChangePlanDto = z
   .object({

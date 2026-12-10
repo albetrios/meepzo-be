@@ -175,7 +175,8 @@ curl -s http://localhost:3000/api/v1/billing/subscriptions \
 | --- | ------ | ------------------------------------------------------------------- | -------- |
 | 7.1 | GET    | `/api/v1/tenancy/organization/memberships` without a Bearer token   | 401      |
 | 7.2 | POST   | `/api/v1/auth/switch-to-organization` with an organization you don't belong to | 403    |
-| 7.3 | POST   | `/api/v1/auth/login` with `{}` body                                 | 400      |
+| 7.3 | POST   | `/api/v1/auth/email/login` with `{}` body                           | 400      |
+| 7.4 | POST   | `/api/v1/auth/login` (the password routes are removed)              | 404      |
 
 ## Automated smoke test (all domains)
 

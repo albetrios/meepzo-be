@@ -26,7 +26,6 @@ import {
   type InstagramWaitingEstimateInput,
   computeInstagramWaitingEstimate,
 } from './instagram-send-estimate.util.js';
-import { planStopHoldsLane } from './instagram-send-lane.util.js';
 import {
   INSTAGRAM_SENDING_WATCH_SETTINGS,
   NEW_ACCOUNT_HOUR_LIMIT,
@@ -317,19 +316,17 @@ export class InstagramSendingWatchService {
       organizationId: account.organizationId,
       channelAccountId: account.channelAccountId,
     };
-    return this.inSlot(() => this.estimateInUnit({ scope, account, key, allStop, now }));
+    return this.inSlot(() => this.estimateInUnit({ scope, key, allStop, now }));
   }
 
   /** {@link refreshWaitingEstimate}'s one unit. */
   private estimateInUnit({
     scope,
-    account,
     key,
     allStop,
     now,
   }: {
     scope: OrganizationPrincipalDatabaseScope;
-    account: InstagramSendingWatchAccount;
     key: { organizationId: number; channelAccountId: number };
     allStop: { until: Date } | null;
     now: Date;
@@ -359,7 +356,7 @@ export class InstagramSendingWatchService {
           waitingByHoursLeft: summary.waitingByHoursLeft,
           hourLimit,
           newOpeningMessagesLastHour: summary.newLastHour,
-          stop: readEstimateStop({ channelAccount, slowLane, allStop, account, now }),
+          stop: readEstimateStop({ channelAccount, slowLane, allStop, now }),
           lastExpiresAt: summary.lastExpiresAt,
         });
         await lanes.writeEstimate({ key, estimate });
@@ -374,7 +371,6 @@ function readEstimateStop({
   channelAccount,
   slowLane,
   allStop,
-  account,
   now,
 }: {
   channelAccount: {
@@ -385,21 +381,18 @@ function readEstimateStop({
   };
   slowLane: { state: string; stop_reason: string | null; stop_until: Date | null };
   allStop: { until: Date } | null;
-  account: InstagramSendingWatchAccount;
   now: Date;
 }): InstagramWaitingEstimateInput['stop'] {
   if (
     channelAccount.connection_status !== 'connected' ||
     channelAccount.paused_at !== null ||
     channelAccount.suspended_at !== null ||
-    (channelAccount.plan_stop_reason !== null && channelAccount.plan_stop_reason !== 'plan_limit')
+    // Any plan stop is endless (change-flowdm-no-limits IS7): none ends at the month's turn.
+    channelAccount.plan_stop_reason !== null
   ) {
     return { kind: 'endless' };
   }
   const ends: Date[] = [];
-  if (planStopHoldsLane({ planStopReason: channelAccount.plan_stop_reason, lane: 'slow' })) {
-    ends.push(account.monthEndsAt);
-  }
   if (slowLane.stop_reason !== null) {
     if (slowLane.stop_until === null) return { kind: 'endless' };
     ends.push(slowLane.stop_until);

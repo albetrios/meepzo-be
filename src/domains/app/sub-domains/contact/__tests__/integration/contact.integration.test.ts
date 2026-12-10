@@ -20,6 +20,7 @@ import { MILLISECONDS_PER_DAY } from '@/shared/constants/ttl.constants.js';
 import { createTestApp } from '@/tests/helpers/test-app.js';
 import { getOperatorDatabase, operatorQuery } from '@/tests/helpers/operator-database.js';
 import { testApiPath } from '@/tests/helpers/test-api-prefix.helper.js';
+import { generateTestToken } from '@/tests/helpers/test-auth.js';
 import { contact_tag_events } from '@/domains/app/sub-domains/contact/contact-tag-event/contact-tag-event.schema.js';
 import { cleanupDatabase } from '@/tests/helpers/test-database.js';
 import {
@@ -799,10 +800,16 @@ describe('Contact routes (list, open, update, bulk, tags, erase)', () => {
         });
 
         it('assignee=me gives an API key an empty page; the key lists the rest as a member does', async () => {
+          // Minting a key needs a recent strong step-up (change-sign-in): the owner's session holds one.
+          const steppedUpOwnerToken = await generateTestToken({
+            userId: team.owner.public_id,
+            organizationPublicId: team.organization.public_id,
+            stepUp: true,
+          });
           const minted = await injectAuthenticated(app, {
             method: 'POST',
             url: testApiPath('/tenancy/organization/api-keys'),
-            token: team.ownerToken,
+            token: steppedUpOwnerToken,
             payload: { name: 'contact-reader', scopes: [APP_PERMISSIONS.CONTACT_READ] },
           });
           expect(minted.statusCode, minted.body).toBe(200);

@@ -3,7 +3,7 @@ import { check, sleep } from 'k6';
 import { Counter } from 'k6/metrics';
 import { API_PREFIX, THRESHOLDS, SCENARIOS } from '../helpers/config.js';
 import { checkOk, checkStatus, requireData } from '../helpers/checks.js';
-import { authHeaders } from '../helpers/auth.js';
+import { authHeaders, stepUpByEmailCode } from '../helpers/auth.js';
 import { idempotencyKey } from '../helpers/idempotency.js';
 
 /**
@@ -11,15 +11,27 @@ import { idempotencyKey } from '../helpers/idempotency.js';
  * delete. Each VU holds at most one active key at a time, far under ORGANIZATION_API_KEY_MAX_PER_ORG
  * (25). The key asks only for a scope the demo admin holds (`organization:read`).
  *
- * Requires: TEST_TOKEN, already scoped to TEST_ORG_ID (tool:load-test-credentials).
+ * Creating and rotating a key need a strong re-sign-in on the token's session (change-sign-in
+ * AK1): setup opens one with an email code for DEMO_EMAIL (the account TEST_TOKEN belongs to — it
+ * has no 2FA, so the email code is strong). The window lasts 10 minutes on that one shared session,
+ * longer than a run; the send may first wait out the 60-second code spacing after the sign-in.
+ *
+ * Requires: TEST_TOKEN, already scoped to TEST_ORG_ID (tool:load-test-credentials), and DEMO_EMAIL
+ * (default demo@example.com) on a target with TEST_MODE (the send-code echo).
  */
 const completed = new Counter('api_key_journeys_completed');
 
 export function setup() {
   if (!(__ENV.TEST_TOKEN && __ENV.TEST_ORG_ID)) throw new Error('Scoped credentials required');
+  const steppedUp = stepUpByEmailCode(__ENV.TEST_TOKEN, __ENV.DEMO_EMAIL || 'demo@example.com', {
+    name: 'api-key-step-up',
+  });
+  if (steppedUp.status !== 200) throw new Error(`Step-up failed with HTTP ${steppedUp.status}`);
 }
 
 export const options = {
+  // The step-up in setup can wait out the 60-second code spacing first.
+  setupTimeout: '3m',
   scenarios: {
     load: {
       ...SCENARIOS.pacedWrites,

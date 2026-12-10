@@ -16,6 +16,7 @@ import {
   STUDIO_PLAN_FEATURES,
 } from '@/domains/billing/sub-domains/plan/seed/plan.reference.seed.js';
 import { generatePublicId } from '@/shared/utils/identity/public-id.util.js';
+import { parsePlanFeaturesWithDefaults } from '@/domains/billing/sub-domains/plan/plan-features.util.js';
 
 describe('Plan Sub-Domain — Integration', () => {
   let app: FastifyInstance;
@@ -92,11 +93,16 @@ describe('Plan Sub-Domain — Integration', () => {
       expect(response.statusCode).toBe(200);
       const plans = (response.json() as { data: Array<Record<string, unknown>> }).data;
       expect(plans.map((plan) => plan.name)).toEqual(['Free', 'Creator', 'Studio']);
-      expect(plans.map((plan) => plan.features)).toEqual([
-        FREE_PLAN_FEATURES,
-        CREATOR_PLAN_FEATURES,
-        STUDIO_PLAN_FEATURES,
-      ]);
+      // As the plan read answers them: no limit, audit_log off (change-flowdm-no-limits PL3, PL4).
+      expect(plans.map((plan) => plan.features)).toEqual(
+        [FREE_PLAN_FEATURES, CREATOR_PLAN_FEATURES, STUDIO_PLAN_FEATURES].map(
+          (features) => parsePlanFeaturesWithDefaults(features).features,
+        ),
+      );
+      for (const plan of plans) {
+        expect(plan.features).not.toHaveProperty('message_month_limit');
+        expect(plan.features).not.toHaveProperty('channel_accounts_max');
+      }
       expect(
         plans.map((plan) => [plan.price_monthly, plan.price_yearly, plan.price_yearly_per_month]),
       ).toEqual([
@@ -121,7 +127,7 @@ describe('Plan Sub-Domain — Integration', () => {
       expect((creator.json() as { data: unknown }).data).toMatchObject({
         name: 'Creator',
         price_yearly_per_month: '23.00',
-        features: CREATOR_PLAN_FEATURES,
+        features: parsePlanFeaturesWithDefaults(CREATOR_PLAN_FEATURES).features,
       });
 
       for (const name of ['Starter', 'Growth', 'Pro']) {

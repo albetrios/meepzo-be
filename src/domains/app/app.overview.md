@@ -17,7 +17,7 @@ What it owns today: the routes plugin (`app.routes.ts`, mounted by `src/routes.t
 1–5, 40 and 42 — start, callback, reconnect, pick, list, one, disconnect business — and Meta's PUBLIC
 deauthorize and data-deletion callbacks, routes 16–17, since ROUTE row R9; the tables
 `app.channel_connections`, `app.channel_connection_tokens` and `app.channel_connection_usages`), the channel
-account (routes 6–11 — list, one, disconnect, pause, resume, choose active accounts — the capability list and the
+account (routes 6–10 — list, one, disconnect, pause, resume — the capability list and the
 one feature check; the table `app.channel_accounts`, ROUTE row R5) and the Instagram account (its settings, pickers
 and the per-organization erase Meta's callbacks and the organization delete share; the
 launch's connect route 1 retired with Instagram Login, RC-6; the tables `app.instagram_accounts` and
@@ -123,7 +123,7 @@ In build order (`iterations/launch-2026-11-20-ujai/plans/routes-final.md`):
 | Sub-domain | Purpose |
 | --- | --- |
 | [channel-connection](src/domains/app/sub-domains/channel-connection/channel-connection.overview.md) | One provider login of an organization for one business (Meta Unified Login): the Meta adapter (`channel-connection-meta/` — the one Meta client, the login calls, the usage headers, the signature checks), the one-use login state, and Meta's usage kept per connection with its Redis copy (DM-sending iteration, ROUTE row R2; the tables and routes land in R3); Meta's PUBLIC deauthorize and data-deletion callbacks (routes 16–17, matched by account then business — ROUTE row R9). |
-| [channel-account](src/domains/app/sub-domains/channel-account/channel-account.overview.md) | One connected inbox of an organization, whatever its channel (`app.channel_accounts`, `cha_`): its status, pause, suspend, plan stop and automation switch; routes 6–11; the capability list and the one feature check (CA11); the channel connection's account port (DM-sending iteration, ROUTE row R5). |
+| [channel-account](src/domains/app/sub-domains/channel-account/channel-account.overview.md) | One connected inbox of an organization, whatever its channel (`app.channel_accounts`, `cha_`): its status, pause, suspend, plan stop and automation switch; routes 6–10; the capability list and the one feature check (CA11); the channel connection's account port (DM-sending iteration, ROUTE row R5). |
 | [instagram-analytics](src/domains/app/sub-domains/instagram-analytics/instagram-analytics.overview.md) | Our own numbers of each Instagram account per day of its organization's time zone (`app.instagram_analytics_day_counts`, per automation, broadcast and post, kept 13 months): routes 182–184, the adds in the source commits through `AnalyticsDayCountPort` and the one-time fill (feat-instagram-insights ROUTE rows R1, R4, R6, R7). |
 | [instagram-account](src/domains/app/sub-domains/instagram-account/instagram-account.overview.md) | The organization's one connected Instagram account and its encrypted token (connect, read, disconnect), the account tasks (set-up, subscription check, starter questions) and the reconnect notice; nested `instagram-account-settings` (the automation switch and public reply safety, changed by route 3) and `instagram-media` (the post and story pickers, read live on the account's Meta pace — routes 13–14 — and the stored posts `app.instagram_media`), `instagram-comment` (the comment inbox `app.instagram_comments`, routes 175–179, the unconfirmed reply's settle duty), `instagram-mention` (the @mentions `app.instagram_mentions`, routes 180–181, the `mention` trigger, the text re-read duty) and `instagram-insight` (Meta's numbers `app.instagram_insight_snapshots`, the daily snapshot with its missed-day catch-up, routes 185–187; nested `instagram-story-insight`, route 188); Meta's callbacks' per-organization erase. |
 | [contact](src/domains/app/sub-domains/contact/contact.overview.md) | The people who interacted with each channel account (routes 18–23: list per account, open, the team's note / tags / pause, the bulk action, the tag list with counts, erase), written only through the contact service; activity times in `contact_activities` (S5), tag counts in `contact_tag_counts` (S7); every tag change an event in `contact_tag_events` (nested `contact-tag-event`, 3.B), written in its commit; the erase anonymises in place and the erase and pause run the registered steps. |
@@ -146,7 +146,7 @@ This domain implements the contracts documented in [src/PATTERNS.md](src/PATTERN
   12, create an automation) require `X-Idempotency-Key`.
 - [`audit-emission`](src/PATTERNS.md#audit-emission) — `app.<resource>.<verb>` audit actions
   (`app.channel_connection.connect`, `.disconnect`, `app.channel_account.connect`, `.disconnect`,
-  `.pause`, `.resume`, `.activate`,
+  `.pause`, `.resume`,
   `app.channel_connection.deauthorize`, `app.channel_connection.data_deletion` — anonymous actor,
   `metadata.source = 'meta'` — `app.instagram_account_settings.update`, `app.contact.delete`,
   `app.automation.create`, `app.automation.update`, `app.automation.delete`).

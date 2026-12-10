@@ -126,11 +126,13 @@ export class VerificationTokenRepository {
    * The user's newest token of a type (by `created_at`), used or not — `null` when none was ever
    * issued. The email-code sign-in reads it after a failed consume to tell `code_expired` (the newest
    * code is unused and past `expires_at`) from `code_wrong` (AT8); the confirm-email request reads
-   * its `created_at` for the 60 s resend wait (UN6).
+   * its `created_at` for the 60 s resend wait (UN6); the email-change confirm reads its `email` —
+   * the pending new address, whose wrong-code day counter a wrong try counts on (D-CL1).
    */
   async findNewestForUser(userId: number, tokenType: VerificationTokenType) {
     const rows = await getRequestDatabase()
       .select({
+        email: verification_tokens.email,
         expires_at: verification_tokens.expires_at,
         used_at: verification_tokens.used_at,
         created_at: verification_tokens.created_at,
@@ -144,24 +146,31 @@ export class VerificationTokenRepository {
     return rows[0] ?? null;
   }
 
-  /** Invalidate all unused tokens of a given type for a user. */
-  async invalidateAllForUser(userId: number, tokenType: VerificationTokenType) {
-    await getRequestDatabase()
+  /**
+   * Invalidate all unused tokens of a given type for a user, and answer how many of them were still
+   * live (unexpired) — the email-change cancel audits only when it ended a pending change (EM11).
+   */
+  async invalidateAllForUser(userId: number, tokenType: VerificationTokenType): Promise<number> {
+    const now = new Date();
+    const ended = await getRequestDatabase()
       .update(verification_tokens)
-      .set({ used_at: new Date() })
+      .set({ used_at: now })
       .where(
         and(
           eq(verification_tokens.user_id, userId),
           eq(verification_tokens.token_type, tokenType),
           isNull(verification_tokens.used_at),
         ),
-      );
+      )
+      .returning({ expires_at: verification_tokens.expires_at });
+    return ended.filter((row) => row.expires_at.getTime() > now.getTime()).length;
   }
 
   /**
    * Invalidate ALL outstanding tokens for a user across every token type. Used by the
    * offboarding sequence (sec-U1) so an email-code / email-verify token
-   * issued seconds before soft-delete cannot mint a session for the deleted user.
+   * issued seconds before soft-delete cannot mint a session for the deleted user, and by the
+   * email-change confirm (EM7) so no code, link or change sent before the move stays usable.
    */
   async invalidateAllByUser(userId: number) {
     await getRequestDatabase()

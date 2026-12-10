@@ -124,7 +124,6 @@ export const notificationPreferencesSchema = {
             type: 'string',
             enum: [
               'automation_problem',
-              'direct_message_limit',
               'contact_details_left',
               'team_change',
               'billing',
@@ -232,6 +231,48 @@ export const emailConfirmedSchema = {
 };
 
 export const emailConfirmedExample = {
+  is_email_verified: true,
+};
+
+// ── Email change (change-sign-in § 5.6) ──
+export const emailChangeRequestedSchema = {
+  type: 'object',
+  properties: {
+    email_change_requested: { type: 'boolean', enum: [true] },
+    new_email: {
+      type: 'string',
+      format: 'email',
+      description: 'The new address as normalized (trimmed, lower-cased).',
+    },
+    expires_at: {
+      type: 'string',
+      format: 'date-time',
+      description: 'When the code sent to the new address stops working (15 minutes).',
+    },
+    resend_after_seconds: {
+      type: 'integer',
+      description: 'Seconds before a new request is accepted (60).',
+    },
+  },
+};
+
+export const emailChangeRequestedExample = {
+  email_change_requested: true,
+  new_email: 'new.address@example.com',
+  expires_at: '2026-12-08T10:15:00.000Z',
+  resend_after_seconds: 60,
+};
+
+export const emailChangedSchema = {
+  type: 'object',
+  properties: {
+    email: { type: 'string', format: 'email', description: 'The new sign-in address.' },
+    is_email_verified: { type: 'boolean', enum: [true] },
+  },
+};
+
+export const emailChangedExample = {
+  email: 'new.address@example.com',
   is_email_verified: true,
 };
 
@@ -361,6 +402,64 @@ export const sessionExample = {
   created_at: '2026-02-10T10:00:00.000Z',
 };
 
+// ── Trusted Device ──
+/**
+ * One live trusted device (`GET /auth/me/trusted-devices`, change-sign-in § 3.6): the session
+ * object's shape without `ip_address`, `place` and `last_active_at` — none is stored. Never the
+ * cookie's hash.
+ */
+export const trustedDeviceSchema = {
+  type: 'object',
+  properties: {
+    id: { type: 'string', pattern: '^tdv_[a-z0-9]{21}$' },
+    browser: {
+      type: 'string',
+      nullable: true,
+      description:
+        'Browser family parsed from user_agent (e.g. "Chrome", "Safari"); null if unknown.',
+    },
+    device: {
+      type: 'string',
+      nullable: true,
+      description:
+        'Device/OS family parsed from user_agent (e.g. "Mac", "iPhone"); null if unknown.',
+    },
+    user_agent: { type: 'string', nullable: true },
+    is_current: {
+      type: 'boolean',
+      description:
+        "True for this browser's device — the request's trusted_device cookie; false for every row without one.",
+    },
+    created_at: {
+      type: 'string',
+      format: 'date-time',
+      description: 'When the device was trusted.',
+    },
+    last_used_at: {
+      type: 'string',
+      format: 'date-time',
+      nullable: true,
+      description: 'The last sign-in that skipped the 2FA code on this device; null if none yet.',
+    },
+    expires_at: {
+      type: 'string',
+      format: 'date-time',
+      description: 'When the trust ends — 30 days after created_at; using it never extends it.',
+    },
+  },
+};
+
+export const trustedDeviceExample = {
+  id: 'tdv_q4w8e2r6t1y5u9i3o7p0a',
+  browser: 'Chrome',
+  device: 'Mac',
+  user_agent: 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36',
+  is_current: true,
+  created_at: '2026-02-10T10:00:00.000Z',
+  last_used_at: '2026-02-14T08:30:00.000Z',
+  expires_at: '2026-03-12T10:00:00.000Z',
+};
+
 // ── MFA Method ──
 export const mfaMethodSchema = {
   type: 'object',
@@ -396,6 +495,36 @@ export const mfaEnrollConfirmSchema = {
 export const mfaEnrollConfirmExample = {
   recovery_codes: ['ABCD-EFGH-IJKL', 'MNOP-QRST-UVWX'],
   mfa_method_id: 'am_t6m3n7p2q8w5k1r4a1b2c',
+};
+
+// ── MFA recovery codes replaced (change-sign-in route 12 — returned once) ──
+export const mfaRecoveryCodesSchema = {
+  type: 'object',
+  properties: {
+    recovery_codes: {
+      type: 'array',
+      minItems: 10,
+      maxItems: 10,
+      items: { type: 'string', pattern: '^[A-Z2-9]{12}$' },
+      description:
+        'The 10 new recovery codes, 12 characters each, shown this once. Every earlier unused code no longer works.',
+    },
+  },
+};
+
+export const mfaRecoveryCodesExample = {
+  recovery_codes: [
+    'K7MPQ2XR9TWA',
+    'B3NV8HJC4ZEY',
+    'Q9RT2WXK6MDP',
+    'H4ZC7VNB3YAG',
+    'T8PM5QRW2XKE',
+    'D6YH9GBN4CZA',
+    'W2XK7TRM5PQV',
+    'N5CB3ZVH8YGD',
+    'R9QW4KXT2MPE',
+    'G3AY6DHZ7NBC',
+  ],
 };
 
 // ── Step-up authentication ──
@@ -458,24 +587,80 @@ export const webauthnAuthenticationOptionsExample = {
   challenge_token: 'opaque-authentication-challenge-token',
 };
 
+/**
+ * Passkey re-sign-in options (`POST /auth/me/webauthn/step-up/options`): unlike sign-in, the
+ * request options list the person's own live passkeys in `allowCredentials` and always require
+ * user verification.
+ */
+export const webauthnStepUpOptionsExample = {
+  options: {
+    rpId: 'localhost',
+    challenge: 'q2V7mZcQh0bX9rT4nL8sW1yK5pD3fG6jA0uE2iO4vB8',
+    allowCredentials: [
+      {
+        id: 'mT5cX2vR8nQ1wK7pL4yH9sD3fG6jB0zA',
+        type: 'public-key',
+        transports: ['internal', 'hybrid'],
+      },
+    ],
+    timeout: 60000,
+    userVerification: 'required',
+  },
+  challenge_token: 'opaque-step-up-challenge-token',
+};
+
+/** A passkey's name: the person's own text, 1–100 characters after trimming. */
+const webauthnCredentialNameSchema = {
+  type: 'string',
+  minLength: 1,
+  maxLength: 100,
+  description:
+    'The passkey\'s name, 1–100 characters after trimming. When none is sent on register, the browser and device the passkey was added on ("Chrome on Mac"), or "Passkey" when the browser is unknown, in the request\'s language.',
+  example: 'Chrome on Mac',
+};
+
 export const webauthnRegisterVerifySchema = {
   type: 'object',
   properties: {
     verified: { type: 'boolean' },
     // The stored passkey's public id — the same value DELETE .../credentials/{credential_id} takes.
     credential_id: { type: 'string', pattern: '^wac_[a-z0-9]{21}$' },
+    name: webauthnCredentialNameSchema,
   },
 };
 
 export const webauthnRegisterVerifyExample = {
   verified: true,
   credential_id: 'wac_k3m9p2x7q4r8t1v6w5y0z',
+  name: 'Chrome on Mac',
 };
+
+/**
+ * Passkey re-sign-in result (`POST /auth/me/webauthn/step-up/verify`) — the shape of
+ * `POST /auth/step-up`. `provisional_passkey` is a passkey added in the last 72 hours under an
+ * email-code window, used on the session that added it: it opens the actions a recent re-sign-in
+ * allows, not the strong ones.
+ */
+export const webauthnStepUpSchema = {
+  type: 'object',
+  properties: {
+    stepped_up: { type: 'boolean' },
+    factor: {
+      type: 'string',
+      enum: ['passkey', 'provisional_passkey'],
+      description: 'Possible values: passkey | provisional_passkey',
+      example: 'passkey',
+    },
+  },
+};
+
+export const webauthnStepUpExample = { stepped_up: true, factor: 'passkey' };
 
 export const webauthnCredentialSchema = {
   type: 'object',
   properties: {
     id: { type: 'string', pattern: '^wac_[a-z0-9]{21}$' },
+    name: webauthnCredentialNameSchema,
     device_type: { type: 'string', nullable: true },
     backed_up: { type: 'boolean' },
     transports: { type: 'array', items: { type: 'string' } },
@@ -486,6 +671,7 @@ export const webauthnCredentialSchema = {
 
 export const webauthnCredentialExample = {
   id: 'wac_t6m3n7p2q8w5k1r4a1b2c',
+  name: 'Chrome on Mac',
   device_type: 'singleDevice',
   backed_up: false,
   transports: ['internal'],

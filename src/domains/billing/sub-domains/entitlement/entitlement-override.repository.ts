@@ -14,7 +14,7 @@ import {
   type OrganizationEntitlementOverrideRow,
   organization_entitlement_overrides,
 } from './entitlement-override.schema.js';
-import type { EntitlementOverrideKey } from './entitlement.constants.js';
+import type { EntitlementSwitchKey } from './entitlement.constants.js';
 
 /** What a set writes (P270): the key's new value, its end and why. */
 export interface EntitlementOverrideWriteValues {
@@ -67,7 +67,7 @@ export class EntitlementOverrideRepository {
     key,
   }: {
     organizationId: number;
-    key: EntitlementOverrideKey;
+    key: EntitlementSwitchKey;
   }): Promise<OrganizationEntitlementOverrideRow | null> {
     const rows = await this.db()
       .select()
@@ -91,7 +91,7 @@ export class EntitlementOverrideRepository {
     values,
   }: {
     organizationId: number;
-    key: EntitlementOverrideKey;
+    key: EntitlementSwitchKey;
     values: EntitlementOverrideWriteValues;
   }): Promise<OrganizationEntitlementOverrideRow> {
     return runInsertWithPublicIdentifierRetry({

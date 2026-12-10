@@ -12,7 +12,6 @@ export type PaymentProviderCall =
       providerPriceId: string | null;
       billingCycle: 'monthly' | 'yearly';
       quantity: number | undefined;
-      trialPeriodDays: number | undefined;
     }
   | {
       method: 'schedulePriceChangeAtPeriodEnd';
@@ -28,7 +27,6 @@ export type PaymentProviderCall =
       paymentMethodId: string;
     }
   | { method: 'updateSubscriptionPrice'; providerSubscriptionId: string; providerPriceId: string }
-  | { method: 'updateSubscriptionQuantity'; providerSubscriptionId: string; quantity: number }
   | {
       method:
         | 'cancelSubscriptionAtPeriodEnd'
@@ -85,7 +83,6 @@ export class FakePaymentProvider implements PaymentProvider {
     plan: PlanRecord;
     billingCycle: 'monthly' | 'yearly';
     quantity?: number;
-    trialPeriodDays?: number;
   }): Promise<PaymentProviderCreateResult> {
     paymentProviderCalls.push({
       method: 'createSubscription',
@@ -95,13 +92,12 @@ export class FakePaymentProvider implements PaymentProvider {
       }),
       billingCycle: input.billingCycle,
       quantity: input.quantity,
-      trialPeriodDays: input.trialPeriodDays,
     });
     return {
       providerSubscriptionId: `sub_fake_${randomUUID()}`,
       providerCustomerId: `cus_fake_${randomUUID()}`,
-      // Stripe answers `trialing` for a subscription created with a trial (BL7).
-      initialStatus: input.trialPeriodDays === undefined ? 'ACTIVE' : 'TRIALING',
+      // Never `TRIALING`: no new trial starts (change-flowdm-no-limits SB5).
+      initialStatus: 'ACTIVE',
     };
   }
 
@@ -140,20 +136,6 @@ export class FakePaymentProvider implements PaymentProvider {
       method: 'updateSubscriptionPrice',
       providerSubscriptionId,
       providerPriceId,
-    });
-  }
-
-  async updateSubscriptionQuantity({
-    providerSubscriptionId,
-    quantity,
-  }: {
-    providerSubscriptionId: string;
-    quantity: number;
-  }): Promise<void> {
-    paymentProviderCalls.push({
-      method: 'updateSubscriptionQuantity',
-      providerSubscriptionId,
-      quantity,
     });
   }
 

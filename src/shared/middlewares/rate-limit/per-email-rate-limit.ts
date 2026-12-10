@@ -4,8 +4,9 @@ import { refuseRateLimitedRequest } from '@/shared/middlewares/rate-limit/rate-l
 
 /**
  * Builds the per-email `preHandler` for the public credential and outbound-email routes (email
- * send-code, passkey options): 5 requests per 15 minutes per normalized email in
- * production, whatever address they come from.
+ * send-code, passkey options) and the signed-in email-change ask (its code goes to the body's new
+ * address): 5 requests per 15 minutes per normalized email in production, whatever address or
+ * account they come from.
  *
  * @remarks
  * - **Algorithm:** a standalone limiter from `app.createRateLimit(STRICT_PUBLIC_PER_EMAIL_RATE_LIMIT_OPTIONS)`

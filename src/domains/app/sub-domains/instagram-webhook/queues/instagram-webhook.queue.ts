@@ -131,9 +131,9 @@ function getInstagramWebhookQueue(): Queue<InstagramWebhookQueueJobData> {
  * - **Failure modes:** none — pure options. The key is released when the job completes or fails;
  *   a key whose job Redis lost is recovered by the next add (the pick-up).
  * - **Side effects:** none.
- * - **Notes:** the `subscriptionSeatSyncDeduplication` pattern (be-workers-events › per-aggregate
- *   ordering). Messages and Live run one job per account (strict order in the group); comments up
- *   to `INSTAGRAM_COMMENT_INTAKE_JOBS_PER_ACCOUNT` (S11 — `SKIP LOCKED`). Never a stable `jobId`.
+ * - **Notes:** the per-aggregate ordering pattern (be-workers-events). Messages and Live run one
+ *   job per account (strict order in the group); comments up to
+ *   `INSTAGRAM_COMMENT_INTAKE_JOBS_PER_ACCOUNT` (S11 — `SKIP LOCKED`). Never a stable `jobId`.
  */
 export function instagramWebhookIntakeDeduplication({
   intakeKind,

@@ -220,7 +220,7 @@ export function contactRoutes(service: ContactService): FastifyPluginAsync {
         config: {
           idempotencyRequired: true,
           ...ORGANIZATION_SCOPED_AUTHED_RATE_LIMIT.config,
-          planGate: { gates: ['limit:message_month_limit'] },
+          planGate: { open: PLAN_GATE_OPEN_REASON.SENDING },
         },
         schema: {
           summary: "Retry a contact's failed messages",

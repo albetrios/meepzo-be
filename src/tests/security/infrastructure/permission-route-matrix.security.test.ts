@@ -76,6 +76,8 @@ function placeholderForParamName(paramName: string): string {
   if (paramName === 'payment_method_id') return 'pm_placeholder';
   // `{instagram_media_id}` is Meta's media id (digits), a non-entity param (feat-instagram-insights N-D12).
   if (paramName === 'instagram_media_id') return '17900000000000001';
+  // `{tracked_link_code}` is the public redirect's 12-character code, a non-entity param (A4 TL3).
+  if (paramName === 'tracked_link_code') return 'abcdefghijkl';
   const entity = PARAM_NAME_TO_ENTITY[paramName as keyof typeof PARAM_NAME_TO_ENTITY];
   return entity ? publicIdPlaceholderFor(entity) : 'placeholder';
 }

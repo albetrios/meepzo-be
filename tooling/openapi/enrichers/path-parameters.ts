@@ -5,6 +5,7 @@ import {
   type PublicIdEntity,
 } from '@/shared/utils/identity/public-id.util.js';
 import { PAYMENT_METHOD_ID_PATTERN } from '@/domains/billing/sub-domains/subscription/subscription.constants.js';
+import { TRACKED_LINK_CODE_PATTERN } from '@/domains/app/sub-domains/tracked-link/tracked-link.constants.js';
 
 const ENTITY_LABELS: Record<PublicIdEntity, string> = {
   user: 'user',
@@ -91,6 +92,7 @@ export function getPathParameterExample(parameterName: string): string {
     circuit_name: 'stripe',
     payment_method_id: 'pm_1QExampleCardA1b2C3d4',
     instagram_media_id: '17900000000000001',
+    tracked_link_code: 'k3x9m2p7q4w8',
   };
   return literals[parameterName] ?? `example-${parameterName}`;
 }
@@ -112,6 +114,8 @@ export function getPathParameterDescription(parameterName: string): string {
     payment_method_id:
       "Stripe's card id (`pm_` and 1–250 letters or digits) — one of the organization's cards",
     instagram_media_id: "Meta's media id of one of the account's posts or reels (digits)",
+    tracked_link_code:
+      'The short code of a link we sent (12 of `[a-z0-9]`) — the capability of the public redirect',
   };
   return literals[parameterName] ?? `The ${parameterName} parameter`;
 }
@@ -131,6 +135,9 @@ export function getPathParameterSchema(parameterName: string): Record<string, un
   }
   if (parameterName === 'instagram_media_id') {
     return { type: 'string', pattern: INSTAGRAM_ID_REGEX.source };
+  }
+  if (parameterName === 'tracked_link_code') {
+    return { type: 'string', pattern: TRACKED_LINK_CODE_PATTERN };
   }
   return { type: 'string' };
 }

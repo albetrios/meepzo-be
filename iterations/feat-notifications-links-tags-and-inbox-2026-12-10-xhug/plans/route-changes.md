@@ -15,9 +15,9 @@ Proposals — kickoff confirms each route when it builds it; the built truth is 
 
 ## Link tracking
 
-| # | Change | Method | Path | Access | Operation | Source |
-| --- | --- | --- | --- | --- | --- | --- |
-| RC-1 | NEW | GET | `/l/{tracked_link_code}` (outside `/api/v1`, a registered contract exception — [L-D29](decisions.md)) | public, no sign-in; over 300 / min per IP redirects without recording, 429 past 3,000 / min | redirect (302) to the stored URL, record the click | `BRIEF.md:12`, `:73`, `:75` |
+| # | Change | Method | Path | Access | Operation | Source | Built |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| RC-1 | NEW | GET | `/l/{tracked_link_code}` (outside `/api/v1`, a registered contract exception — [L-D29](decisions.md)) | public, no sign-in; over 300 / min per IP redirects without recording, 429 past 3,000 / min | redirect (302) to the stored URL, record the click | `BRIEF.md:12`, `:73`, `:75` | `GET /l/:tracked_link_code` (302; HEAD served by Fastify) — [AS-BUILT R2](../AS-BUILT.md) |
 
 ## Tags
 

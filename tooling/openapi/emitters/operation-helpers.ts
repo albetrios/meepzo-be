@@ -68,6 +68,8 @@ export function getRequestBodySchema(
 const PUBLIC_ROUTE_KEYS = new Set<string>([
   'GET /livez',
   'GET /readyz',
+  // The tracked-link redirect (A4 TL1–TL8): public, at the root path.
+  'GET /l/{tracked_link_code}',
   'POST /api/v1/auth/mfa/login',
   // PASSWORD-ROUTES-DISABLED: the three public password forms, registered only when
   // PASSWORD_ROUTES_ENABLED=true (owner 2026-11-25).

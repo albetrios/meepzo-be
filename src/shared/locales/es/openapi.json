@@ -50,7 +50,8 @@
     "Segments": "Audiencias guardadas de una cuenta de canal que reutilizan las difusiones: listarlas, guardarlas, consultarlas, cambiarlas y borrarlas, y contar una audiencia",
     "Automation backfill": "Las lecturas de comentarios anteriores de una automatización: responder los comentarios de los últimos 1 a 7 días y seguir una lectura",
     "Broadcasts": "Mensajes enviados a las personas de una cuenta de canal que coinciden con una audiencia: listarlos, crear borradores, consultarlos, editarlos, enviarlos, cancelarlos y borrarlos; un mensaje puede tener hasta 3 versiones, una sorteada por persona",
-    "Password": "Inicio de sesión y gestión de contraseñas (entrar, olvidar, restablecer, cambiar) — registradas solo con PASSWORD_ROUTES_ENABLED=true"
+    "Password": "Inicio de sesión y gestión de contraseñas (entrar, olvidar, restablecer, cambiar) — registradas solo con PASSWORD_ROUTES_ENABLED=true",
+    "Tracked link": "Enlaces cortos que enviamos en lugar de las URL escritas por el propietario: abrir uno cuenta el clic y redirige a la URL guardada (público)"
   },
   "components": {
     "bearerAuthDescription": "Token de acceso JWT obtenido del endpoint de login o renovación de token."

@@ -1110,11 +1110,26 @@ src/
     │   │   │   ├── saved-reply.types.ts
     │   │   │   └── saved-reply.validator.ts
     │   │   └── tracked-link/
+    │   │   │   ├── __tests__/
+    │   │   │       ├── factories/
+    │   │   │       │   └── tracked-link.factory.ts
+    │   │   │       ├── integration/
+    │   │   │       │   └── tracked-link.integration.test.ts
+    │   │   │       └── unit/
+    │   │   │       │   └── tracked-link.service.unit.test.ts
     │   │   │   ├── tracked-link-click/
+    │   │   │       ├── tracked-link-click-record-limiter.ts
     │   │   │       ├── tracked-link-click.constants.ts
     │   │   │       └── tracked-link-click.schema.ts
     │   │   │   ├── tracked-link.constants.ts
-    │   │   │   └── tracked-link.schema.ts
+    │   │   │   ├── tracked-link.controller.ts
+    │   │   │   ├── tracked-link.dto.ts
+    │   │   │   ├── tracked-link.overview.md
+    │   │   │   ├── tracked-link.repository.ts
+    │   │   │   ├── tracked-link.routes.ts
+    │   │   │   ├── tracked-link.schema.ts
+    │   │   │   ├── tracked-link.service.ts
+    │   │   │   └── tracked-link.types.ts
     │   ├── workers/
     │   │   ├── app-partition-upkeep.constants.ts
     │   │   ├── app-partition-upkeep.processor.ts

@@ -28,22 +28,25 @@ describe('route success-status map', () => {
     expect(stale, `Stale map entries:\n${stale.join('\n')}`).toEqual([]);
   });
 
-  it('only uses allowed success statuses (200/204, or the one named exception)', () => {
+  it('only uses allowed success statuses (200/204, or a named exception)', () => {
     const invalid = Object.entries(successStatusMap).filter(
       ([key, status]) => !isAllowedSuccessStatus({ key, status }),
     );
     expect(invalid, `Invalid statuses: ${JSON.stringify(invalid)}`).toEqual([]);
   });
 
-  it("names exactly one exception — Apple's form callback answers 303 (P85)", () => {
+  it("names exactly two exceptions — Apple's form callback (303, P85) and the tracked-link redirect (302, A4 TL2)", () => {
     expect([...METHOD_STATUS_POLICY_EXCEPTIONS]).toEqual([
       ['POST /api/v1/auth/oauth/apple/callback', 303],
+      ['GET /l/:tracked_link_code', 302],
+      ['HEAD /l/:tracked_link_code', 302],
     ]);
     expect(successStatusMap['POST /api/v1/auth/oauth/apple/callback']).toBe(303);
+    expect(successStatusMap['GET /l/:tracked_link_code']).toBe(302);
     expect(isAllowedSuccessStatus({ key: 'POST /api/v1/auth/logout', status: 303 })).toBe(false);
   });
 
-  it('pins documented happy paths — only DELETE and the named exception deviate from 200', () => {
+  it('pins documented happy paths — only DELETE and the named exceptions deviate from 200', () => {
     expect(successStatusMap['POST /api/v1/auth/logout']).toBe(200);
     expect(successStatusMap['DELETE /api/v1/auth/me/sessions']).toBe(204);
     expect(successStatusMap['POST /api/v1/tenancy/organizations']).toBe(200);

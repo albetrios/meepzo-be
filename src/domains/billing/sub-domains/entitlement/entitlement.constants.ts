@@ -177,6 +177,8 @@ export const PLAN_GATE_OPEN_REASON = {
   CONTACT: "a contact's data — no paid work; erasure must always go through (D27, D54)",
   ACCOUNT:
     'disconnects, pauses or re-logs an account already in the plan — no new plan room is used',
+  TRACKED_LINK:
+    "a person opening a link we already sent — public, no organization plan to check; a downgraded organization's sent links keep working",
 } as const;
 
 /**

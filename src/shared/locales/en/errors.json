@@ -427,5 +427,6 @@
   "instagramConversationWindowClosed": "The contact's 24-hour messaging window is closed. You can reply once they write again.",
   "instagramConversationNoteNotAuthor": "Only the note's author, or a member who may delete contacts, can remove this note.",
   "instagramAccountSendingStopped": "This Instagram account cannot send right now. Reconnect it or check its access.",
-  "metaUsageWait": "Instagram asked us to slow down. Try again in a moment."
+  "metaUsageWait": "Instagram asked us to slow down. Try again in a moment.",
+  "trackedLinkUnavailable": "This link can't be opened right now. Please try again in a moment."
 }

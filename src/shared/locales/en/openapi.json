@@ -50,7 +50,8 @@
     "Segments": "Saved audiences of one channel account that broadcasts reuse — list, save, read, change and delete them, and count an audience",
     "Automation backfill": "An automation's past-comments reads — answer the comments of the last 1 to 7 days, and follow a read",
     "Broadcasts": "Messages sent to the people of one channel account who match an audience — list, draft, read, edit, send, cancel and delete them; a message may hold up to 3 versions, one drawn per person",
-    "Password": "Password sign-in and management (login, forgot, reset, change) — registered only when PASSWORD_ROUTES_ENABLED=true"
+    "Password": "Password sign-in and management (login, forgot, reset, change) — registered only when PASSWORD_ROUTES_ENABLED=true",
+    "Tracked link": "Short links we send in place of owner-typed URLs: opening one counts the click and redirects to the stored URL (public)"
   },
   "components": {
     "bearerAuthDescription": "JWT access token obtained from the login or token refresh endpoint."

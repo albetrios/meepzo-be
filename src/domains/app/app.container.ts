@@ -126,6 +126,9 @@ import { InstagramConversationRepository } from './sub-domains/instagram-convers
 import { InstagramConversationService } from './sub-domains/instagram-conversation/instagram-conversation.service.js';
 import { SavedReplyRepository } from './sub-domains/saved-reply/saved-reply.repository.js';
 import { SavedReplyService } from './sub-domains/saved-reply/saved-reply.service.js';
+import { TrackedLinkRepository } from './sub-domains/tracked-link/tracked-link.repository.js';
+import { TrackedLinkService } from './sub-domains/tracked-link/tracked-link.service.js';
+import { createRedisTrackedLinkClickRecordLimiter } from './sub-domains/tracked-link/tracked-link-click/tracked-link-click-record-limiter.js';
 import {
   type InstagramConversationFilePort,
   InstagramConversationErasureService,
@@ -266,6 +269,11 @@ export type AppContainer = {
   instagramCommentService: InstagramCommentService;
   /** The organization's saved replies (feat-instagram-inbox § 3, ROUTE row R10): routes 170–174. */
   savedReplyService: SavedReplyService;
+  /**
+   * The tracked links (feat-notifications-links-tags-and-inbox § 1, R2–R3): the public redirect and the
+   * compose step's link upsert.
+   */
+  trackedLinkService: TrackedLinkService;
   /** Broadcasts (§ 7.A, ROUTE row R22): routes 70–76, the send, the segment delete's draft step. */
   broadcastService: BroadcastService;
   /**
@@ -522,6 +530,12 @@ function createInstagramSendingServices({
   return {
     instagramSendLaneService,
     sendingStateService,
+    // The tracked links (feat-notifications-links-tags-and-inbox R2): the redirect, and the compose
+    // step's link upsert (R3).
+    trackedLinkService: new TrackedLinkService(
+      new TrackedLinkRepository(),
+      createRedisTrackedLinkClickRecordLimiter(),
+    ),
     messageMonthCountService,
     messageMonthNoticeService,
     channelConnectionUsageService,

@@ -1,12 +1,13 @@
 import type { ChannelFeature } from '@/domains/app/sub-domains/channel-account/channel-account-capabilities.constants.js';
-import type {
-  AutomationAlsoStartFrom,
-  AutomationDefaultReplyMode,
-  AutomationMentionSource,
-  AutomationNextPostStatus,
-  AutomationStatus,
-  AutomationTargetScope,
-  AutomationTriggerType,
+import {
+  type AutomationAlsoStartFrom,
+  type AutomationDefaultReplyMode,
+  type AutomationMentionSource,
+  type AutomationNextPostStatus,
+  type AutomationStatus,
+  type AutomationTargetScope,
+  type AutomationTriggerType,
+  effectiveAutomationTargetScope,
 } from './automation.constants.js';
 import {
   automationWindowStateAt,
@@ -172,7 +173,11 @@ export function serializeAutomation({
     channel: automation.channel,
     trigger_type: automation.trigger_type as AutomationTriggerType,
     also_start_from: [...automation.also_start_from] as AutomationAlsoStartFrom[],
-    target_scope: automation.target_scope as AutomationTargetScope,
+    // A stored `any` on a Live comment reads as `any_live` (feat-automation-messages M-D24).
+    target_scope: effectiveAutomationTargetScope({
+      triggerType: automation.trigger_type,
+      targetScope: automation.target_scope as AutomationTargetScope,
+    }),
     target_instagram_media_id: automation.target_instagram_media_id,
     target_instagram_story_id: automation.target_instagram_story_id,
     target_starts_at: toIso(automation.target_starts_at),

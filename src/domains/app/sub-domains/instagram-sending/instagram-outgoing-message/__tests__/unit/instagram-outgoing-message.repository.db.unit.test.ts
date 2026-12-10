@@ -94,6 +94,16 @@ describe('InstagramOutgoingMessageRepository (database)', () => {
     expect(skipped.reason).toBe('replied');
   });
 
+  it("tells a text's picture row from an image message of its own (feat-automation-messages AS8)", async () => {
+    const picture = await waitingMessage({ message_number: 2, message_kind: 'image' });
+    expect(await inUnit((repository) => repository.hasTextBeside(picture))).toBe(false);
+    await waitingMessage({ message_number: 2, message_kind: 'text' });
+    expect(await inUnit((repository) => repository.hasTextBeside(picture))).toBe(true);
+    // Another message number's text is not its text.
+    const ownImage = await waitingMessage({ message_number: 3, message_kind: 'image' });
+    expect(await inUnit((repository) => repository.hasTextBeside(ownImage))).toBe(false);
+  });
+
   it('claims a waiting row of the asked lane and channel only, once', async () => {
     const message = await waitingMessage();
     const key = keyOf(message);

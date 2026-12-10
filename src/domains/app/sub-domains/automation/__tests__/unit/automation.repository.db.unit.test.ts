@@ -291,6 +291,102 @@ describe('AutomationRepository and AutomationCountRepository (database)', () => 
     expect(again).toEqual([]);
   });
 
+  it('locks a waiting next_live to the first Live commented at or after its go-live, never a post (feat-automation-messages AM9)', async () => {
+    const goLiveAt = new Date(Date.now() - MILLISECONDS_PER_DAY);
+    const nextLive = await insertOwn({
+      status: 'live',
+      trigger_type: 'live_comment',
+      target_scope: 'next_live',
+      target_starts_at: goLiveAt,
+      next_post_status: 'waiting',
+      steps: completeAutomationSteps(),
+    });
+    const nextPost = await insertOwn({
+      status: 'live',
+      target_scope: 'next',
+      target_starts_at: goLiveAt,
+      next_post_status: 'waiting',
+      steps: completeAutomationSteps(),
+    });
+    const link = (input: {
+      instagramMediaId: string;
+      publishedAt: Date;
+      targetScope?: 'next' | 'next_live';
+    }) =>
+      withAppDatabaseContext({
+        scope: scope(),
+        callback: () =>
+          new AutomationRepository().linkNextPost({
+            organizationId: organization.id,
+            channelAccountPublicId: account.public_id,
+            ...input,
+          }),
+      });
+    // A Live comment before the go-live takes nothing.
+    expect(
+      await link({
+        instagramMediaId: '18000000000000010',
+        publishedAt: new Date(goLiveAt.getTime() - 1),
+        targetScope: 'next_live',
+      }),
+    ).toEqual([]);
+    // A new post links only the post's `next`, never the Live's `next_live`.
+    expect(await link({ instagramMediaId: '18000000000000011', publishedAt: new Date() })).toEqual([
+      nextPost.public_id,
+    ]);
+    expect((await readAutomationRow(nextLive.public_id))?.next_post_status).toBe('waiting');
+    // Live X commented after go-live locks it; Live Y never does.
+    expect(
+      await link({
+        instagramMediaId: '18000000000000012',
+        publishedAt: new Date(),
+        targetScope: 'next_live',
+      }),
+    ).toEqual([nextLive.public_id]);
+    expect(await readAutomationRow(nextLive.public_id)).toMatchObject({
+      next_post_status: 'linked',
+      target_instagram_media_id: '18000000000000012',
+    });
+    expect(
+      await link({
+        instagramMediaId: '18000000000000013',
+        publishedAt: new Date(),
+        targetScope: 'next_live',
+      }),
+    ).toEqual([]);
+    expect((await readAutomationRow(nextLive.public_id))?.target_instagram_media_id).toBe(
+      '18000000000000012',
+    );
+  });
+
+  it('locks every waiting next_live of the account to the same Live in one statement (feat-automation-messages AM9)', async () => {
+    const goLiveAt = new Date(Date.now() - MILLISECONDS_PER_DAY);
+    const waitingOf = (name: string) =>
+      insertOwn({
+        name,
+        status: 'live',
+        trigger_type: 'live_comment',
+        target_scope: 'next_live',
+        target_starts_at: goLiveAt,
+        next_post_status: 'waiting',
+        steps: completeAutomationSteps(),
+      });
+    const first = await waitingOf('First');
+    const second = await waitingOf('Second');
+    const linked = await withAppDatabaseContext({
+      scope: scope(),
+      callback: () =>
+        new AutomationRepository().linkNextPost({
+          organizationId: organization.id,
+          channelAccountPublicId: account.public_id,
+          instagramMediaId: '18000000000000020',
+          publishedAt: new Date(),
+          targetScope: 'next_live',
+        }),
+    });
+    expect(linked.sort()).toEqual([first.public_id, second.public_id].sort());
+  });
+
   it('sets the two contact keys null when an automation is purged (§ 4.3, R10, R11)', async () => {
     const automation = await insertOwn({ deleted_at: new Date(), delete_reason: 'mistake' });
     const contact = await insertContact({

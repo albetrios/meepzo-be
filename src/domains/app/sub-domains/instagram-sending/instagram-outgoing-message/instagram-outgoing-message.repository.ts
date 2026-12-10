@@ -762,6 +762,51 @@ export class InstagramOutgoingMessageRepository {
     return row ?? null;
   }
 
+  /**
+   * Whether an `image` row is a text's picture (feat-automation-messages AS8, M-D20): a `text` row
+   * of the same run (or the same broadcast and person) holds the same message number beside it.
+   */
+  async hasTextBeside(
+    row: Pick<
+      InstagramOutgoingMessageRow,
+      | 'organization_id'
+      | 'automation_run_id'
+      | 'automation_run_started_at'
+      | 'broadcast_id'
+      | 'contact_id'
+      | 'message_type'
+      | 'message_number'
+    >,
+  ): Promise<boolean> {
+    if (row.message_number === null) return false;
+    let owner: SQL | undefined;
+    if (row.automation_run_id !== null) {
+      owner = eq(instagram_outgoing_messages.automation_run_id, row.automation_run_id);
+    } else if (row.broadcast_id !== null) {
+      owner = and(
+        eq(instagram_outgoing_messages.broadcast_id, row.broadcast_id),
+        eq(instagram_outgoing_messages.contact_id, row.contact_id),
+      );
+    } else {
+      return false;
+    }
+    const rows = await this.db()
+      .select({ id: instagram_outgoing_messages.id })
+      .from(instagram_outgoing_messages)
+      .where(
+        and(
+          eq(instagram_outgoing_messages.organization_id, row.organization_id),
+          eq(instagram_outgoing_messages.automation_run_started_at, row.automation_run_started_at),
+          owner,
+          eq(instagram_outgoing_messages.message_type, row.message_type),
+          eq(instagram_outgoing_messages.message_number, row.message_number),
+          eq(instagram_outgoing_messages.message_kind, 'text'),
+        ),
+      )
+      .limit(1);
+    return rows.length > 0;
+  }
+
   /** Her messages sent in the last hour (the person limit, SN3 — `idx_instagram_outgoing_messages_person_sent`). */
   async countSentToContactInLastHour({
     organizationId,

@@ -539,8 +539,9 @@ describe('Automation routes 27–35 (shared automations, § 4.A)', () => {
     });
 
     it("refuses a way still waiting for Meta's test with feature_not_offered; the tested ones go live (P36, AC-6.9, T-D24)", async () => {
-      const live = await createDraft({ trigger_type: 'live_comment' });
-      expect(problemsOf(await goLive(live))).toContain('trigger_type: feature_not_offered');
+      // A Live comment left the list with feat-automation-messages (AM9); a mention still waits.
+      const mention = await createDraft({ trigger_type: 'mention' });
+      expect(problemsOf(await goLive(mention))).toContain('trigger_type: feature_not_offered');
       // Story repost and cards left the untested lists (feat-automation-triggers T-D24).
       const repost = await createDraft({
         trigger_type: 'story_repost',
@@ -553,6 +554,31 @@ describe('Automation routes 27–35 (shared automations, § 4.A)', () => {
         }),
       });
       expect((await goLive(cards)).statusCode).toBe(200);
+    });
+
+    it('a Live comment gets any_live by default; next_live waits from go-live; a wait before the first DM is refused (feat-automation-messages AM9, AM10, A-7)', async () => {
+      const anyLive = await createDraft({ trigger_type: 'live_comment' });
+      expect((await readAutomationRow(anyLive))?.target_scope).toBe('any_live');
+      expect((await goLive(anyLive)).statusCode).toBe(200);
+
+      const nextLive = await createDraft({
+        trigger_type: 'live_comment',
+        target_scope: 'next_live',
+      });
+      expect((await goLive(nextLive)).statusCode).toBe(200);
+      expect(await readAutomationRow(nextLive)).toMatchObject({
+        target_scope: 'next_live',
+        next_post_status: 'waiting',
+        target_instagram_media_id: null,
+      });
+
+      const waiting = await createDraft({
+        trigger_type: 'live_comment',
+        steps: { messages: [{ kind: 'text', wait_minutes: 5, text: 'Hi' }] },
+      });
+      const refused = await goLive(waiting);
+      expect(refused.statusCode).toBe(409);
+      expect(problemsOf(refused)).toContain('steps.messages.0.wait_minutes: live_wait_not_allowed');
     });
 
     it('allows one live first-message automation per account, naming the one that answers (AC-6.10)', async () => {
@@ -1006,18 +1032,18 @@ describe('Automation routes 27–35 (shared automations, § 4.A)', () => {
     });
 
     it("refuses a live save that adds a part the account's feature check refuses", async () => {
-      const automationId = await createDraft();
+      const automationId = await createDraft({ trigger_type: 'story_reply' });
       await edit({ automationPublicId: automationId, body: { steps: completeAutomationSteps() } });
       expect((await goLive(automationId)).statusCode).toBe(200);
-      // A Live comment still waits for Meta's test (T-D24): the same group, so the save may try it.
+      // A mention still waits for Meta's test (E-D11): the same group, so the save may try it.
       const refused = await edit({
         automationPublicId: automationId,
-        body: { trigger_type: 'live_comment' },
+        body: { trigger_type: 'mention' },
       });
       expect(refused.statusCode).toBe(409);
       expect(errorOf(refused).reason).toBe('automation_not_ready');
       expect(problemsOf(refused)).toContain('trigger_type: feature_not_offered');
-      expect((await readAutomationRow(automationId))?.trigger_type).toBe('comment');
+      expect((await readAutomationRow(automationId))?.trigger_type).toBe('story_reply');
     });
 
     it('still saves a live one that changes none of the account checks, and a paused one waits for go-live', async () => {

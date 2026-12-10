@@ -16,6 +16,11 @@ export interface AutomationMatchCandidate {
   trigger_type: string;
   also_start_from: readonly string[];
   target_scope: string;
+  /**
+   * A `next` / `next_live` automation's lock (`waiting` · `linked`, AU20, feat-automation-messages
+   * AM9); absent on rows read before it.
+   */
+  next_post_status?: string | null;
   target_instagram_media_id: string | null;
   target_instagram_story_id: string | null;
   target_starts_at: Date | null;
@@ -339,6 +344,33 @@ function isPostLinked<T extends AutomationMatchCandidate>({
 }
 
 /**
+ * A Live comment's group for a `live_comment` candidate (feat-automation-messages AM9): `any_live`
+ * (and a stored `any`, M-D24) takes every Live (`any_post`); `next_live` takes the Live it is
+ * locked to, or — still waiting — any Live commented at or after its go-live (`target_starts_at`),
+ * which the run's unit then locks it to (`linked`); else `null`.
+ */
+function liveCommentCandidateGroup<T extends AutomationMatchCandidate>({
+  candidate,
+  mediaId,
+  commentedAt,
+}: {
+  candidate: T;
+  mediaId: string;
+  commentedAt: Date | null;
+}): 'linked' | 'any_post' | null {
+  if (candidate.target_scope !== 'next_live') return 'any_post';
+  if (candidate.next_post_status === 'linked') {
+    return candidate.target_instagram_media_id === mediaId ? 'linked' : null;
+  }
+  const isLockable =
+    candidate.next_post_status === 'waiting' &&
+    candidate.target_starts_at !== null &&
+    commentedAt !== null &&
+    candidate.target_starts_at.getTime() <= commentedAt.getTime();
+  return isLockable ? 'linked' : null;
+}
+
+/**
  * Which group of {@link chooseCommentAutomation} a keyword-matching candidate joins: `linked` (a
  * post-linked comment automation, or the ad-comment automation of the comment's ad), `any_post`
  * (an "any post" comment automation, or a Live automation for a Live comment), or `null` (none).
@@ -355,6 +387,7 @@ export function commentCandidateGroup<T extends AutomationMatchCandidate>({
   mediaPublishedAt,
   originalMediaId = null,
   originalMediaPublishedAt = null,
+  commentedAt = null,
 }: {
   candidate: T;
   kind: 'comment' | 'live_comment' | 'ad_comment';
@@ -365,9 +398,13 @@ export function commentCandidateGroup<T extends AutomationMatchCandidate>({
   originalMediaId?: string | null;
   /** That post's stored publish time — `between` and `from_post` on it. */
   originalMediaPublishedAt?: Date | null;
+  /** When the comment was made — a waiting `next_live` takes a Live comment at or after go-live (AM9). */
+  commentedAt?: Date | null;
 }): 'linked' | 'any_post' | null {
   if (kind === 'live_comment') {
-    return candidate.trigger_type === 'live_comment' ? 'any_post' : null;
+    return candidate.trigger_type === 'live_comment'
+      ? liveCommentCandidateGroup({ candidate, mediaId, commentedAt })
+      : null;
   }
   if (candidate.trigger_type === 'ad_comment') {
     // `ad_id` null = any ad (feat-automation-triggers AT8).
@@ -403,7 +440,8 @@ function commentTargetRank<T extends AutomationMatchCandidate>(candidate: T): nu
  * comment reaches them, T-D10), an ad-comment automation of the comment's ad or of any ad (one ad
  * first, AT8) — come first; within them keyword-matched before `any` (T-D9), then the newest; else
  * the "any post" ones in the same order. A Live comment matches only
- * `live_comment` automations. Every other match is returned in `otherMatches` (logged
+ * `live_comment` automations — a `next_live` one locked to (or about to lock to) this Live before
+ * the `any_live` ones (feat-automation-messages AM9). Every other match is returned in `otherMatches` (logged
  * `comment_already_answered`).
  *
  * @remarks
@@ -417,6 +455,7 @@ export function chooseCommentAutomation<T extends AutomationMatchCandidate>({
   mediaPublishedAt,
   originalMediaId = null,
   originalMediaPublishedAt = null,
+  commentedAt = null,
   text,
 }: {
   candidates: readonly T[];
@@ -427,6 +466,8 @@ export function chooseCommentAutomation<T extends AutomationMatchCandidate>({
   /** A boosted post's own id on its ad's comment (T-D10). */
   originalMediaId?: string | null;
   originalMediaPublishedAt?: Date | null;
+  /** When the comment was made — a waiting `next_live`'s go-live check (AM9). */
+  commentedAt?: Date | null;
   text: string | null;
 }): { chosen: AutomationMatch<T> | null; otherMatches: T[] } {
   const isKeywordMatch = (candidate: T) =>
@@ -448,6 +489,7 @@ export function chooseCommentAutomation<T extends AutomationMatchCandidate>({
       mediaPublishedAt,
       originalMediaId,
       originalMediaPublishedAt,
+      commentedAt,
     });
     if (group === 'linked') linked.push(candidate);
     else if (group === 'any_post') anyPost.push(candidate);

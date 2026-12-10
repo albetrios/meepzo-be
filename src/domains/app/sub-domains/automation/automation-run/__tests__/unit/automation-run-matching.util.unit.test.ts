@@ -153,6 +153,103 @@ describe('chooseCommentAutomation (plan §4.4)', () => {
   });
 });
 
+describe('Live scopes (feat-automation-messages AM9, M-D24)', () => {
+  const goLiveAt = new Date('2026-12-10T10:00:00Z');
+  /** A Live comment on `mediaId` at `commentedAt` among `candidates`. */
+  function chooseLive({
+    candidates,
+    mediaId = POST,
+    commentedAt = new Date('2026-12-10T10:05:00Z'),
+  }: {
+    candidates: AutomationMatchCandidate[];
+    mediaId?: string;
+    commentedAt?: Date | null;
+  }) {
+    return chooseCommentAutomation({
+      candidates,
+      kind: 'live_comment',
+      mediaId,
+      adId: null,
+      mediaPublishedAt: null,
+      commentedAt,
+      text: 'link',
+    });
+  }
+
+  it('any_live, and a stored `any` on a Live comment, take every Live', () => {
+    const anyLive = candidate({ trigger_type: 'live_comment', target_scope: 'any_live' });
+    const stored = candidate({ trigger_type: 'live_comment', target_scope: 'any' });
+    expect(chooseLive({ candidates: [anyLive] }).chosen?.automation).toBe(anyLive);
+    expect(chooseLive({ candidates: [stored], mediaId: OTHER_POST }).chosen?.automation).toBe(
+      stored,
+    );
+  });
+
+  it('a waiting next_live takes a Live comment at or after its go-live, never one before', () => {
+    const nextLive = candidate({
+      trigger_type: 'live_comment',
+      target_scope: 'next_live',
+      next_post_status: 'waiting',
+      target_starts_at: goLiveAt,
+    });
+    expect(chooseLive({ candidates: [nextLive] }).chosen?.automation).toBe(nextLive);
+    expect(chooseLive({ candidates: [nextLive], commentedAt: goLiveAt }).chosen?.automation).toBe(
+      nextLive,
+    );
+    expect(
+      chooseLive({ candidates: [nextLive], commentedAt: new Date('2026-12-10T09:59:59Z') }).chosen,
+    ).toBeNull();
+    expect(chooseLive({ candidates: [nextLive], commentedAt: null }).chosen).toBeNull();
+  });
+
+  it('a linked next_live takes only its own Live (Live X locked at 10:05; Live Y the next day never matches)', () => {
+    const locked = candidate({
+      trigger_type: 'live_comment',
+      target_scope: 'next_live',
+      next_post_status: 'linked',
+      target_starts_at: goLiveAt,
+      target_instagram_media_id: POST,
+    });
+    expect(chooseLive({ candidates: [locked] }).chosen?.automation).toBe(locked);
+    expect(
+      chooseLive({
+        candidates: [locked],
+        mediaId: OTHER_POST,
+        commentedAt: new Date('2026-12-11T10:00:00Z'),
+      }).chosen,
+    ).toBeNull();
+  });
+
+  it('a next_live on this Live comes before an any_live one, which is logged as another match', () => {
+    const anyLive = candidate({ trigger_type: 'live_comment', target_scope: 'any_live' });
+    const nextLive = candidate({
+      trigger_type: 'live_comment',
+      target_scope: 'next_live',
+      next_post_status: 'linked',
+      target_instagram_media_id: POST,
+      target_starts_at: goLiveAt,
+      ageInMinutes: 30,
+    });
+    const { chosen, otherMatches } = chooseLive({ candidates: [anyLive, nextLive] });
+    expect(chosen?.automation).toBe(nextLive);
+    expect(otherMatches).toEqual([anyLive]);
+  });
+
+  it('a post comment never reaches a Live automation', () => {
+    const anyLive = candidate({ trigger_type: 'live_comment', target_scope: 'any_live' });
+    expect(
+      chooseCommentAutomation({
+        candidates: [anyLive],
+        kind: 'comment',
+        mediaId: POST,
+        adId: null,
+        mediaPublishedAt: null,
+        text: 'link',
+      }).chosen,
+    ).toBeNull();
+  });
+});
+
 describe('newest wins (change-automation-lifecycle AL5)', () => {
   /** Two "any post" comment automations that both match; the chosen one and the other. */
   function chooseBetween(candidates: AutomationMatchCandidate[]) {

@@ -249,12 +249,14 @@ describe('InstagramOutgoingMessageService (database)', () => {
       tickets,
       answerDelay,
       isExtraDelayAllowed,
+      waitMilliseconds,
       isWithoutScope = false,
       isRolledBack = false,
     }: {
       tickets: Ticket[];
       answerDelay?: 'answer' | 'next' | 'none';
       isExtraDelayAllowed?: boolean;
+      waitMilliseconds?: number;
       isWithoutScope?: boolean;
       isRolledBack?: boolean;
     }) {
@@ -304,6 +306,7 @@ describe('InstagramOutgoingMessageService (database)', () => {
             ...(isWithoutScope ? {} : { scope: scope() }),
             answerDelay,
             isExtraDelayAllowed,
+            waitMilliseconds,
           });
           // No ticket inside the unit: the row is not committed yet.
           expect(tickets).toHaveLength(ticketsBefore);
@@ -367,6 +370,27 @@ describe('InstagramOutgoingMessageService (database)', () => {
       const capped = await saveFast({ tickets, answerDelay: 'answer', isExtraDelayAllowed: true });
       expect(capped!.delay).toBeGreaterThanOrEqual(20_480);
       expect(capped!.delay).toBeLessThanOrEqual(25_100);
+    });
+
+    it("holds a hello's own wait on top of the answer delay and the account's extra delay (feat-automation-messages AM6, M-D10, A-5)", async () => {
+      await operatorQuery`
+        INSERT INTO app.instagram_account_settings
+          (organization_id, channel_account_id, extra_delay_seconds_min, extra_delay_seconds_max)
+        VALUES (${organization.id}, ${account.channel_account_id}, 3, 8)
+        ON CONFLICT (organization_id, channel_account_id) DO UPDATE
+          SET extra_delay_seconds_min = 3, extra_delay_seconds_max = 8`;
+      const tickets: Ticket[] = [];
+      const slow = await saveFast({
+        tickets,
+        answerDelay: 'answer',
+        isExtraDelayAllowed: true,
+        waitMilliseconds: 300_000,
+      });
+      expect(slow!.delay).toBeGreaterThanOrEqual(303_480);
+      expect(slow!.delay).toBeLessThanOrEqual(310_100);
+      expect(tickets.at(-1)!.delayMilliseconds).toBeGreaterThanOrEqual(303_000);
+      const atOnce = await saveFast({ tickets, answerDelay: 'next', waitMilliseconds: 0 });
+      expect(atOnce!.delay).toBeLessThanOrEqual(2_100);
     });
   });
 
@@ -1209,6 +1233,148 @@ describe('InstagramOutgoingMessageService (database)', () => {
           [open.id, reopened.id],
           [busy.id, newer.id],
         ].sort((a, b) => a[0]! - b[0]!),
+      );
+    });
+  });
+
+  describe("a text's picture row (feat-automation-messages AS8, M-D20 — F2; A-9)", () => {
+    const PICTURE = 'upl_pictureaaaaaaaaaaaaaa';
+
+    /** A run of an automation whose message 1 is a text with two versions, each with a picture. */
+    async function pictureRun() {
+      const recordRunMessageResult = vi.fn(async () => undefined);
+      const pictureMessages = new InstagramOutgoingMessageService({
+        recordRunMessageResult,
+        recordBroadcastMessageResult: async () => undefined,
+      });
+      const chatting = await insertContact({
+        organizationId: organization.id,
+        instagramAccountId: account.id,
+        username: 'picture.chat',
+        last_direct_message_received_at: new Date(),
+      });
+      const automation = await insertAutomation({
+        organizationId: organization.id,
+        channelAccountId: account.channel_account_id,
+        status: 'live',
+        keywords: ['guide'],
+        steps: {
+          messages: [
+            {
+              kind: 'text',
+              wait_minutes: 0,
+              versions: [
+                { text: 'Look at A', image_upload_id: 'upl_pictureaaaaaaaaaaaab2' },
+                { text: 'Look at B', image_upload_id: PICTURE },
+              ],
+            },
+          ],
+        },
+      });
+      const run = await insertAutomationRun({
+        organizationId: organization.id,
+        automationId: automation.id,
+        contactId: chatting.id,
+      });
+      const notBefore = new Date(Date.now() + 60_000);
+      const save = () =>
+        withAppDatabaseContext({
+          scope: scope(),
+          callback: (databaseHandle) =>
+            pictureMessages.saveWaitingMessage({
+              databaseHandle,
+              organizationId: organization.id,
+              channelAccountId: account.channel_account_id,
+              contactId: chatting.id,
+              source: {
+                automationId: automation.id,
+                automationRunId: run.id,
+                automationRunStartedAt: run.started_at,
+              },
+              step: 'messages',
+              messageNumber: 1,
+              versionNumber: 2,
+              wordingNumber: null,
+              messageKind: 'text',
+              content: { stepPath: 'steps.messages.0', uploadPublicIds: [PICTURE] },
+              notBefore,
+              triggerOccurredAt: run.trigger_occurred_at,
+              answersEventId: null,
+            }),
+        });
+      return { pictureMessages, recordRunMessageResult, run, notBefore, save };
+    }
+
+    async function sendRow({
+      service,
+      row,
+    }: {
+      service: InstagramOutgoingMessageService;
+      row: { public_id: string; automation_run_started_at: Date };
+    }) {
+      const claimed = await service.claimMessage({
+        scope: scope(),
+        key: keyOf(row),
+        lane: 'fast',
+        channel: 'direct',
+        countGroup: 'fast',
+      });
+      return service.saveSendResult({
+        scope: scope(),
+        key: keyOf(row),
+        attempt: { organizationId: organization.id, ...claimed!.attempt },
+        status: 'sent',
+        reason: null,
+        instagramMessageId: `mid-${row.public_id}`,
+        errorCode: null,
+        errorSubcode: null,
+        resultGroup: 'sent',
+        httpStatus: 200,
+        durationMilliseconds: 100,
+      });
+    }
+
+    it('saves the picture as an `image` row just before the text, from the same version and time', async () => {
+      const { save, notBefore, run } = await pictureRun();
+      const result = await save();
+      const rows = await readInstagramOutgoingMessages(organization.id);
+      expect(rows.map((row) => row.message_kind)).toEqual(['image', 'text']);
+      for (const row of rows) {
+        expect(row).toMatchObject({
+          automation_run_id: run.id,
+          message_type: 'message',
+          message_number: 1,
+          version_number: 2,
+          lane: 'fast',
+          channel: 'direct',
+          status: 'waiting',
+        });
+        expect(row.not_before?.getTime()).toBe(notBefore.getTime());
+      }
+      // The caller hears the text's row.
+      expect(result).toEqual({ messagePublicId: rows[1]!.public_id, status: 'waiting' });
+    });
+
+    it('a save again while the text waits adds no second picture', async () => {
+      const { save } = await pictureRun();
+      await save();
+      await save();
+      const rows = await readInstagramOutgoingMessages(organization.id);
+      expect(rows.map((row) => row.message_kind)).toEqual(['image', 'text']);
+    });
+
+    it("the picture's result moves nothing; the text's moves the run", async () => {
+      const { save, pictureMessages, recordRunMessageResult } = await pictureRun();
+      await save();
+      const [picture, text] = await readInstagramOutgoingMessages(organization.id);
+      expect(await sendRow({ service: pictureMessages, row: picture! })).toMatchObject({
+        status: 'sent',
+      });
+      expect(recordRunMessageResult).not.toHaveBeenCalled();
+      await sendRow({ service: pictureMessages, row: text! });
+      expect(recordRunMessageResult).toHaveBeenCalledTimes(1);
+      expect(recordRunMessageResult).toHaveBeenCalledWith(
+        expect.objectContaining({ messagePublicId: text!.public_id, result: 'sent' }),
       );
     });
   });

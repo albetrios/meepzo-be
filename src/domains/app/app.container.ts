@@ -1011,6 +1011,8 @@ function createChannelSendingServices(late: {
   conversationMessages: () => Pick<InstagramConversationMessageService, 'recordSentMessage'>;
   /** The lanes' idle-lane wake (fix-instagram-automation-test-run SN1) — built after the senders. */
   lanes: () => Pick<InstagramSendLaneService, 'markIdleLaneDue'>;
+  /** The plan read of a broadcast recipient's version draw (feat-automation-messages M-D21). */
+  entitlementService: ChannelAccountEntitlementService;
 }): {
   instagramOutgoingMessageService: InstagramOutgoingMessageService;
   channelSendingPorts: ChannelSendingPorts;
@@ -1038,6 +1040,7 @@ function createChannelSendingServices(late: {
   const channelSendingPorts: ChannelSendingPorts = { instagram: instagramOutgoingMessageService };
   const broadcastRecipientService = new BroadcastRecipientService({
     sendingPorts: channelSendingPorts,
+    entitlementService: late.entitlementService,
   });
   return { instagramOutgoingMessageService, channelSendingPorts, broadcastRecipientService };
 }
@@ -1053,13 +1056,20 @@ function createChannelSendingServices(late: {
  * @remarks
  * Notes: split out of {@link createAppContainer} to keep it short; wiring only.
  */
-function createInstagramSendWork(
+function createInstagramSendWork({
+  container,
+  messageFilePort,
+}: {
   container: Omit<AppContainer, 'instagramSendWork' | 'instagramSendingWatchService'> & {
     instagramSendWork: InstagramSendWork;
-  },
-): InstagramSendWork {
+  };
+  /** The upload domain's usable-file read — the card pictures' links (feat-automation-messages AS5). */
+  messageFilePort: InstagramAttachmentFilePort | undefined;
+}): InstagramSendWork {
   const lanes = container.instagramSendLaneService;
   const messageService = container.instagramOutgoingMessageService;
+  // One composer for every lane: the last-moment read, the card pictures by their links (AS5).
+  const composeService = new InstagramSendComposeService({ filePort: messageFilePort });
   const sendCore = new InstagramSendCoreService({
     laneService: lanes,
     messageService: container.instagramOutgoingMessageService,
@@ -1082,15 +1092,15 @@ function createInstagramSendWork(
     laneRules: {
       broadcast: new InstagramBroadcastLaneRules({
         messageService,
-        composeService: new InstagramSendComposeService(),
+        composeService,
       }),
       slow: new InstagramSlowLaneRules({
         messageService,
-        composeService: new InstagramSendComposeService(),
+        composeService,
       }),
       fast: new InstagramFastLaneRules({
         messageService,
-        composeService: new InstagramSendComposeService(),
+        composeService,
       }),
       reply: new InstagramReplyLaneRules({
         messageService,
@@ -1222,14 +1232,18 @@ function createInstagramIntakeTaskHandlers(
  * @remarks
  * Notes: split out of {@link createAppContainer} to keep it short; wiring only.
  */
-function withSendWorkAndWatches(
+function withSendWorkAndWatches({
+  container,
+  messageFilePort,
+}: {
   container: Omit<AppContainer, 'instagramSendWork' | 'instagramSendingWatchService'> & {
     instagramSendWork: InstagramSendWork;
-  },
-): AppContainer {
+  };
+  messageFilePort: InstagramAttachmentFilePort | undefined;
+}): AppContainer {
   return {
     ...container,
-    instagramSendWork: createInstagramSendWork(container),
+    instagramSendWork: createInstagramSendWork({ container, messageFilePort }),
     instagramSendingWatchService: new InstagramSendingWatchService({
       sendingStateService: container.sendingStateService,
       accessService: container.instagramSendAccessService,
@@ -1670,6 +1684,7 @@ export function createAppContainer({
       automation: () => automation,
       conversationMessages: () => conversations.instagramConversationMessageService,
       lanes: () => sending.instagramSendLaneService,
+      entitlementService,
     });
   const { channelConnectionRepository, channelConnectionTokenService } = createConnectionToken();
   const sending = createInstagramSendingServices({
@@ -1779,7 +1794,7 @@ export function createAppContainer({
   };
   // WC-38 (ROUTE row R52): billing's plan-state change → the plan-change task, in both processes.
   registerInstagramPlanChangeEventHandlers();
-  return withSendWorkAndWatches(container);
+  return withSendWorkAndWatches({ container, messageFilePort });
 }
 
 /**

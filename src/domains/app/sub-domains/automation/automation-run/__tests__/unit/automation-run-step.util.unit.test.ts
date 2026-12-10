@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import {
   buildOnceKey,
   helloHasNextButton,
+  helloWaitMillisecondsOf,
   organizationDayOf,
   pickVersionNumber,
   pickWordingNumber,
@@ -163,5 +164,36 @@ describe('the step parts (AU26, AU27)', () => {
     };
     expect(uploadPublicIdsOf({ message, versionNumber: 2 })).toEqual(['upl_second']);
     expect(uploadPublicIdsOf({ message, versionNumber: 3 })).toEqual([]);
+  });
+});
+
+describe('helloWaitMillisecondsOf (feat-automation-messages AM6, M-D10)', () => {
+  const hello = (wait?: 'now' | 'human' | 'slow') => ({
+    on: true,
+    versions: [{ text: 'Hi', buttons: [] }],
+    ...(wait === undefined ? {} : { wait }),
+  });
+
+  it('`now` and no wait add nothing (K4)', () => {
+    const drawInteger = () => {
+      throw new Error('no draw');
+    };
+    expect(helloWaitMillisecondsOf({ hello: hello('now'), drawInteger })).toBe(0);
+    expect(helloWaitMillisecondsOf({ hello: hello(), drawInteger })).toBe(0);
+  });
+
+  it('`human` is a random 30–90 s, whole seconds, from one draw over 61 values', () => {
+    const asked: number[] = [];
+    const draw = (value: number) => (maxExclusive: number) => {
+      asked.push(maxExclusive);
+      return value;
+    };
+    expect(helloWaitMillisecondsOf({ hello: hello('human'), drawInteger: draw(0) })).toBe(30_000);
+    expect(helloWaitMillisecondsOf({ hello: hello('human'), drawInteger: draw(60) })).toBe(90_000);
+    expect(asked).toEqual([61, 61]);
+  });
+
+  it('`slow` is 5 min', () => {
+    expect(helloWaitMillisecondsOf({ hello: hello('slow'), drawInteger: () => 0 })).toBe(300_000);
   });
 });

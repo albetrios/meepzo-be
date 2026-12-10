@@ -87,6 +87,8 @@ import {
   instagramOutgoingMessageStepOf,
   isInstagramChatWindowOpen,
   isInstagramOpeningDirectMessage,
+  isTextPictureCandidate,
+  textPictureUploadIdOf,
 } from './instagram-outgoing-message.util.js';
 
 /** The conversation message kind of each ledger `message_kind` (feat-instagram-inbox CVC2). */
@@ -196,8 +198,11 @@ function countDuplicate({
  *   from the step, the lane and channel from the run's way to start and her window
  *   ({@link chooseInstagramOutgoingMessagePlace}); a run place already saved is reused — a `sent` question
  *   asked again or an `unknown` step on her next action goes back to `waiting` (D17), a waiting or
- *   sending one is answered as it is. `saveSendResult` is the only writer of a claimed row and, for a
- *   run's message, calls the engine's `recordMessageResult` in the same commit.
+ *   sending one is answered as it is; a list or broadcast text whose drawn version carries a picture
+ *   gets that picture's `image` row just before it (feat-automation-messages AS8, M-D20).
+ *   `saveSendResult` is the only writer of a claimed row and, for a run's message, calls the engine's
+ *   `recordMessageResult` in the same commit — never for a text's picture row, whose result moves
+ *   neither the run nor the broadcast.
  * - **Failure modes:** an unknown reason or message kind throws (a caller's bug); a CHECK refuses an
  *   impossible row (23514); database errors roll the caller's commit back.
  * - **Side effects:** writes `app.instagram_outgoing_messages` and `app.instagram_send_attempts`; the engine's
@@ -251,8 +256,11 @@ export class InstagramOutgoingMessageService implements ChannelSendingPort {
    *
    * @remarks
    * Algorithm: the run's way to start and her window read on the caller's handle, the place chosen,
-   * the run place locked and reused, else a new `igm_…` row. Failure modes: an unknown kind throws.
-   * Side effects: one row written or reopened.
+   * the run place locked and reused, else a new `igm_…` row; a plain-DM list or broadcast text whose
+   * drawn version carries a picture (`content.uploadPublicIds`) first saves that picture as its own
+   * `image` row the same way — same message number, version and `not_before` (AS8, M-D20) — unless
+   * the text's place is already waiting or ended. Failure modes: an unknown kind throws. Side
+   * effects: one row written or reopened (two with a text's picture).
    */
   async saveWaitingMessage(input: SaveWaitingMessageInput): Promise<SaveWaitingMessageResult> {
     if (!(INSTAGRAM_MESSAGE_KINDS as readonly string[]).includes(input.messageKind)) {
@@ -282,9 +290,79 @@ export class InstagramOutgoingMessageService implements ChannelSendingPort {
     if (place.kind === 'skip') {
       return { messagePublicId: null, status: 'skipped', reason: place.reason };
     }
+    // The hello's own wait (feat-automation-messages AM6) goes on top of the answer delay.
     const notBefore =
       input.notBefore ??
-      (place.lane === 'fast' ? await this.fastNotBefore({ input, place, now }) : now);
+      new Date(
+        (place.lane === 'fast' ? await this.fastNotBefore({ input, place, now }) : now).getTime() +
+          (input.waitMilliseconds ?? 0),
+      );
+    const pictureUploadId = textPictureUploadIdOf({
+      step: input.step,
+      messageKind: input.messageKind,
+      uploadPublicIds: input.content.uploadPublicIds,
+      channel: place.channel,
+    });
+    if (
+      pictureUploadId !== null &&
+      (await this.isTextPlaceSavedAgain({ repository, input, place }))
+    ) {
+      // F2 (feat-automation-messages AS8, M-D20): the text's picture is its own `image` row, saved
+      // just before the text (same number, version and `not_before`); its result moves nothing.
+      await this.saveMessagePlace({
+        repository,
+        input: {
+          ...input,
+          messageKind: 'image',
+          content: { ...input.content, uploadPublicIds: [pictureUploadId] },
+        },
+        place,
+        notBefore,
+        isRun,
+      });
+    }
+    return this.saveMessagePlace({ repository, input, place, notBefore, isRun });
+  }
+
+  /**
+   * Whether a text's place takes a save now (AS8): a new place, or a `sent` / `unknown` one saved
+   * again — never one already waiting (its picture was saved with it) or ended for good.
+   */
+  private async isTextPlaceSavedAgain({
+    repository,
+    input,
+    place,
+  }: {
+    repository: InstagramOutgoingMessageRepository;
+    input: SaveWaitingMessageInput;
+    place: Extract<ReturnType<typeof chooseInstagramOutgoingMessagePlace>, { kind: 'place' }>;
+  }): Promise<boolean> {
+    if (!('automationRunId' in input.source)) return true;
+    const existing = await repository.lockRunPlace({
+      organizationId: input.organizationId,
+      automationRunId: input.source.automationRunId,
+      automationRunStartedAt: input.source.automationRunStartedAt,
+      messageType: place.messageType,
+      messageNumber: input.messageNumber,
+      messageKind: input.messageKind,
+    });
+    return existing === null || existing.status === 'sent' || existing.status === 'unknown';
+  }
+
+  /** One message's place: a run's locked place reused, else a new `igm_…` row and its wake. */
+  private async saveMessagePlace({
+    repository,
+    input,
+    place,
+    notBefore,
+    isRun,
+  }: {
+    repository: InstagramOutgoingMessageRepository;
+    input: SaveWaitingMessageInput;
+    place: Extract<ReturnType<typeof chooseInstagramOutgoingMessagePlace>, { kind: 'place' }>;
+    notBefore: Date;
+    isRun: boolean;
+  }): Promise<SaveWaitingMessageResult> {
     if ('automationRunId' in input.source) {
       const reused = await this.reuseLockedRunPlace({
         repository,
@@ -1316,7 +1394,9 @@ export class InstagramOutgoingMessageService implements ChannelSendingPort {
     message: InstagramOutgoingMessageRow;
   }): Promise<void> {
     const occurredAt = new Date();
-    if (message.automation_run_id !== null) {
+    // A text's picture (AS8): only the text's result moves the run or the broadcast.
+    const isPicture = await this.isTextPicture({ message, databaseHandle });
+    if (!isPicture && message.automation_run_id !== null) {
       await this.options.recordRunMessageResult({
         scope,
         databaseHandle,
@@ -1333,7 +1413,7 @@ export class InstagramOutgoingMessageService implements ChannelSendingPort {
         reason: null,
         occurredAt,
       });
-    } else if (message.broadcast_id !== null && message.message_number !== null) {
+    } else if (!isPicture && message.broadcast_id !== null && message.message_number !== null) {
       await this.options.recordBroadcastMessageResult({
         databaseHandle,
         organizationId: message.organization_id,
@@ -1679,6 +1759,29 @@ export class InstagramOutgoingMessageService implements ChannelSendingPort {
   }
 
   /**
+   * Whether a settled row is a text's picture (feat-automation-messages AS8, M-D20 — F2): an `image`
+   * of a list or broadcast message with its `text` beside it. Its result moves neither the run nor
+   * the broadcast — only the text's does — so a failed picture never stops the text.
+   */
+  private async isTextPicture({
+    message,
+    databaseHandle,
+  }: {
+    message: InstagramOutgoingMessageRow;
+    databaseHandle: RequestScopedPostgresDatabase;
+  }): Promise<boolean> {
+    if (
+      !isTextPictureCandidate({
+        messageType: message.message_type,
+        messageKind: message.message_kind,
+      })
+    ) {
+      return false;
+    }
+    return new InstagramOutgoingMessageRepository(databaseHandle).hasTextBeside(message);
+  }
+
+  /**
    * A settled message's day line (S8), opening bookkeeping (a hello or any private reply,
    * `isInstagramOpeningDirectMessage`) and engine report, in the save's unit — a `sent` message's
    * text goes with the run's report (the public reply's comment-log copy, AR2).
@@ -1734,6 +1837,7 @@ export class InstagramOutgoingMessageService implements ChannelSendingPort {
         sentAt: occurredAt,
       });
     }
+    if (await this.isTextPicture({ message, databaseHandle })) return;
     if (message.automation_run_id !== null) {
       await this.options.recordRunMessageResult({
         scope: input.scope,
@@ -1855,7 +1959,11 @@ export class InstagramOutgoingMessageService implements ChannelSendingPort {
         if (status === 'cancelled') {
           // A cancelled broadcast's message (plan §30.14 step 7): its recipient `skipped` with the
           // same reason. A nudge she answered first (§30.7 rule 4): her tap already moved the run.
-          if (message.broadcast_id !== null && message.message_number !== null) {
+          if (
+            message.broadcast_id !== null &&
+            message.message_number !== null &&
+            !(await this.isTextPicture({ message, databaseHandle }))
+          ) {
             await this.options.recordBroadcastMessageResult({
               databaseHandle,
               organizationId: message.organization_id,

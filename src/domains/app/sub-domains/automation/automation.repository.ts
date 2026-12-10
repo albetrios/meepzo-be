@@ -924,7 +924,10 @@ export class AutomationRepository {
   /**
    * Links a new post to every live, waiting "next post" automation of the post's account that went
    * live at or before its publish time (AU20, P12 — no end date), unless an automation of that
-   * account targeted the post before this statement. One conditional `UPDATE`: a linked automation
+   * account targeted the post before this statement. With `targetScope: 'next_live'`
+   * (feat-automation-messages AM9) it links a Live instead — the waiting `next_live` automations
+   * that went live at or before the Live comment's time (`publishedAt`); every one of them waits for
+   * the same next Live, so no "already targeted" rule. One conditional `UPDATE`: a linked automation
    * never links again. Returns the linked automations' public ids.
    */
   async linkNextPost({
@@ -932,11 +935,14 @@ export class AutomationRepository {
     channelAccountPublicId,
     instagramMediaId,
     publishedAt,
+    targetScope = 'next',
   }: {
     organizationId: number;
     channelAccountPublicId: string;
     instagramMediaId: string;
     publishedAt: Date;
+    /** Which lock: a post's `next` (the default) or a Live's `next_live`. */
+    targetScope?: 'next' | 'next_live';
   }): Promise<string[]> {
     const accountId = channelAccountIdByPublicId({ organizationId, channelAccountPublicId });
     const rows = await this.db()
@@ -952,10 +958,13 @@ export class AutomationRepository {
           eq(automations.organization_id, organizationId),
           eq(automations.channel_account_id, accountId),
           eq(automations.status, 'live'),
+          eq(automations.target_scope, targetScope),
           eq(automations.next_post_status, 'waiting'),
           LIVE_AUTOMATION,
           lte(automations.target_starts_at, publishedAt),
-          sql`NOT EXISTS (
+          targetScope === 'next_live'
+            ? undefined
+            : sql`NOT EXISTS (
             SELECT 1 FROM ${automations} AS targeted
             WHERE targeted.organization_id = ${organizationId}
               AND targeted.channel_account_id = ${accountId}
@@ -1131,6 +1140,8 @@ export class AutomationRepository {
         and(
           LIVE_AUTOMATION,
           eq(automations.status, 'live'),
+          // A post's lock only — a `next_live` one locks on its Live comment (AM9).
+          eq(automations.target_scope, 'next'),
           eq(automations.next_post_status, 'waiting'),
           isNotNull(automations.target_starts_at),
           eq(channel_accounts.connection_status, 'connected'),

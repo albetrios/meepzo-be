@@ -5,6 +5,7 @@ import { ValidationError, type ValidationErrorItem } from '@/shared/errors/index
 import { parseWithSchema } from '@/shared/utils/validation/parse-with-schema.util.js';
 import type { ChannelFeature } from '@/domains/app/sub-domains/channel-account/channel-account-capabilities.constants.js';
 import {
+  AUTOMATION_HELLO_WAIT_DEFAULT,
   AUTOMATION_ALSO_START_FROM_BY_TRIGGER_TYPE,
   AUTOMATION_DEFAULT_KEYWORD_MATCH,
   AUTOMATION_BUTTON_TEXT_MAX_LENGTH,
@@ -33,6 +34,7 @@ import {
   AUTOMATION_TAG_MAX_LENGTH,
   AUTOMATION_TAGS_MAX_COUNT,
   AUTOMATION_TARGET_SCOPES_BY_TRIGGER_TYPE,
+  effectiveAutomationTargetScope,
   AUTOMATION_TRIGGER_TYPE_GROUPS,
   AUTOMATION_WINDOW_MIN_MILLISECONDS,
   type AutomationPauseMode,
@@ -61,6 +63,7 @@ import {
   hasMessageBody,
   messageVersionCount,
   messageVersionOf,
+  uploadPublicIdsOf,
 } from './automation-message-version.util.js';
 import { cleanAutomationTags, withAutomationTagsWhen } from './automation-tags.util.js';
 import type {
@@ -287,7 +290,8 @@ export function validateDraftKeywordTest(data: unknown): AutomationDraftKeywordT
 }
 
 /**
- * The automation a create saves (AU11): the defaults of 4.A.3 with the body over them — `any`,
+ * The automation a create saves (AU11): the defaults of 4.A.3 with the body over them — `any`
+ * (`any_live` on a Live comment, AM9),
  * the mention on, every other part off or empty, `steps` `{}`. "Reply like a person" defaults to
  * the plan's switch (D59) — the caller passes it.
  */
@@ -304,7 +308,6 @@ export function mergeAutomationForCreate({
     active_starts_at: null,
     active_ends_at: null,
     also_start_from: [],
-    target_scope: 'any',
     target_instagram_media_id: null,
     target_instagram_story_id: null,
     target_starts_at: null,
@@ -324,6 +327,11 @@ export function mergeAutomationForCreate({
     is_hide_comment_after_direct_message_enabled: false,
     steps: {},
     ...fields,
+    // A Live comment created without a scope (or with `any`) gets `any_live` (AM9, M-D24).
+    target_scope: effectiveAutomationTargetScope({
+      triggerType: fields.trigger_type,
+      targetScope: fields.target_scope ?? 'any',
+    }),
     // After the body: no keywords on a comment, story-reply or shared-post trigger is `any` (T-D31).
     keyword_match: effectiveAutomationKeywordMatch({
       triggerType: fields.trigger_type,
@@ -346,6 +354,11 @@ export function mergeAutomationForUpdate({
   changes: AutomationUpdateChanges;
 }): AutomationWritableFields {
   const merged = { ...stored, ...changes };
+  // A Live comment's `any` reads as `any_live`; `any_live` off a Live comment reads as `any` (AM9).
+  merged.target_scope = effectiveAutomationTargetScope({
+    triggerType: merged.trigger_type,
+    targetScope: merged.target_scope,
+  });
   // Keywords added to an `any` one by a body that leaves the mode out match as written (T-D28).
   const isAnyGivenKeywords =
     changes.keyword_match === undefined &&
@@ -758,6 +771,23 @@ export function listAutomationMessageProblems({
   return problems;
 }
 
+/**
+ * The `no_reply_first` problem (feat-automation-messages AM5, AMC6): the first message of a list
+ * cannot wait for "no reply" — nothing came before it to reply to. `path` is the list's path
+ * (`steps.messages`; a broadcast's `messages`), the problem names `<path>.0.condition`.
+ */
+export function listNoReplyFirstProblems({
+  messages,
+  path,
+}: {
+  messages: readonly AutomationMessage[];
+  path: string;
+}): AutomationProblem[] {
+  return messages[0]?.condition === 'no_reply'
+    ? [problem({ field: `${path}.0.condition`, reason: 'no_reply_first' })]
+    : [];
+}
+
 /** The field a message without its body is missing, by kind (the go-live `missing` problem). */
 const MESSAGE_BODY_FIELD: Readonly<Record<AutomationMessage['kind'], string>> = {
   text: 'text',
@@ -854,7 +884,7 @@ function listMessageBodyProblems({
   return problems;
 }
 
-/** Go-live checks 12 and 15 — the message list, and a comment start without a hello. */
+/** Go-live checks 12 and 15 — the message list (its first message not `no_reply`), and a comment start without a hello. */
 function listMessagesProblems(fields: AutomationWritableFields): AutomationProblem[] {
   const messages = fields.steps.messages ?? [];
   const problems: AutomationProblem[] = [];
@@ -864,6 +894,7 @@ function listMessagesProblems(fields: AutomationWritableFields): AutomationProbl
   messages.forEach((message, index) => {
     problems.push(...listAutomationMessageProblems({ message, path: `steps.messages.${index}` }));
   });
+  problems.push(...listNoReplyFirstProblems({ messages, path: 'steps.messages' }));
   const hasAsk =
     fields.steps.hello?.on === true ||
     fields.steps.follow?.on === true ||
@@ -878,6 +909,27 @@ function listMessagesProblems(fields: AutomationWritableFields): AutomationProbl
     }
   }
   return problems;
+}
+
+/**
+ * The Live timing rule (feat-automation-messages AM10, M-D12): a `live_comment` automation's first
+ * DM may not wait — the hello on with a wait other than `now` (`steps.hello.wait`), or, with no
+ * hello, follow, email or phone ask on, a first message that waits (`steps.messages.0.wait_minutes`).
+ */
+function listLiveWaitProblems(fields: AutomationWritableFields): AutomationProblem[] {
+  if (fields.trigger_type !== 'live_comment') return [];
+  const { hello, follow, email, phone, messages } = fields.steps;
+  if (hello?.on === true) {
+    // `steps.hello.wait` (AM4) — absent reads as `now`.
+    return (hello.wait ?? AUTOMATION_HELLO_WAIT_DEFAULT) === 'now'
+      ? []
+      : [problem({ field: 'steps.hello.wait', reason: 'live_wait_not_allowed' })];
+  }
+  const hasAsk = follow?.on === true || email?.on === true || phone?.on === true;
+  const firstWaitMinutes = messages?.[0]?.wait_minutes ?? 0;
+  return !hasAsk && firstWaitMinutes > 0
+    ? [problem({ field: 'steps.messages.0.wait_minutes', reason: 'live_wait_not_allowed' })]
+    : [];
 }
 
 /** Go-live checks 16 and 17 — public reply lines, hide, tags. */
@@ -932,7 +984,7 @@ function listReplyAndTagProblems(fields: AutomationWritableFields): AutomationPr
  * Algorithm: pure but for the clock (the window checks compare with now, feat-automation-triggers
  * AT6) — name; the way to start's own field and where it listens; the windows; words; starter
  * questions; the tag start's tag; the hello (P2 — a "sends your next step" button in every
- * version); the follow ask; the email / phone wordings; the message list (1–10, each complete for
+ * version); the follow ask; the email / phone wordings; the message list (1–10, the first not `no_reply`, each complete for
  * its kind, waits ≤ 23 h, text ≤ 1,000 bytes or ≤ 640 characters with buttons); a comment start
  * without a hello is one plain text; public reply lines (≥ 3 with "Reply like a person"); hide;
  * tags. Failure modes: none (it answers a list). Side effects: none.
@@ -955,6 +1007,7 @@ export function listAutomationContentProblems(
     ...listHelloProblems(fields),
     ...listAskProblems(fields),
     ...listMessagesProblems(fields),
+    ...listLiveWaitProblems(fields),
     ...listReplyAndTagProblems(fields),
   ];
 }
@@ -1002,7 +1055,8 @@ export function listAutomationProFeatures(fields: AutomationWritableFields): Cha
 
 /**
  * Every feature-check part of an automation (AU34, CA11): the way to start, each step it uses, each
- * message kind and each plan feature — what go-live hands 1B's one feature check.
+ * message kind and each plan feature, and `card_images` when a card (any version) has a picture —
+ * what go-live hands 1B's one feature check.
  */
 export function listAutomationFeatureParts(fields: AutomationWritableFields): {
   triggerType: AutomationTriggerType;
@@ -1018,6 +1072,16 @@ export function listAutomationFeatureParts(fields: AutomationWritableFields): {
   if (fields.is_hide_comment_after_direct_message_enabled) steps.push('hide_comment');
   const features = listAutomationProFeatures(fields);
   if (fields.trigger_type === 'starter_question') features.push('starter_questions');
+  // A card picture, top-level or in any version (feat-automation-messages AM11) — untested (M-D11).
+  // A cards message's only files are its card pictures.
+  const hasCardPicture = (fields.steps.messages ?? []).some(
+    (message) =>
+      message.kind === 'cards' &&
+      Array.from({ length: messageVersionCount(message) }, (_unused, index) =>
+        uploadPublicIdsOf({ message, versionNumber: index + 1 }),
+      ).some((uploadPublicIds) => uploadPublicIds.length > 0),
+  );
+  if (hasCardPicture) features.push('card_images');
   return {
     triggerType: fields.trigger_type,
     steps,

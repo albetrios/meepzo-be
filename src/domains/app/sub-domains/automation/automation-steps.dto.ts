@@ -1,5 +1,9 @@
 import { z } from 'zod';
-import { AUTOMATION_TAGS_WHEN_VALUES } from './automation.constants.js';
+import {
+  AUTOMATION_HELLO_WAITS,
+  AUTOMATION_MESSAGE_CONDITIONS,
+  AUTOMATION_TAGS_WHEN_VALUES,
+} from './automation.constants.js';
 import { INSTAGRAM_ID_REGEX } from '@/shared/constants/instagram.constants.js';
 import { publicIdPatternFor } from '@/shared/utils/identity/public-id.util.js';
 
@@ -39,12 +43,16 @@ export const automationHelloVersionSchema = z
   .object({ text: stepTextSchema, buttons: z.array(automationHelloButtonSchema) })
   .strict();
 
-/** `steps.hello` — "Say hello first" (D30): on, nudge, versions. */
+/**
+ * `steps.hello` — "Say hello first" (D30): on, nudge, versions, and its `wait` (`now` · `human` ·
+ * `slow`, feat-automation-messages AM6; absent → `now`).
+ */
 export const automationHelloStepSchema = z
   .object({
     on: z.boolean(),
     nudge: z.boolean().optional(),
     versions: z.array(automationHelloVersionSchema),
+    wait: z.enum(AUTOMATION_HELLO_WAITS).optional(),
   })
   .strict();
 
@@ -76,10 +84,10 @@ export const automationTagsStepSchema = z
   })
   .strict();
 
-/** The fields every message of the list has: its wait and its condition (`always` only now). */
+/** The fields every message of the list has: its wait and its condition (`always` · `no_reply`, AM5). */
 const messageCommonShape = {
   wait_minutes: z.number().int().min(0),
-  condition: z.enum(['always']).optional(),
+  condition: z.enum(AUTOMATION_MESSAGE_CONDITIONS).optional(),
 };
 
 /** One link button of a text message. */

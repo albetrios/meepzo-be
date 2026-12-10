@@ -567,6 +567,83 @@ describe('automation validator (feat-instagram-dm-sending § 4.A)', () => {
     expect(listAutomationUploads(fields.steps)).toHaveLength(1);
   });
 
+  describe('the no_reply condition (feat-automation-messages AM5, AMC4, AMC6)', () => {
+    const withMessages = (messages: NonNullable<AutomationSteps['messages']>) =>
+      completeFields({ steps: { ...completeFields().steps, messages } });
+    const saveSteps = (condition: unknown) =>
+      validateCreateAutomation({
+        name: 'Guide',
+        channel_account_id: CHANNEL_ACCOUNT_ID,
+        trigger_type: 'comment',
+        steps: { messages: [{ kind: 'text', wait_minutes: 0, text: 'Hi', condition }] },
+      });
+
+    it('saves always and no_reply, and refuses any other condition', () => {
+      expect(saveSteps('no_reply').steps?.messages?.[0]?.condition).toBe('no_reply');
+      expect(saveSteps('always').steps?.messages?.[0]?.condition).toBe('always');
+      expect(() => saveSteps('sometimes')).toThrow(ValidationError);
+    });
+
+    it('passes no_reply on a later message', () => {
+      expect(
+        problemsOf(
+          withMessages([
+            { kind: 'text', wait_minutes: 0, text: 'First' },
+            { kind: 'text', wait_minutes: 60, condition: 'no_reply', text: 'Still there?' },
+          ]),
+        ),
+      ).toEqual([]);
+    });
+
+    it('refuses no_reply on the first message (no_reply_first)', () => {
+      expect(
+        problemsOf(
+          withMessages([
+            { kind: 'text', wait_minutes: 0, condition: 'no_reply', text: 'First' },
+            { kind: 'text', wait_minutes: 0, text: 'Second' },
+          ]),
+        ),
+      ).toContain('steps.messages.0.condition: no_reply_first');
+    });
+  });
+
+  it('names the card_images feature part for a card picture, top-level or in a version (AM11, M-D11)', () => {
+    const withMessages = (messages: NonNullable<AutomationSteps['messages']>) =>
+      completeFields({ steps: { ...completeFields().steps, messages } });
+    const picture = generatePublicId('upload');
+    expect(
+      listAutomationFeatureParts(
+        withMessages([{ kind: 'cards', wait_minutes: 0, cards: [{ title: 'T' }] }]),
+      ).features,
+    ).not.toContain('card_images');
+    expect(
+      listAutomationFeatureParts(
+        withMessages([
+          { kind: 'cards', wait_minutes: 0, cards: [{ title: 'T', image_upload_id: picture }] },
+        ]),
+      ).features,
+    ).toContain('card_images');
+    const versioned = withMessages([
+      {
+        kind: 'cards',
+        wait_minutes: 0,
+        versions: [
+          { cards: [{ title: 'A' }] },
+          { cards: [{ title: 'B', image_upload_id: picture }] },
+        ],
+      },
+    ]);
+    expect(listAutomationFeatureParts(versioned).features).toContain('card_images');
+    // Not a PRO part: no plan switch, only Meta's test (the untested list).
+    expect(listAutomationProFeatures(versioned)).not.toContain('card_images');
+    // A text's picture is not a card picture.
+    expect(
+      listAutomationFeatureParts(
+        withMessages([{ kind: 'text', wait_minutes: 0, text: 'Hi', image_upload_id: picture }]),
+      ).features,
+    ).not.toContain('card_images');
+  });
+
   describe('message versions (feat-automation-messages AM4, AM7, M-D18)', () => {
     const withMessages = (messages: NonNullable<AutomationSteps['messages']>) =>
       completeFields({ steps: { ...completeFields().steps, messages } });
@@ -629,6 +706,46 @@ describe('automation validator (feat-instagram-dm-sending § 4.A)', () => {
         first,
         second,
       ]);
+    });
+  });
+
+  describe('the hello wait (feat-automation-messages AM6, M-D10)', () => {
+    const helloWith = (wait: unknown) => ({
+      on: true,
+      versions: [{ text: 'Hi {name}!', buttons: [{ title: 'Send it', action: 'next' }] }],
+      wait,
+    });
+
+    it.each(['now', 'human', 'slow'])('keeps `steps.hello.wait: %s` on save', (wait) => {
+      const changes = validateCreateAutomation({
+        name: 'Guide',
+        channel_account_id: CHANNEL_ACCOUNT_ID,
+        trigger_type: 'comment',
+        steps: { hello: helloWith(wait) },
+      });
+      expect(changes.steps?.hello?.wait).toBe(wait);
+    });
+
+    it('refuses a wait outside the list with a 400', () => {
+      expect(() =>
+        validateCreateAutomation({
+          name: 'Guide',
+          channel_account_id: CHANNEL_ACCOUNT_ID,
+          trigger_type: 'comment',
+          steps: { hello: helloWith('later') },
+        }),
+      ).toThrow(ValidationError);
+    });
+
+    it('a hello with a wait, or with none, passes the go-live content checks (K4)', () => {
+      const slow = completeFields({
+        steps: {
+          ...completeFields().steps,
+          hello: { ...completeFields().steps.hello!, wait: 'slow' },
+        },
+      });
+      expect(problemsOf(slow)).toEqual([]);
+      expect(problemsOf(completeFields())).toEqual([]);
     });
   });
 
@@ -886,5 +1003,100 @@ describe('any ad (feat-automation-triggers AT8)', () => {
     expect(
       problemsOf(completeFields({ trigger_type: 'ad_message', ad_id: null, keywords: [] })),
     ).not.toContain('ad_id: missing');
+  });
+});
+
+describe('Live scopes and the Live timing rule (feat-automation-messages AM9, AM10, M-D24)', () => {
+  const createLive = (changes: Record<string, unknown> = {}) =>
+    mergeAutomationForCreate({
+      changes: {
+        name: 'Live',
+        trigger_type: 'live_comment',
+        channel_account_id: CHANNEL_ACCOUNT_ID,
+        ...changes,
+      } as Parameters<typeof mergeAutomationForCreate>[0]['changes'],
+      isReplyLikePersonDefault: false,
+    });
+
+  it('a Live comment created without a scope (or with `any`) gets any_live; next_live is kept; other ways keep `any`', () => {
+    expect(createLive().target_scope).toBe('any_live');
+    expect(createLive({ target_scope: 'any' }).target_scope).toBe('any_live');
+    expect(createLive({ target_scope: 'next_live' }).target_scope).toBe('next_live');
+    expect(
+      mergeAutomationForCreate({
+        changes: { name: 'Guide', trigger_type: 'comment', channel_account_id: CHANNEL_ACCOUNT_ID },
+        isReplyLikePersonDefault: false,
+      }).target_scope,
+    ).toBe('any');
+  });
+
+  it("an edit reads a stored Live comment's `any` as any_live, and a move off a Live comment reads any_live as `any`", () => {
+    const storedLive = completeFields({ trigger_type: 'live_comment', target_scope: 'any' });
+    expect(mergeAutomationForUpdate({ stored: storedLive, changes: {} }).target_scope).toBe(
+      'any_live',
+    );
+    const anyLive = completeFields({ trigger_type: 'live_comment', target_scope: 'any_live' });
+    expect(
+      mergeAutomationForUpdate({ stored: anyLive, changes: { trigger_type: 'comment' } })
+        .target_scope,
+    ).toBe('any');
+    expect(
+      mergeAutomationForUpdate({ stored: anyLive, changes: { target_scope: 'next_live' } })
+        .target_scope,
+    ).toBe('next_live');
+  });
+
+  it('go-live allows any_live and next_live on a Live comment only', () => {
+    for (const targetScope of ['any_live', 'next_live'] as const) {
+      expect(
+        problemsOf(completeFields({ trigger_type: 'live_comment', target_scope: targetScope })),
+      ).toEqual([]);
+      expect(problemsOf(completeFields({ target_scope: targetScope }))).toContain(
+        'target_scope: target_scope_not_allowed',
+      );
+    }
+  });
+
+  it('refuses live_wait_not_allowed when a Live comment hello waits', () => {
+    const helloWith = (wait: string | undefined) =>
+      completeFields({
+        trigger_type: 'live_comment',
+        target_scope: 'any_live',
+        steps: {
+          hello: {
+            on: true,
+            ...(wait === undefined ? {} : { wait }),
+            versions: [{ text: 'Hi {name}!', buttons: [{ title: 'Send it', action: 'next' }] }],
+          } as AutomationSteps['hello'],
+          messages: [{ kind: 'text', wait_minutes: 5, text: 'Here is your guide' }],
+        },
+      });
+    expect(problemsOf(helloWith('human'))).toContain('steps.hello.wait: live_wait_not_allowed');
+    expect(problemsOf(helloWith('now'))).not.toContain('steps.hello.wait: live_wait_not_allowed');
+    expect(problemsOf(helloWith(undefined))).toEqual([]);
+  });
+
+  it('refuses live_wait_not_allowed when, with no hello or ask, the first message waits', () => {
+    const firstWaiting = (waitMinutes: number, steps: Partial<AutomationSteps> = {}) =>
+      completeFields({
+        trigger_type: 'live_comment',
+        target_scope: 'any_live',
+        steps: { messages: [{ kind: 'text', wait_minutes: waitMinutes, text: 'Hi' }], ...steps },
+      });
+    expect(problemsOf(firstWaiting(5))).toContain(
+      'steps.messages.0.wait_minutes: live_wait_not_allowed',
+    );
+    expect(problemsOf(firstWaiting(0))).toEqual([]);
+    expect(
+      problemsOf(firstWaiting(5, { email: { on: true, wordings: ['Your email?'] } })),
+    ).not.toContain('steps.messages.0.wait_minutes: live_wait_not_allowed');
+    // A post comment's first message may wait.
+    expect(
+      problemsOf(
+        completeFields({
+          steps: { messages: [{ kind: 'text', wait_minutes: 5, text: 'Hi' }] },
+        }),
+      ),
+    ).not.toContain('steps.messages.0.wait_minutes: live_wait_not_allowed');
   });
 });

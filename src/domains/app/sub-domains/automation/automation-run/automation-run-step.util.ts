@@ -1,11 +1,17 @@
 import type {
+  AutomationHelloStep,
   AutomationMessage,
   AutomationSteps,
 } from '@/domains/app/sub-domains/automation/automation-steps.dto.js';
 import {
+  AUTOMATION_HELLO_WAIT_DEFAULT,
+  AUTOMATION_HELLO_WAIT_HUMAN_MAX_SECONDS,
+  AUTOMATION_HELLO_WAIT_HUMAN_MIN_SECONDS,
+  AUTOMATION_HELLO_WAIT_SLOW_SECONDS,
   AUTOMATION_SHE_MESSAGED_FIRST_TRIGGER_TYPES,
   type AutomationTriggerType,
 } from '@/domains/app/sub-domains/automation/automation.constants.js';
+import { MILLISECONDS_PER_SECOND } from '@/shared/constants/ttl.constants.js';
 import { can } from '@/domains/billing/sub-domains/entitlement/entitlement-snapshot.util.js';
 import type { EntitlementSnapshot } from '@/domains/billing/sub-domains/entitlement/entitlement.types.js';
 import {
@@ -26,6 +32,34 @@ export type AutomationRandomSource = (maxExclusive: number) => number;
 export function helloStepOf(steps: AutomationSteps) {
   const hello = steps.hello;
   return hello?.on === true && hello.versions.length > 0 ? hello : null;
+}
+
+/**
+ * The hello's own wait in milliseconds (feat-automation-messages AM6, M-D10): `now` (or none) → 0;
+ * `human` → a random 30–90 s, whole seconds, from the engine's draw; `slow` → 5 min. The channel
+ * adds it to the answer delay, so the account's extra delay still applies on top.
+ */
+export function helloWaitMillisecondsOf({
+  hello,
+  drawInteger,
+}: {
+  hello: AutomationHelloStep;
+  drawInteger: AutomationRandomSource;
+}): number {
+  switch (hello.wait ?? AUTOMATION_HELLO_WAIT_DEFAULT) {
+    case 'now':
+      return 0;
+    case 'human':
+      return (
+        (AUTOMATION_HELLO_WAIT_HUMAN_MIN_SECONDS +
+          drawInteger(
+            AUTOMATION_HELLO_WAIT_HUMAN_MAX_SECONDS - AUTOMATION_HELLO_WAIT_HUMAN_MIN_SECONDS + 1,
+          )) *
+        MILLISECONDS_PER_SECOND
+      );
+    case 'slow':
+      return AUTOMATION_HELLO_WAIT_SLOW_SECONDS * MILLISECONDS_PER_SECOND;
+  }
 }
 
 /** The follow ask when it is on with at least one version (D31). */

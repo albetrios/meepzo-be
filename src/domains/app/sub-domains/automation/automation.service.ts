@@ -55,8 +55,11 @@ import {
   AUTOMATION_DEFAULT_SORT,
   AUTOMATION_DUPLICATE_NAME_SUFFIX,
   AUTOMATION_NAME_MAX_LENGTH,
+  AUTOMATION_NEXT_TARGET_SCOPES,
   AUTOMATION_STARTER_QUESTIONS_MAX_COUNT,
+  effectiveAutomationTargetScope,
   type AutomationSortField,
+  type AutomationTargetScope,
   type AutomationTriggerType,
 } from './automation.constants.js';
 import type {
@@ -212,7 +215,11 @@ function toWritableFields(row: AutomationRow): AutomationWritableFields {
     name: row.name,
     trigger_type: row.trigger_type as AutomationTriggerType,
     also_start_from: [...row.also_start_from] as AutomationWritableFields['also_start_from'],
-    target_scope: row.target_scope as AutomationWritableFields['target_scope'],
+    // A stored `any` on a Live comment reads as `any_live` (feat-automation-messages M-D24).
+    target_scope: effectiveAutomationTargetScope({
+      triggerType: row.trigger_type,
+      targetScope: row.target_scope as AutomationWritableFields['target_scope'],
+    }),
     target_instagram_media_id: row.target_instagram_media_id,
     target_instagram_story_id: row.target_instagram_story_id,
     target_starts_at: row.target_starts_at,
@@ -657,7 +664,7 @@ export class AutomationService {
         });
         const updatedByUserId =
           await this.organizationService.resolveUserInternalIdByPublicId(updatedByUserPublicId);
-        const isNext = merged.target_scope === 'next' && isActive;
+        const isNext = AUTOMATION_NEXT_TARGET_SCOPES.includes(merged.target_scope) && isActive;
         const row = await withRefCodeRace(() =>
           this.automationRepository.update({
             organizationId: organization.id,
@@ -884,7 +891,7 @@ export class AutomationService {
           change: {
             status: 'live',
             nextPost:
-              stored.target_scope === 'next' && stored.next_post_status === null
+              isNextTargetScope(stored) && stored.next_post_status === null
                 ? { targetStartsAt: new Date() }
                 : undefined,
           },
@@ -1164,7 +1171,7 @@ export class AutomationService {
         fields.name = `${source.name.slice(0, suffixRoom)}${AUTOMATION_DUPLICATE_NAME_SUFFIX}`;
         // The new lines, when sent, replace the copied ones (AL9, L-D9).
         if (publicReplyTexts !== undefined) fields.public_reply_texts = publicReplyTexts;
-        if (fields.target_scope === 'next') {
+        if (AUTOMATION_NEXT_TARGET_SCOPES.includes(fields.target_scope)) {
           fields.target_starts_at = null;
           fields.target_ends_at = null;
           fields.target_instagram_media_id = null;
@@ -1943,8 +1950,9 @@ export class AutomationService {
     stored: AutomationRow;
     merged: AutomationWritableFields;
   }): AutomationWritableFields {
-    if (merged.target_scope !== 'next') return merged;
-    const isStillNext = stored.target_scope === 'next';
+    if (!AUTOMATION_NEXT_TARGET_SCOPES.includes(merged.target_scope)) return merged;
+    // The same scope (`next`, or `next_live` — AM9) keeps its go-live time and lock.
+    const isStillNext = isNextTargetScope(stored) && stored.target_scope === merged.target_scope;
     return {
       ...merged,
       target_starts_at: nextTargetStartsAt({ stored, isStillNext }),
@@ -2190,6 +2198,14 @@ export class AutomationService {
       open_backfill: openBackfill,
     });
   }
+}
+
+/**
+ * Whether a stored automation waits for (or is locked to) the next post or Live — `next` or
+ * `next_live` (AU20, feat-automation-messages AM9); a Live comment's stored `any` is not.
+ */
+function isNextTargetScope(row: AutomationRow): boolean {
+  return AUTOMATION_NEXT_TARGET_SCOPES.includes(row.target_scope as AutomationTargetScope);
 }
 
 /**

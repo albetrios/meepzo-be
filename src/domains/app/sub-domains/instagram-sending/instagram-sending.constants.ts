@@ -68,18 +68,19 @@ export const EXTRA_STOP_WORD_MAX_LENGTH = 50;
 
 /**
  * The features whose Meta test has not passed yet (P36, K12) — `feature_not_offered` until they
- * leave this list. Empty since feat-automation-triggers (T-D24): mark as seen passed the owner's
- * Meta test and left it; the list stays for the next untested feature.
+ * leave this list. Mark as seen passed the owner's Meta test and left it (feat-automation-triggers
+ * T-D24); card pictures (`card_images` — Meta's generic template `image_url`, a presigned GET made
+ * at send time) wait for the owner's real send (feat-automation-messages M-D11, M-D22).
  */
-export const APP_UNTESTED_META_FEATURES: readonly ChannelFeature[] = [];
+export const APP_UNTESTED_META_FEATURES: readonly ChannelFeature[] = ['card_images'];
 
 /**
- * The ways to start an automation whose Meta test has not passed yet (P36): a Live comment and a
- * mention (feat-instagram-engage E-D11 — Meta's `mentions` payload, owner test EO1). Go-live refuses
- * them (4.A AU4). A story repost, an ad comment and the 7-day ad window left the list with
- * feat-automation-triggers (T-D24).
+ * The ways to start an automation whose Meta test has not passed yet (P36): a mention
+ * (feat-instagram-engage E-D11 — Meta's `mentions` payload, owner test EO1). Go-live refuses it
+ * (4.A AU4). A story repost, an ad comment and the 7-day ad window left the list with
+ * feat-automation-triggers (T-D24); a Live comment with feat-automation-messages (AM9).
  */
-export const APP_UNTESTED_META_TRIGGER_TYPES: readonly string[] = ['live_comment', 'mention'];
+export const APP_UNTESTED_META_TRIGGER_TYPES: readonly string[] = ['mention'];
 
 /**
  * The message kinds whose Meta test on Unified Login has not passed yet (P36). Empty since

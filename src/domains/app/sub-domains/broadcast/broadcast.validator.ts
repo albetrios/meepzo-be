@@ -3,6 +3,7 @@ import { splitRecordIds } from '@/shared/utils/validation/record-fields.util.js'
 import {
   assertNoContentProblems,
   listAutomationMessageProblems,
+  listNoReplyFirstProblems,
 } from '@/domains/app/sub-domains/automation/automation.validator.js';
 import {
   type BroadcastMessages,
@@ -42,7 +43,10 @@ export function validateListBroadcastsQuery(data: unknown): BroadcastListQuery {
 
 /**
  * Each message's own content checks (BC8 — the automation's, reused: kinds, lengths, links, counts,
- * waits), each item's `field` its body path (`body.messages.0.text`).
+ * waits, and each version's own checks with `count` and `versions_and_body` —
+ * feat-automation-messages AM8), each item's `field` its body path (`body.messages.0.text`,
+ * `body.messages.0.versions.1.text`); message 1 cannot carry `condition: no_reply`
+ * (`messages.0.condition` · `no_reply_first`, AM5).
  *
  * @remarks
  * Failure modes: `ValidationError` (`errors:automationContentInvalid`, `400`) when any message has a
@@ -50,11 +54,12 @@ export function validateListBroadcastsQuery(data: unknown): BroadcastListQuery {
  */
 export function assertBroadcastMessagesValid(messages: BroadcastMessages | undefined): void {
   if (messages === undefined) return;
-  assertNoContentProblems(
-    messages.flatMap((message, index) =>
+  assertNoContentProblems([
+    ...messages.flatMap((message, index) =>
       listAutomationMessageProblems({ message, path: `messages.${index}` }),
     ),
-  );
+    ...listNoReplyFirstProblems({ messages, path: 'messages' }),
+  ]);
 }
 
 /**

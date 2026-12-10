@@ -127,6 +127,49 @@ export function isInstagramOpeningDirectMessage({
   return messageType === 'opening_message' || channel === 'private_reply';
 }
 
+/** The list-message steps whose text may carry a picture (a run's message list, a broadcast's). */
+const TEXT_PICTURE_STEPS: readonly ChannelMessageStep[] = ['messages', 'broadcast'];
+
+/**
+ * The picture a text message sends as its own `image` row just before it (feat-automation-messages
+ * AS8, M-D20 — F2): a list or broadcast `text` whose drawn version carries `image_upload_id` (the
+ * caller's `content.uploadPublicIds`, AU35) and goes as a plain DM; `null` otherwise.
+ *
+ * @remarks
+ * Pure. A text that answers her comment (`private_reply`) gets no picture row: Meta takes one
+ * private reply per comment, and the text is the answer.
+ */
+export function textPictureUploadIdOf({
+  step,
+  messageKind,
+  uploadPublicIds,
+  channel,
+}: {
+  step: ChannelMessageStep;
+  messageKind: string;
+  uploadPublicIds: readonly string[];
+  channel: InstagramOutgoingMessageChannel | null;
+}): string | null {
+  if (!TEXT_PICTURE_STEPS.includes(step) || messageKind !== 'text' || channel !== 'direct') {
+    return null;
+  }
+  return uploadPublicIds[0] ?? null;
+}
+
+/**
+ * Whether a row may be a text's picture row (AS8): an `image` of a list or broadcast message — the
+ * repository then checks for its `text` beside it (same run or recipient and message number).
+ */
+export function isTextPictureCandidate({
+  messageType,
+  messageKind,
+}: {
+  messageType: string;
+  messageKind: string;
+}): boolean {
+  return messageKind === 'image' && (messageType === 'message' || messageType === 'broadcast');
+}
+
 /** The step a message type was saved for — the result goes back to the engine by step (AU35). */
 export function instagramOutgoingMessageStepOf(
   messageType: InstagramOutgoingMessageType,

@@ -1,7 +1,11 @@
 import i18next from 'i18next';
-import type { AutomationMessage } from '@/domains/app/sub-domains/automation/automation-steps.dto.js';
+import type {
+  AutomationMessage,
+  AutomationSteps,
+} from '@/domains/app/sub-domains/automation/automation-steps.dto.js';
 import { messageVersionOf } from '@/domains/app/sub-domains/automation/automation-message-version.util.js';
 import { env } from '@/shared/config/env.config.js';
+import { logger } from '@/shared/utils/infrastructure/logger.util.js';
 import {
   type OrganizationPrincipalDatabaseScope,
   withAppDatabaseContext,
@@ -22,7 +26,11 @@ import { buildBroadcastButtonPayload } from '@/domains/app/sub-domains/broadcast
 import { BroadcastRecipientRepository } from '@/domains/app/sub-domains/broadcast/broadcast-recipient/broadcast-recipient.repository.js';
 import { InstagramAccountRepository } from '@/domains/app/sub-domains/instagram-account/instagram-account.repository.js';
 import { InstagramMediaRepository } from '@/domains/app/sub-domains/instagram-account/instagram-media/instagram-media.repository.js';
-import { composeInstagramMessage } from './instagram-outgoing-message/instagram-outgoing-message-compose.util.js';
+import type { InstagramAttachmentFilePort } from './instagram-attachment/instagram-attachment.types.js';
+import {
+  composeInstagramMessage,
+  isSkippedAsReplied,
+} from './instagram-outgoing-message/instagram-outgoing-message-compose.util.js';
 import { fingerprintInstagramPayload } from './instagram-outgoing-message/instagram-outgoing-message.util.js';
 import type { InstagramOutgoingMessageRow } from './instagram-outgoing-message/instagram-outgoing-message.repository.js';
 import type { InstagramOutgoingMessageReason } from './instagram-outgoing-message/instagram-outgoing-message.constants.js';
@@ -134,6 +142,12 @@ async function readSendingAccountUsername({
   return instagramAccount?.username ?? null;
 }
 
+/** No card picture links — a message without card pictures. */
+const NO_CARD_IMAGE_URLS: ReadonlyMap<string, string> = new Map();
+
+/** Without the upload domain's file read (a unit test) every file reads as not usable. */
+const NO_FILE_PORT: InstagramAttachmentFilePort = { findUsableMessageFile: async () => null };
+
 /** A composition that never goes, with its reason. */
 function skipOf(reason: InstagramOutgoingMessageReason): InstagramSendComposition {
   return { kind: 'skip', reason };
@@ -161,18 +175,84 @@ function isNewestPost({
  * @remarks
  * - **Algorithm:** one read unit — the automation (also deleted), the run (its comment and public
  *   id), her (name, Instagram id), the account's username, the account's newest post only for a
- *   `post` of `newest`; then {@link composeInstagramMessage}. The call sends it (an email or phone
+ *   `post` of `newest`; the card pictures' links (feat-automation-messages AS5, outside the unit —
+ *   the upload domain's own read); then {@link composeInstagramMessage}. The call sends it (an email or phone
  *   question is plain text — fix-meta-unified-login F2); a private reply's maybe-gone comment is
- *   checked ({@link callWithCommentCheck}).
+ *   checked ({@link callWithCommentCheck}). A `no_reply` list message she answered first is
+ *   skipped `replied` ({@link isSkippedAsReplied}, feat-automation-messages AS6) — at compose and
+ *   again inside the claim.
  * - **Failure modes:** a read error propagates (the core retries it inside the send); the call
  *   throws Meta's error as is.
  * - **Side effects:** reads; the call's Meta requests.
  * - **Notes:** no text is ever stored (D53) — only Meta's message id comes back.
  */
+
 export class InstagramSendComposeService {
   constructor(
-    private readonly options: { translate?: ((key: string) => string) | undefined } = {},
+    private readonly options: {
+      translate?: ((key: string) => string) | undefined;
+      /**
+       * The upload domain's usable-file read (`UploadService.findUsableMessageFile`) — the card
+       * pictures' presigned GET links (feat-automation-messages AS5, M-D22); absent in a unit test,
+       * where every card goes without its picture.
+       */
+      filePort?: InstagramAttachmentFilePort | undefined;
+    } = {},
   ) {}
+
+  /**
+   * The links of the card pictures the row's version sends (feat-automation-messages AS5, M-D22):
+   * each card's `image_upload_id` read through the upload domain's usable-file read — its 15-minute
+   * presigned GET, made now, at send time. An upload that is no longer usable (deleted since
+   * go-live, not confirmed, another organization's or purpose) or is not an image is left out with
+   * a warning, so its card goes without the picture and its other fields still go.
+   *
+   * @remarks
+   * Algorithm: only a `message` / `broadcast` row whose version is `cards`; each distinct upload
+   * read once. Failure modes: a read or presign error propagates (as the other compose reads).
+   * Side effects: reads; a warning log per unusable picture.
+   */
+  private async readCardImageUrls({
+    scope,
+    message,
+    steps,
+  }: {
+    scope: OrganizationPrincipalDatabaseScope;
+    message: InstagramOutgoingMessageRow;
+    steps: AutomationSteps;
+  }): Promise<ReadonlyMap<string, string>> {
+    if (message.message_type !== 'message' && message.message_type !== 'broadcast') {
+      return NO_CARD_IMAGE_URLS;
+    }
+    const listMessage = steps.messages?.[(message.message_number ?? 1) - 1];
+    const version =
+      listMessage === undefined
+        ? null
+        : messageVersionOf({ message: listMessage, versionNumber: message.version_number ?? 1 });
+    if (version?.kind !== 'cards') return NO_CARD_IMAGE_URLS;
+    const uploadPublicIds = [
+      ...new Set(version.cards.flatMap((card) => card.image_upload_id ?? [])),
+    ];
+    if (uploadPublicIds.length === 0) return NO_CARD_IMAGE_URLS;
+    const filePort = this.options.filePort ?? NO_FILE_PORT;
+    const links = new Map<string, string>();
+    for (const uploadPublicId of uploadPublicIds) {
+      const file = await filePort.findUsableMessageFile({ scope, uploadPublicId });
+      if (file?.content_type.startsWith('image/') === true) {
+        links.set(uploadPublicId, file.download_url);
+        continue;
+      }
+      logger.warn(
+        {
+          event: 'instagram_send.card_image_unusable',
+          outgoing_message_public_id: message.public_id,
+          upload_public_id: uploadPublicId,
+        },
+        'A card picture is no longer usable: the card is sent without it',
+      );
+    }
+    return links;
+  }
 
   /**
    * One run DM's composition (see the class).
@@ -238,6 +318,21 @@ export class InstagramSendComposeService {
       if (contact.instagram_user_id === null) return skipOf('contact_deleted');
       recipient = { id: contact.instagram_user_id };
     }
+    // AS6: a `no_reply` list message she answered first is skipped — the run moves on (AS7).
+    if (
+      isSkippedAsReplied({
+        message,
+        steps: automation.steps,
+        lastDirectMessageReceivedAt: contact.last_direct_message_received_at,
+      })
+    ) {
+      return skipOf('replied');
+    }
+    const cardImageUrls = await this.readCardImageUrls({
+      scope,
+      message,
+      steps: automation.steps,
+    });
     const composed = composeInstagramMessage({
       message,
       steps: automation.steps,
@@ -250,6 +345,7 @@ export class InstagramSendComposeService {
       }),
       newestMediaId: read.newestMediaId,
       translate: this.options.translate ?? translateDefault,
+      cardImageUrls,
     });
     if (composed.kind === 'skip') return skipOf(composed.reason);
     const key = { organizationId: message.organization_id };
@@ -271,7 +367,15 @@ export class InstagramSendComposeService {
           ...key,
           contactId: message.contact_id,
         });
-        return contactNow === null ? 'contact_deleted' : null;
+        if (contactNow === null) return 'contact_deleted';
+        // AS6: her DM or tap may have come since compose.
+        return isSkippedAsReplied({
+          message,
+          steps: automationNow.steps,
+          lastDirectMessageReceivedAt: contactNow.last_direct_message_received_at,
+        })
+          ? 'replied'
+          : null;
       },
     });
   }
@@ -287,7 +391,8 @@ export class InstagramSendComposeService {
    * newest post for a `post` of `newest` — then {@link composeInstagramMessage}. Failure modes: a
    * read error propagates; the call throws Meta's error as is. Side effects: reads; the call's Meta
    * request. Notes: a broadcast or message gone → `skipped` · `cancelled_by_owner`; she erased →
-   * `contact_deleted`.
+   * `contact_deleted`; a `no_reply` message she answered first → `replied` (feat-automation-messages
+   * AS6), at compose and again inside the claim.
    */
   async composeBroadcastMessage({
     scope,
@@ -330,6 +435,21 @@ export class InstagramSendComposeService {
     const { broadcast, contact } = read;
     if (broadcast === null) return skipOf('cancelled_by_owner');
     if (!contact?.instagram_user_id) return skipOf('contact_deleted');
+    // AS6: a `no_reply` broadcast message she answered first is skipped — the broadcast moves on (AS7).
+    if (
+      isSkippedAsReplied({
+        message,
+        steps: { messages: broadcast.messages },
+        lastDirectMessageReceivedAt: contact.last_direct_message_received_at,
+      })
+    ) {
+      return skipOf('replied');
+    }
+    const cardImageUrls = await this.readCardImageUrls({
+      scope,
+      message,
+      steps: { messages: broadcast.messages },
+    });
     const composed = composeInstagramMessage({
       message,
       steps: { messages: broadcast.messages },
@@ -341,6 +461,7 @@ export class InstagramSendComposeService {
       }),
       newestMediaId: read.newestMediaId,
       translate: this.options.translate ?? translateDefault,
+      cardImageUrls,
     });
     if (composed.kind === 'skip') return skipOf(composed.reason);
     const key = { organizationId: message.organization_id };
@@ -360,7 +481,15 @@ export class InstagramSendComposeService {
           ...key,
           contactId: message.contact_id,
         });
-        return contactNow?.instagram_user_id ? null : 'contact_deleted';
+        if (!contactNow?.instagram_user_id) return 'contact_deleted';
+        // AS6: her DM or tap may have come since compose.
+        return isSkippedAsReplied({
+          message,
+          steps: { messages: broadcastNow.messages },
+          lastDirectMessageReceivedAt: contactNow.last_direct_message_received_at,
+        })
+          ? 'replied'
+          : null;
       },
     });
   }

@@ -59,12 +59,12 @@ All rows: [`plans/decisions.md`](plans/decisions.md).
 | --- | --- | --- | --- | --- | --- | --- | --- |
 | R1 | Schema — `app.automations` target-scope checks (`any_live`, `next_live`) + backfill `live_comment` → `any_live` (deleted rows too); `app.instagram_outgoing_messages` reason `replied` — spec [`routes-final.md`](plans/routes-final.md) AMC1, ASC1 | table | — | `/be-build-requirement` (CHANGE table) | A-4, A-7 (data part) | Claude | done |
 | R2 | Message versions in automations — DTO (`versions`), per-version checks (`steps.messages.<n>.versions.<v>`), `versions_and_body`, pro features, uploads per version, run draw (`pickVersions`), compose picks `versions[version_number-1]` — AMC3–AMC6, AMC8, ASC2 | sub-domain | R1 | `/be-build-requirement` | A-1, A-3, A-8 | Claude | done |
-| R3 | Text picture row (F2) — the port saves an `image` row for a text version's picture — ASC6 | flow | R2 | `/be-build-requirement` | A-9 | Claude | todo |
-| R4 | No reply — `condition: no_reply`, `no_reply_first`, compose skip + claim check, `replied` moves the run on — AMC4, ASC4, ASC5 | sub-domain | R2 | `/be-build-requirement` | A-4 | Claude | todo |
-| R5 | Hello wait — `steps.hello.wait`, `not_before` on the hello row — AMC9 | sub-domain | R2 | `/be-build-requirement` | A-5 | Claude | todo |
-| R6 | Card pictures — compose `image_url` from the presigned GET, warn and send without on an unusable upload, `card_images` untested — AMC2, ASC3 | flow | R2 | `/be-build-requirement` | A-6 | Claude | todo |
-| R7 | Live scopes — constants, matcher, `next_live` lock (`linkNextPost`), `live_wait_not_allowed`, `live_comment` off the untested list — AMC1, AMC2, AMC4, AMC10 | sub-domain | R1 | `/be-build-requirement` | A-7 | Claude | todo |
-| R8 | Broadcast versions + `replied` in broadcasts — per-recipient draw (`broadcast-recipient.service.ts`, Developer B told first, draft shown to the user), result save moves on — ASC7, ASC8 | sub-domain | R2, R4 | `/be-build-requirement` | A-2 | Claude | todo |
+| R3 | Text picture row (F2) — the port saves an `image` row for a text version's picture — ASC6 | flow | R2 | `/be-build-requirement` | A-9 | Claude | done |
+| R4 | No reply — `condition: no_reply`, `no_reply_first`, compose skip + claim check, `replied` moves the run on — AMC4, ASC4, ASC5 | sub-domain | R2 | `/be-build-requirement` | A-4 | Claude | done |
+| R5 | Hello wait — `steps.hello.wait`, `not_before` on the hello row — AMC9 | sub-domain | R2 | `/be-build-requirement` | A-5 | Claude | done |
+| R6 | Card pictures — compose `image_url` from the presigned GET, warn and send without on an unusable upload, `card_images` untested — AMC2, ASC3 | flow | R2 | `/be-build-requirement` | A-6 | Claude | done |
+| R7 | Live scopes — constants, matcher, `next_live` lock (`linkNextPost`), `live_wait_not_allowed`, `live_comment` off the untested list — AMC1, AMC2, AMC4, AMC10 | sub-domain | R1 | `/be-build-requirement` | A-7 | Claude | done |
+| R8 | Broadcast versions + `replied` in broadcasts — per-recipient draw (`broadcast-recipient.service.ts`, Developer B told first, draft shown to the user), result save moves on — ASC7, ASC8 | sub-domain | R2, R4 | `/be-build-requirement` | A-2 | Claude | done |
 | R9 | Docs and copy — route text, OpenAPI (`en`, `es`), locales, `docs/routes.txt`, overviews, seeds | flow | R2–R8 | `/be-routes-sync` + be-change-completeness-guard | A-10 | Claude | todo |
 | R10 | Acceptance and Close — `plans/acceptance.md`, the Close gates, the frontend route map, the test report | flow | R1–R9 | be-kickoff-iteration › Close | A-1–A-10 | Claude | todo |
 

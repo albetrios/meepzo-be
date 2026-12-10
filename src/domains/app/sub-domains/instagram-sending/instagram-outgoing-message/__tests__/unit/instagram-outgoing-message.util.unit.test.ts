@@ -6,6 +6,8 @@ import {
   drawInstagramExtraDelayMilliseconds,
   instagramOutgoingMessageStepOf,
   isInstagramChatWindowOpen,
+  isTextPictureCandidate,
+  textPictureUploadIdOf,
 } from '@/domains/app/sub-domains/instagram-sending/instagram-outgoing-message/instagram-outgoing-message.util.js';
 import type { ChannelMessageStep } from '@/domains/app/app.channel-ports.js';
 
@@ -133,5 +135,49 @@ describe('drawInstagramExtraDelayMilliseconds (PRO, plan §30.12 rule 2)', () =>
         secondRandom: 1,
       }),
     ).toBe(0);
+  });
+});
+
+/**
+ * A text's picture row (feat-automation-messages AS8, M-D20 — F2): which save adds one, and which
+ * settled row may be one.
+ */
+describe("a text's picture row (AS8)", () => {
+  const picture = 'upl_pictureaaaaaaaaaaaaaa';
+
+  it('adds one for a list or broadcast text with a picture that goes as a plain DM', () => {
+    for (const step of ['messages', 'broadcast'] as const) {
+      expect(
+        textPictureUploadIdOf({
+          step,
+          messageKind: 'text',
+          uploadPublicIds: [picture],
+          channel: 'direct',
+        }),
+      ).toBe(picture);
+    }
+  });
+
+  it('adds none for a text without a picture, another kind, another step, or a private reply', () => {
+    const base = {
+      step: 'messages' as const,
+      messageKind: 'text',
+      uploadPublicIds: [picture],
+      channel: 'direct' as const,
+    };
+    expect(textPictureUploadIdOf({ ...base, uploadPublicIds: [] })).toBeNull();
+    expect(textPictureUploadIdOf({ ...base, messageKind: 'image' })).toBeNull();
+    expect(textPictureUploadIdOf({ ...base, messageKind: 'cards' })).toBeNull();
+    expect(textPictureUploadIdOf({ ...base, step: 'hello' })).toBeNull();
+    expect(textPictureUploadIdOf({ ...base, channel: 'private_reply' })).toBeNull();
+  });
+
+  it('takes only an image of a list or broadcast message as a possible picture row', () => {
+    expect(isTextPictureCandidate({ messageType: 'message', messageKind: 'image' })).toBe(true);
+    expect(isTextPictureCandidate({ messageType: 'broadcast', messageKind: 'image' })).toBe(true);
+    expect(isTextPictureCandidate({ messageType: 'message', messageKind: 'text' })).toBe(false);
+    expect(isTextPictureCandidate({ messageType: 'opening_message', messageKind: 'image' })).toBe(
+      false,
+    );
   });
 });

@@ -24,7 +24,7 @@ describe('the capability list and the plan switches (CA11, P83, P103)', () => {
       .map((requirement) => requirement.planSwitch)
       .filter((planSwitch) => planSwitch !== null);
     expect(new Set(switches)).toEqual(new Set(PLAN_FEATURE_KEYS));
-    // `insights` is the one feature open on every plan, with no switch (feat-instagram-insights N-D1).
+    // `insights` (feat-instagram-insights N-D1) and `card_images` (M-D11) have no switch.
     const switchedFeatures = CHANNEL_FEATURE_KEYS.filter(
       (feature) => CHANNEL_FEATURES[feature].planSwitch !== null,
     );
@@ -46,6 +46,15 @@ describe('the capability list and the plan switches (CA11, P83, P103)', () => {
     for (const feature of APP_UNTESTED_META_FEATURES) {
       expect(CHANNEL_FEATURES[feature].isMetaTestRequired).toBe(true);
     }
+  });
+
+  it('keeps card pictures open on every plan and untested until the owner’s real send (M-D11)', () => {
+    expect(CHANNEL_FEATURES.card_images).toEqual({
+      permission: 'instagram_manage_messages',
+      planSwitch: null,
+      isMetaTestRequired: true,
+    });
+    expect(APP_UNTESTED_META_FEATURES).toContain('card_images');
   });
 });
 

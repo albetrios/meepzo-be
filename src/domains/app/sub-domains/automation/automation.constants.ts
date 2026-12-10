@@ -161,7 +161,36 @@ export const AUTOMATION_TARGET_SCOPES_BY_TRIGGER_TYPE: Readonly<
   // feat-automation-triggers AT5: stories published between two dates.
   story_reply: ['any', 'specific', 'between'],
   shared_post: ['any', 'specific'],
+  // feat-automation-messages AM9: every Live (the default) or the next Live, then locked to it.
+  live_comment: ['any_live', 'next_live'],
 };
+
+/**
+ * The scopes that wait for the next post or Live after go-live and then lock to it (AU20,
+ * feat-automation-messages AM9): `next` (a post) and `next_live` (a Live) — the same
+ * `next_post_status` lock (`chk_automations_live_next_post`).
+ */
+export const AUTOMATION_NEXT_TARGET_SCOPES: readonly AutomationTargetScope[] = [
+  'next',
+  'next_live',
+];
+
+/**
+ * The scope a way to start reads and writes for a stored or given one (feat-automation-messages
+ * AM9, M-D24): a `live_comment` reads `any` — the previous release's value, which the database
+ * still accepts for one release — as `any_live`, and a way to start other than `live_comment` reads
+ * `any_live` as `any`; every other scope is kept.
+ */
+export function effectiveAutomationTargetScope({
+  triggerType,
+  targetScope,
+}: {
+  triggerType: string;
+  targetScope: AutomationTargetScope;
+}): AutomationTargetScope {
+  if (triggerType === 'live_comment') return targetScope === 'any' ? 'any_live' : targetScope;
+  return targetScope === 'any_live' ? 'any' : targetScope;
+}
 
 /**
  * Every value of `app.automations.next_post_status` (AU20, P12): `waiting` for the first post
@@ -236,6 +265,16 @@ export const AUTOMATION_MESSAGE_KINDS = [
 
 /** One value of {@link AUTOMATION_MESSAGE_KINDS}. */
 export type AutomationMessageKind = (typeof AUTOMATION_MESSAGE_KINDS)[number];
+
+/**
+ * When a list message goes (feat-automation-messages AM5, M-D9): `always`, or `no_reply` — only
+ * when she has not replied (a DM, story reply or tap) since the previous message; else it is
+ * skipped `replied` and the run moves on. Absent = `always`.
+ */
+export const AUTOMATION_MESSAGE_CONDITIONS = ['always', 'no_reply'] as const;
+
+/** One value of {@link AUTOMATION_MESSAGE_CONDITIONS}. */
+export type AutomationMessageCondition = (typeof AUTOMATION_MESSAGE_CONDITIONS)[number];
 
 /** The longest automation name (`varchar(255)`, go-live check 1). */
 export const AUTOMATION_NAME_MAX_LENGTH = RECORD_SHORT_TEXT_MAX_LENGTH;
@@ -318,6 +357,27 @@ export const AUTOMATION_MESSAGES_MAX_COUNT = 10;
 
 /** The longest wait before a message, in minutes (`MESSAGE_WAIT_MAX_HOURS` 23 × 60). */
 export const AUTOMATION_MESSAGE_WAIT_MAX_MINUTES = 1380;
+
+/**
+ * Every value of `steps.hello.wait` (feat-automation-messages AM6, M-D10): `now` — no wait of its
+ * own; `human` — a random 30–90 s; `slow` — 5 min. The account's extra delay still applies on top.
+ */
+export const AUTOMATION_HELLO_WAITS = ['now', 'human', 'slow'] as const;
+
+/** One value of {@link AUTOMATION_HELLO_WAITS}. */
+export type AutomationHelloWait = (typeof AUTOMATION_HELLO_WAITS)[number];
+
+/** The hello wait of a hello that names none (AM6, K4 — as before this iteration). */
+export const AUTOMATION_HELLO_WAIT_DEFAULT: AutomationHelloWait = 'now';
+
+/** The shortest `human` hello wait, in seconds (M-D10). */
+export const AUTOMATION_HELLO_WAIT_HUMAN_MIN_SECONDS = 30;
+
+/** The longest `human` hello wait, in seconds (M-D10). */
+export const AUTOMATION_HELLO_WAIT_HUMAN_MAX_SECONDS = 90;
+
+/** The `slow` hello wait, in seconds — 5 min (M-D10). */
+export const AUTOMATION_HELLO_WAIT_SLOW_SECONDS = 300;
 
 /** The most link buttons of a text message (`LINK_BUTTONS_MAX`). */
 export const AUTOMATION_LINK_BUTTONS_MAX_COUNT = 3;

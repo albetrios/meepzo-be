@@ -9,8 +9,8 @@ import { META_INSIGHTS_PERMISSION } from '@/domains/app/sub-domains/channel-conn
  * @remarks
  * Code constants (P4): a later channel adds its entry to {@link CHANNEL_CAPABILITIES} and nothing
  * else changes. Each feature of {@link CHANNEL_FEATURES} reads exactly one plan switch of billing's
- * `PLAN_FEATURE_KEYS` (P83), or none when it is open on every plan (`insights`, N-D1) — a unit test
- * pins that the sets agree; a new plan switch is a new billing migration (P103).
+ * `PLAN_FEATURE_KEYS` (P83), or none when it is open on every plan (`insights`, N-D1; `card_images`,
+ * M-D11) — a unit test pins that the sets agree; a new plan switch is a new billing migration (P103).
  */
 
 /** The features an automation, a broadcast or a setting may use (CA11) — one plan switch each (P83). */
@@ -28,6 +28,8 @@ export const CHANNEL_FEATURE_KEYS = [
   'mark_seen',
   // Meta's account, post and story numbers (feat-instagram-insights IN1) — open on every plan (N-D1).
   'insights',
+  // A card's picture (feat-automation-messages AM11, M-D11) — open on every plan, untested by Meta.
+  'card_images',
 ] as const;
 
 /** One value of {@link CHANNEL_FEATURE_KEYS}. */
@@ -148,6 +150,12 @@ export const CHANNEL_FEATURES: Readonly<Record<ChannelFeature, ChannelFeatureReq
     permission: META_INSIGHTS_PERMISSION,
     planSwitch: null,
     isMetaTestRequired: false,
+  },
+  // A card's picture: no plan switch, Meta's test first (`APP_UNTESTED_META_FEATURES`, M-D11).
+  card_images: {
+    permission: 'instagram_manage_messages',
+    planSwitch: null,
+    isMetaTestRequired: true,
   },
 };
 

@@ -115,6 +115,7 @@ import {
   followStepOf,
   helloHasNextButton,
   helloStepOf,
+  helloWaitMillisecondsOf,
   isSheMessagedFirst,
   messagesOf,
   organizationDayOf,
@@ -319,6 +320,8 @@ interface AutomationWaitingMessage {
   stepPath: string;
   uploadPublicIds?: readonly string[];
   notBefore?: Date | null;
+  /** The hello's own wait, added to the answer delay (feat-automation-messages AM6). */
+  waitMilliseconds?: number;
   answersEventId?: string | null;
 }
 
@@ -505,6 +508,7 @@ function commentMatchFieldsOf(input: AutomationCommentRunInput) {
     mediaPublishedAt: input.mediaPublishedAt ?? null,
     originalMediaId: input.originalMediaId ?? null,
     originalMediaPublishedAt: input.originalMediaPublishedAt ?? null,
+    commentedAt: input.event.occurredAt,
     text: input.text,
   };
 }
@@ -1449,6 +1453,44 @@ export class AutomationRunService {
 
   // ── Comments ─────────────────────────────────────────────────────────────────────────────
 
+  /**
+   * A Live comment locks the account's waiting `next_live` automations to its Live in this unit
+   * (feat-automation-messages AM9 — `linkNextPost`, the "next post" lock): each that went live at or
+   * before the comment. The candidates come back as the lock left them — a locked one on this Live,
+   * one the lock did not take (a race, or a comment before its go-live) dropped.
+   */
+  private async withNextLiveLock({
+    unit,
+    input,
+    candidates,
+  }: {
+    unit: AutomationRunEventUnit;
+    input: AutomationCommentRunInput;
+    candidates: AutomationRow[];
+  }): Promise<AutomationRow[]> {
+    const isWaitingNextLive = (candidate: AutomationRow) =>
+      candidate.trigger_type === 'live_comment' &&
+      candidate.target_scope === 'next_live' &&
+      candidate.next_post_status === 'waiting';
+    if (input.kind !== 'live_comment' || !candidates.some(isWaitingNextLive)) return candidates;
+    const linkedPublicIds = new Set(
+      await unit.automations.linkNextPost({
+        organizationId: unit.organizationId,
+        channelAccountPublicId: input.channelAccountPublicId,
+        instagramMediaId: input.mediaId,
+        publishedAt: input.event.occurredAt,
+        targetScope: 'next_live',
+      }),
+    );
+    return candidates.flatMap((candidate) => {
+      if (!isWaitingNextLive(candidate)) return [candidate];
+      if (!linkedPublicIds.has(candidate.public_id)) return [];
+      return [
+        { ...candidate, next_post_status: 'linked', target_instagram_media_id: input.mediaId },
+      ];
+    });
+  }
+
   /** A comment's own handling ({@link startCommentRun}). */
   private async handleComment({
     unit,
@@ -1464,10 +1506,14 @@ export class AutomationRunService {
       since,
     });
     if (existingLogs.length > 0) return handlingResult({ outcome: 'already_handled' });
-    const candidates = await unit.automations.listRunCandidates({
-      organizationId: unit.organizationId,
-      channelAccountId: unit.channelAccountId,
-      at: input.event.occurredAt,
+    const candidates = await this.withNextLiveLock({
+      unit,
+      input,
+      candidates: await unit.automations.listRunCandidates({
+        organizationId: unit.organizationId,
+        channelAccountId: unit.channelAccountId,
+        at: input.event.occurredAt,
+      }),
     });
     const { chosen, otherMatches } = chooseCommentAutomation({
       candidates,
@@ -2686,8 +2732,9 @@ export class AutomationRunService {
     const steps = automation.steps;
     const versions = run.version_numbers;
     switch (stage) {
-      case 'hello':
-        if (helloStepOf(steps) === null) return false;
+      case 'hello': {
+        const hello = helloStepOf(steps);
+        if (hello === null) return false;
         await this.saveBlockingMessage({
           unit,
           run,
@@ -2697,9 +2744,11 @@ export class AutomationRunService {
             step: 'hello',
             versionNumber: versions.hello ?? 1,
             stepPath: `steps.hello.versions.${(versions.hello ?? 1) - 1}`,
+            waitMilliseconds: helloWaitMillisecondsOf({ hello, drawInteger: this.drawInteger }),
           },
         });
         return true;
+      }
       case 'follow':
         // Meta is asked every run (fix-instagram-automation-test-run AR5, D5): the saved answer
         // can be stale, so it never skips the step.
@@ -2958,6 +3007,9 @@ export class AutomationRunService {
       answersEventId: message.answersEventId ?? null,
       scope: unit.scope,
       answerDelay: answerDelayOf(unit),
+      ...((message.waitMilliseconds ?? 0) > 0
+        ? { waitMilliseconds: message.waitMilliseconds }
+        : {}),
       isExtraDelayAllowed: can({ snapshot: unit.entitlement, key: 'extra_delay' }),
     });
   }
@@ -3198,6 +3250,10 @@ export class AutomationRunService {
       await this.applyFollowCheckResult({ unit, run, automation, result, reason });
       return;
     }
+    if (step === 'messages' && result === 'skipped' && reason === 'replied') {
+      await this.moveOnAfterReplied({ unit, run, automation });
+      return;
+    }
     if (result === 'failed' || result === 'skipped') {
       await this.endStepFailedOrSkipped({ unit, run, step, result, reason });
       return;
@@ -3278,6 +3334,30 @@ export class AutomationRunService {
     await this.updateCommentLog({ unit, run, changes: { follow_status: 'done' } });
     // The check sent her nothing: the next step goes at once (plan §30.2 step 13).
     await this.proceed({ unit: { ...unit, answerDelay: 'none' }, run, automation, from: 'email' });
+  }
+
+  /**
+   * A `no_reply` list message skipped `replied` (feat-automation-messages AS7): not a failure — the
+   * run counts that message (`last_message_number` + 1) and goes on to the next, or completes.
+   */
+  private async moveOnAfterReplied({
+    unit,
+    run,
+    automation,
+  }: {
+    unit: AutomationRunUnit;
+    run: AutomationRunRow;
+    automation: AutomationRow;
+  }): Promise<void> {
+    const moved =
+      (await unit.runs.update({
+        ...runKeyOf({ organizationId: unit.organizationId, run }),
+        changes: {
+          last_message_number: (run.last_message_number ?? 0) + 1,
+          last_step_at: unit.now,
+        },
+      })) ?? run;
+    await this.proceed({ unit, run: moved, automation, from: 'messages' });
   }
 
   /** A blocking step `failed` (the run fails) or `skipped` (cancelled with its reason, else failed). */

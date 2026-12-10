@@ -1,8 +1,8 @@
 # Trial progress — change-billing-and-team-2026-12-09-uajd
 
-Updated 00:53:39 IST · Branch `feat/billing-and-team` (from `feat/flowdm-no-limits (B1, frozen)`) · Live page: the "B4 iteration progress" artifact.
+Updated 08:13:51 IST · Branch `feat/billing-and-team` (from `feat/flowdm-no-limits (B1, frozen)`) · Live page: the "B4 iteration progress" artifact.
 
-**Now:** step 20 — Step 20: all rows shown to you for review (AS-BUILT.md). Waiting for your OK before the reports, done and freeze.  
+**Now:** step 24 — Frozen. Waiting for your yes on the final local commit (step 23), the push (step 24) and the lane clean-up (step 26).  
 **Next:** After R5: Close (steps 15–22).
 
 ## Flow
@@ -28,11 +28,11 @@ Updated 00:53:39 IST · Branch `feat/billing-and-team` (from `feat/flowdm-no-lim
 | 17 | End | Static checks (ci:quality steps) | done | 23:00:31 | 23:02:16 | 33 ci:quality steps run in 70 s; 2 failed on the be-api-contract-guard skills-lock hash (my 422 edit) → pnpm agent-os:lock, both green on rerun; 4 skipped: property + contract (picked per row instead), 2 dependency audits (no dependency change; network, rule 4) |
 | 18 | End | RLS role tests + SonarQube | done | 23:02:16 | 23:13:14 | RLS app-role: 68 files (auth 28, tenancy 27, user 13), 674 tests passed in 9.5 min; billing's own 30 run as the app role in step 19 (the selector picked none for it). SonarQube: clean, 0 issues / 0 hotspots |
 | 19 | End | /be-pre-merge-review + fixes | done | 23:13:14 | 00:53:39 | 5 reviewers: 4 majors fixed (RV-1, RV-2, RV-5, RV-8), 4 minors fixed, 2 accepted, rest deferred F10–F16; fix tests 262/263 + 292/292 (one policy test fixed); verifier PASS; commits d4a73d3 + e033170 |
-| 20 | End | All rows shown for review (AS-BUILT.md) | current | 00:53:39 |  | showing all rows (AS-BUILT.md) — waiting for your review |
-| 21 | End | Reports → acceptance → done | waiting |  |  |  |
-| 22 | End | Freeze | waiting |  |  |  |
-| 23 | End | Final commit (local) | waiting |  |  |  |
-| 24 | End | Push | waiting |  |  | asks you first |
+| 20 | End | All rows shown for review (AS-BUILT.md) | done | 00:53:39 | 07:50:29 | you approved the rows (Rows OK, continue) |
+| 21 | End | Reports → acceptance → done | done | 07:50:29 | 07:51:35 | test report + § 7 Trial results; selection-log row (option A, 2,660 file runs); acceptance cites the review fixes; status done |
+| 22 | End | Freeze | done | 07:51:35 | 07:51:59 | frozen; iteration:freeze-check --base 7af0736 passes |
+| 23 | End | Final commit (local) | done | 07:51:59 | 08:13:51 | final local commit (your yes) |
+| 24 | End | Push | current | 08:13:51 |  | push feat/billing-and-team (your yes); pre-push gate first |
 | 25 | End | You open the PR · CI result | waiting |  |  |  |
 | 26 | End | Clean up lanes | waiting |  |  |  |
 | 27 | End | Compare with past test times | waiting |  |  |  |
@@ -81,6 +81,15 @@ Updated 00:53:39 IST · Branch `feat/billing-and-team` (from `feat/flowdm-no-lim
 
 ## Log (newest first)
 
+- 08:13:51 — Step 24 current: Push — push feat/billing-and-team (your yes); pre-push gate first
+- 08:13:51 — Step 23 done: Final commit (local) — final local commit (your yes)
+- 07:51:59 — Step 21: test report § 7 Trial results written; selection-log row says option A (2,660 file runs, ≈305 test min). Status done → frozen; freeze check passes.
+- 07:51:59 — Step 23 current: Final commit (local) — asking you: final commit (local)
+- 07:51:59 — Step 22 done: Freeze — frozen; iteration:freeze-check --base 7af0736 passes
+- 07:51:35 — Step 22 current: Freeze — freeze check → frozen
+- 07:51:35 — Step 21 done: Reports → acceptance → done — test report + § 7 Trial results; selection-log row (option A, 2,660 file runs); acceptance cites the review fixes; status done
+- 07:50:29 — Step 21 current: Reports → acceptance → done — test report + trial results + selection log row + acceptance → done
+- 07:50:29 — Step 20 done: All rows shown for review (AS-BUILT.md) — you approved the rows (Rows OK, continue)
 - 00:53:39 — Step 20 current: All rows shown for review (AS-BUILT.md) — showing all rows (AS-BUILT.md) — waiting for your review
 - 00:53:39 — Step 19 done: /be-pre-merge-review + fixes — 5 reviewers: 4 majors fixed (RV-1, RV-2, RV-5, RV-8), 4 minors fixed, 2 accepted, rest deferred F10–F16; fix tests 262/263 + 292/292 (one policy test fixed); verifier PASS; commits d4a73d3 + e033170
 - 00:32:38 — Round-2 fix tests all green: 292/292 files (45 test min). Review fixes committed locally: d4a73d3 (24/24 pre-commit steps). Verifier started.

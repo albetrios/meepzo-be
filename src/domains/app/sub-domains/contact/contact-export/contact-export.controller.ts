@@ -13,7 +13,7 @@ import {
 } from '@/shared/utils/infrastructure/audit-request-context.util.js';
 import { CONTACT_EXPORT_AUDIT_RESOURCE_TYPE } from './contact-export.constants.js';
 import type { ContactExportService } from './contact-export.service.js';
-import type { ContactExportCaller } from './contact-export.types.js';
+import type { ContactExportCaller, ContactExportCreateInput } from './contact-export.types.js';
 import { validateCreateContactExportBody } from './contact-export.validator.js';
 
 /** A request on one export (RC-8). */
@@ -28,6 +28,13 @@ function contactExportCallerOf(request: FastifyRequest): ContactExportCaller {
     scope: requireOrganizationScope(request),
     userPublicId: requireAuth(request).userId,
   };
+}
+
+/** The audit's `selection` (CEC6): the named contacts, the filter, or the whole account. */
+function exportSelectionKind(input: ContactExportCreateInput): 'ids' | 'filter' | 'account' {
+  if (input.contactPublicIds !== null) return 'ids';
+  if (input.filter !== null) return 'filter';
+  return 'account';
 }
 
 /** Writes one export audit entry after the route's work committed (best-effort, `INFO`). */
@@ -79,12 +86,7 @@ export function createContactExportController(service: ContactExportService) {
           metadata: {
             contact_export_public_id: contactExport.id,
             channel_account_public_id: contactExport.channel_account_id,
-            selection:
-              input.contactPublicIds !== null
-                ? 'ids'
-                : input.filter !== null
-                  ? 'filter'
-                  : 'account',
+            selection: exportSelectionKind(input),
           },
         });
       }

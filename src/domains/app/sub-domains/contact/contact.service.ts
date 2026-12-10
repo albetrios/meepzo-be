@@ -1341,7 +1341,7 @@ export class ContactService {
     bulkAction: ContactBulkActionLockedRow | null;
     afterContactPublicId: string | null;
   }): Promise<BulkPieceWork | BulkPieceRefusal> {
-    if (bulkAction === null || !bulkAction.has_selected_contact_ids) {
+    if (bulkAction?.has_selected_contact_ids !== true) {
       return { refusal: 'snapshot_missing' };
     }
     const afterContactId = await this.resolveBulkCursorContactId({

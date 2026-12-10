@@ -263,16 +263,6 @@ function tagsCondition(condition: Extract<SegmentCondition, { field: 'tags' }>):
   return not(arrayOverlaps(contacts.tags, condition.values));
 }
 
-/** Her email shared (`true`) or not (`false`) — `has_email`, and `details` `email` (feat-audience R1). */
-function hasEmailCondition(value: boolean): SQL {
-  return value ? isNotNull(contacts.email) : isNull(contacts.email);
-}
-
-/** Her phone shared (`true`) or not (`false`) — `has_phone`, and `details` `phone`. */
-function hasPhoneCondition(value: boolean): SQL {
-  return value ? isNotNull(contacts.phone) : isNull(contacts.phone);
-}
-
 /**
  * She follows the account (`true`) or was checked and does not (`false`) — `follows_account`, and
  * `details` `follows_account`; a never-checked contact (null) matches neither value.
@@ -295,11 +285,11 @@ function detailsCondition(
 ): SQL | undefined {
   switch (condition.has) {
     case 'email':
-      return hasEmailCondition(true);
+      return isNotNull(contacts.email);
     case 'phone':
-      return hasPhoneCondition(true);
+      return isNotNull(contacts.phone);
     case 'neither':
-      return and(hasEmailCondition(false), hasPhoneCondition(false));
+      return and(isNull(contacts.email), isNull(contacts.phone));
     case 'follows_account':
       return followsAccountCondition(true);
   }
@@ -611,10 +601,11 @@ function conditionBodySql({
         isNull(contact_activities.last_broadcast_at),
         lt(contact_activities.last_broadcast_at, daysAgo(condition.days)),
       );
+    // Her email or phone shared (`true`) or not (`false`) — feat-audience R1.
     case 'has_email':
-      return hasEmailCondition(condition.value);
+      return condition.value ? isNotNull(contacts.email) : isNull(contacts.email);
     case 'has_phone':
-      return hasPhoneCondition(condition.value);
+      return condition.value ? isNotNull(contacts.phone) : isNull(contacts.phone);
     case 'follows_account':
       return followsAccountCondition(condition.value);
     case 'opted_out':

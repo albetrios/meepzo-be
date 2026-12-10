@@ -93,18 +93,8 @@ export function readContactPropertyValue({
   value: unknown;
 }): ContactPropertyValueReading {
   switch (propertyType) {
-    case 'text': {
-      const text = typeof value === 'string' ? value.trim() : '';
-      // Characters as `varchar(500)` counts them — code points, not UTF-16 units.
-      const characters = Array.from(text).length;
-      return characters >= 1 && characters <= CONTACT_PROPERTY_TEXT_MAX_LENGTH
-        ? { isValid: true, value: text }
-        : {
-            isValid: false,
-            messageKey: 'errors:validation.contactPropertyValueText',
-            messageParams: { max: CONTACT_PROPERTY_TEXT_MAX_LENGTH },
-          };
-    }
+    case 'text':
+      return readTextValue(value);
     case 'number':
       return isContactPropertyNumber(value)
         ? { isValid: true, value }
@@ -114,14 +104,45 @@ export function readContactPropertyValue({
         ? { isValid: true, value }
         : { isValid: false, messageKey: 'errors:validation.contactPropertyValueYesNo' };
     case 'date':
-      return typeof value === 'string' && isCalendarDate(value)
-        ? { isValid: true, value }
-        : { isValid: false, messageKey: 'errors:validation.contactPropertyValueDate' };
+      return readDateValue(value);
     case 'one_of':
-      return typeof value === 'string' && (options ?? []).some((option) => option.value === value)
-        ? { isValid: true, value }
-        : { isValid: false, messageKey: 'errors:validation.contactPropertyValueOption' };
+      return readOneOfValue({ options, value });
   }
+}
+
+/** A `text` value: 1–500 characters after trim, stored trimmed. */
+function readTextValue(value: unknown): ContactPropertyValueReading {
+  const text = typeof value === 'string' ? value.trim() : '';
+  // Characters as `varchar(500)` counts them — code points, not UTF-16 units.
+  const characters = Array.from(text).length;
+  if (characters >= 1 && characters <= CONTACT_PROPERTY_TEXT_MAX_LENGTH) {
+    return { isValid: true, value: text };
+  }
+  return {
+    isValid: false,
+    messageKey: 'errors:validation.contactPropertyValueText',
+    messageParams: { max: CONTACT_PROPERTY_TEXT_MAX_LENGTH },
+  };
+}
+
+/** A `date` value: a real calendar date `YYYY-MM-DD`. */
+function readDateValue(value: unknown): ContactPropertyValueReading {
+  return typeof value === 'string' && isCalendarDate(value)
+    ? { isValid: true, value }
+    : { isValid: false, messageKey: 'errors:validation.contactPropertyValueDate' };
+}
+
+/** A `one_of` value: one of the property's option values. */
+function readOneOfValue({
+  options,
+  value,
+}: {
+  options: readonly ContactPropertyOption[] | null;
+  value: unknown;
+}): ContactPropertyValueReading {
+  return typeof value === 'string' && (options ?? []).some((option) => option.value === value)
+    ? { isValid: true, value }
+    : { isValid: false, messageKey: 'errors:validation.contactPropertyValueOption' };
 }
 
 /**

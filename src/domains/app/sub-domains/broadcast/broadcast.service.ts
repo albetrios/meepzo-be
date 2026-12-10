@@ -853,50 +853,90 @@ export class BroadcastService {
     if (input.name !== undefined) values.name = input.name;
     if (input.messages !== undefined) values.messages = input.messages;
     if (input.skipInAutomation !== undefined) values.skip_in_automation = input.skipInAutomation;
-    if (input.segmentPublicId !== undefined && input.segmentPublicId !== null) {
-      const segment = await this.segmentRepository.findLiveByPublicId({
-        organizationId,
-        segmentPublicId: input.segmentPublicId,
+    // In this order: a segment clears the conditions, then given conditions clear the segment.
+    const segmentValues = await this.resolveDraftSegment({
+      organizationId,
+      channelAccountId,
+      segmentPublicId: input.segmentPublicId,
+    });
+    const conditionValues = await this.resolveDraftConditions({
+      organizationId,
+      channelAccountId,
+      conditions: input.conditions,
+    });
+    const startValues = await this.resolveDraftStartAutomation({
+      organizationId,
+      channelAccountId,
+      startAutomationPublicId: input.startAutomationPublicId,
+    });
+    return { ...values, ...segmentValues, ...conditionValues, ...startValues };
+  }
+
+  /** A draft's segment (route 71, 73): a live segment of the account, `400` on `segment_id`; it clears the conditions. */
+  private async resolveDraftSegment({
+    organizationId,
+    channelAccountId,
+    segmentPublicId,
+  }: {
+    organizationId: number;
+    channelAccountId: number;
+    segmentPublicId: BroadcastWritableInput['segmentPublicId'];
+  }): Promise<Pick<BroadcastDraftValues, 'segment_id' | 'conditions'>> {
+    if (segmentPublicId === undefined) return {};
+    if (segmentPublicId === null) return { segment_id: null };
+    const segment = await this.segmentRepository.findLiveByPublicId({
+      organizationId,
+      segmentPublicId,
+    });
+    if (segment === null || segment.channel_account_id !== channelAccountId) {
+      throw fieldValidationError({
+        field: 'segment_id',
+        messageKey: 'errors:validation.broadcastSegmentUnknown',
       });
-      if (segment === null || segment.channel_account_id !== channelAccountId) {
-        throw fieldValidationError({
-          field: 'segment_id',
-          messageKey: 'errors:validation.broadcastSegmentUnknown',
-        });
-      }
-      values.segment_id = segment.id;
-      values.conditions = null;
-    } else if (input.segmentPublicId === null) {
-      values.segment_id = null;
     }
-    if (input.conditions !== undefined && input.conditions !== null) {
-      await this.assertConditionAutomationsOwned({
-        organizationId,
-        channelAccountId,
-        conditions: input.conditions,
+    return { segment_id: segment.id, conditions: null };
+  }
+
+  /** A draft's one-off conditions (route 71, 73): only the account's automations, `400` on `conditions`; they clear the segment. */
+  private async resolveDraftConditions({
+    organizationId,
+    channelAccountId,
+    conditions,
+  }: {
+    organizationId: number;
+    channelAccountId: number;
+    conditions: BroadcastWritableInput['conditions'];
+  }): Promise<Pick<BroadcastDraftValues, 'segment_id' | 'conditions'>> {
+    if (conditions === undefined) return {};
+    if (conditions === null) return { conditions: null };
+    await this.assertConditionAutomationsOwned({ organizationId, channelAccountId, conditions });
+    return { conditions, segment_id: null };
+  }
+
+  /** A draft's button automation (route 71, 73): a live automation of the account, `400` on `start_automation_id`. */
+  private async resolveDraftStartAutomation({
+    organizationId,
+    channelAccountId,
+    startAutomationPublicId,
+  }: {
+    organizationId: number;
+    channelAccountId: number;
+    startAutomationPublicId: BroadcastWritableInput['startAutomationPublicId'];
+  }): Promise<Pick<BroadcastDraftValues, 'start_automation_id'>> {
+    if (startAutomationPublicId === undefined) return {};
+    if (startAutomationPublicId === null) return { start_automation_id: null };
+    const automationId = await this.broadcastRepository.findLiveAccountAutomationId({
+      organizationId,
+      channelAccountId,
+      automationPublicId: startAutomationPublicId,
+    });
+    if (automationId === null) {
+      throw fieldValidationError({
+        field: 'start_automation_id',
+        messageKey: 'errors:validation.broadcastStartAutomationUnknown',
       });
-      values.conditions = input.conditions;
-      values.segment_id = null;
-    } else if (input.conditions === null) {
-      values.conditions = null;
     }
-    if (input.startAutomationPublicId !== undefined && input.startAutomationPublicId !== null) {
-      const automationId = await this.broadcastRepository.findLiveAccountAutomationId({
-        organizationId,
-        channelAccountId,
-        automationPublicId: input.startAutomationPublicId,
-      });
-      if (automationId === null) {
-        throw fieldValidationError({
-          field: 'start_automation_id',
-          messageKey: 'errors:validation.broadcastStartAutomationUnknown',
-        });
-      }
-      values.start_automation_id = automationId;
-    } else if (input.startAutomationPublicId === null) {
-      values.start_automation_id = null;
-    }
-    return values;
+    return { start_automation_id: automationId };
   }
 
   /** Every automation the conditions name is the account's, else `400` on `conditions` (BC12). */

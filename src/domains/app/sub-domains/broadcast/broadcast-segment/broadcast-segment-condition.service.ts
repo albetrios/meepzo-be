@@ -577,28 +577,15 @@ export class BroadcastSegmentConditionService
     callerMembershipId?: number | null;
   }): Promise<ContactFilterSql> {
     const conditionsField = field === null ? null : `${field}.conditions`;
-    let tree: SegmentConditions | null = null;
-    if (filter.conditionsText !== undefined) {
-      if (conditionsField === null) {
-        const json = parseJsonText(filter.conditionsText);
-        tree = json === undefined ? null : this.readStoredConditions(json.value);
-        if (tree === null) return { isReadable: false };
-      } else {
-        tree = this.parseConditionsText({ text: filter.conditionsText, field: conditionsField });
-      }
-    }
-    const twins = contactFilterTwinConditions(filter);
-    const twinTree: SegmentConditions | null =
-      twins.length === 0 ? null : { op: 'and', items: twins };
-    const treeIds = tree === null ? [] : segmentAutomationPublicIds(tree);
-    const twinIds = twinTree === null ? [] : segmentAutomationPublicIds(twinTree);
-    const automationIds = await new BroadcastSegmentConditionRepository().findAccountAutomationIds({
+    const tree = this.readFilterTree({ conditionsText: filter.conditionsText, conditionsField });
+    // A stored tree that does not read fails the action, never widens it (CB1).
+    if (tree === undefined) return { isReadable: false };
+    const { automationIds, isTreeResolved, isTwinResolved } = await this.resolveFilterAutomations({
       organizationId,
       channelAccountId,
-      automationPublicIds: [...new Set([...treeIds, ...twinIds])],
+      filter,
+      tree,
     });
-    const isTreeResolved = treeIds.every((publicId) => automationIds.has(publicId));
-    const isTwinResolved = twinIds.every((publicId) => automationIds.has(publicId));
     if (conditionsField === null && !(isTreeResolved && isTwinResolved)) {
       return { isReadable: false };
     }
@@ -625,6 +612,62 @@ export class BroadcastSegmentConditionService
         inbox: this.ports.inbox,
         assignee,
       }),
+    };
+  }
+
+  /**
+   * The contact filter's condition tree: none (`null`) without `conditions`; a request's parsed
+   * (a schema error → `400` at `conditionsField…`); a stored bulk filter's re-read (`undefined`
+   * when it does not read).
+   */
+  private readFilterTree({
+    conditionsText,
+    conditionsField,
+  }: {
+    conditionsText: string | undefined;
+    conditionsField: string | null;
+  }): SegmentConditions | null | undefined {
+    if (conditionsText === undefined) return null;
+    if (conditionsField !== null) {
+      return this.parseConditionsText({ text: conditionsText, field: conditionsField });
+    }
+    const json = parseJsonText(conditionsText);
+    return (json === undefined ? null : this.readStoredConditions(json.value)) ?? undefined;
+  }
+
+  /**
+   * The automations the contact filter names — the tree's and the flat twins' (`automation_id`,
+   * `first_automation_id`) — resolved in one lookup, and whether each side's all belong to the
+   * account.
+   */
+  private async resolveFilterAutomations({
+    organizationId,
+    channelAccountId,
+    filter,
+    tree,
+  }: {
+    organizationId: number;
+    channelAccountId: number;
+    filter: ContactFilter;
+    tree: SegmentConditions | null;
+  }): Promise<{
+    automationIds: Map<string, number>;
+    isTreeResolved: boolean;
+    isTwinResolved: boolean;
+  }> {
+    const twins = contactFilterTwinConditions(filter);
+    const treeIds = tree === null ? [] : segmentAutomationPublicIds(tree);
+    const twinIds =
+      twins.length === 0 ? [] : segmentAutomationPublicIds({ op: 'and', items: twins });
+    const automationIds = await new BroadcastSegmentConditionRepository().findAccountAutomationIds({
+      organizationId,
+      channelAccountId,
+      automationPublicIds: [...new Set([...treeIds, ...twinIds])],
+    });
+    return {
+      automationIds,
+      isTreeResolved: treeIds.every((publicId) => automationIds.has(publicId)),
+      isTwinResolved: twinIds.every((publicId) => automationIds.has(publicId)),
     };
   }
 

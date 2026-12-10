@@ -53,6 +53,10 @@ routes: it is read only through the broadcast's numbers (`matched`, `sent`, `ski
   (fix-instagram-automation-test-run SN4 — a second proof finds her `sent` and changes nothing); a
   `sent` message N saves message N + 1 while the broadcast is active (`scheduled`, `sending`,
   `waiting_for_chats`) and not deleted (B-09). Each move adds to the broadcast's numbers in its own commit.
+- One version per person (feat-automation-messages M-D21, AS9): when some message has 2+ versions she
+  draws one as she is made (`version_number`; 1 without the plan's `message_versions`), and every
+  message sends it — version 1 where a message has fewer. A `no_reply` message skipped `replied` moves
+  her on to the next message like `sent` (AS7).
 - Only contacts whose chat is open now are made recipients by the audience piece; the sender checks
   again just before each message (AC-9.5, the broadcast lane — ROUTE row R45).
 - No channel folder is imported under `broadcast/` (`broadcast-channel-seam.policy.unit.test.ts`).

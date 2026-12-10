@@ -267,7 +267,11 @@ instagram_not_connected` for another organization's, a revoked or a non-Instagra
   once before `deleted_comment` (§33.7). The follow ask's profile button opens the **sending account's** stored
   Instagram `username` as stored (its `app.instagram_accounts` row, read in the same unit), never its display name
   `@<username>` (fix-profile-button-link R2, R5). The fast lane (R44) composes its DMs here too; `composeBroadcastMessage` the
-  broadcast lane's (R45: the broadcast's message N as a list message, a normal DM to her id, no tag).
+  broadcast lane's (R45: the broadcast's message N as a list message, a normal DM to her id, no tag). A card's
+  picture goes as Meta's generic template `image_url`: the upload domain's `findUsableMessageFile` presigned GET
+  (15 min), read at send time by both compose paths; an upload no longer usable or not an image logs
+  `instagram_send.card_image_unusable` and the card goes without it (feat-automation-messages AS5, M-D22).
+  `card_images` stays on `APP_UNTESTED_META_FEATURES` until the owner's real send (M-D11).
 - `instagram-send-pace.util.ts` — the boxes, the mix, the reply box second and the line pick (pure).
 - `instagram-send-gate.service.ts` — gate 1 (an advisory Redis sorted set per account and count group, 100 ms, skipped
   30 s after 3 timeouts; with `FAIR_SENDING_ENABLED` an atomic semaphore on its own key `app:instagram_send_gate_slot:…`

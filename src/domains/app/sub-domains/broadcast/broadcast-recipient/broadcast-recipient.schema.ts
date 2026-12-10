@@ -78,7 +78,10 @@ export const broadcast_recipients = appSchema
       status: varchar('status', { length: 7 }).notNull().default('waiting'),
       /** Set exactly with `skipped` and `failed` (an `unknown` may carry the channel's). */
       reason: varchar('reason', { length: 30 }),
-      /** The version picked for her (1–3) — none while a broadcast message has no versions. */
+      /**
+       * Her one version draw (1–3, feat-automation-messages M-D21) — every message sends it, a message
+       * with fewer versions sends version 1; empty when no message of the broadcast has two or more.
+       */
       version_number: smallint('version_number'),
       /** Set exactly when `sent`. */
       sent_at: timestamp('sent_at', { withTimezone: true }),

@@ -82,7 +82,7 @@ function seededSteps({
 /**
  * The demo automations of one account (feat-instagram-dm-sending AUC8): one of each of the 16 ways
  * to start — live ones that pass the go-live checks, the untested and PRO-heavy ones as drafts — a
- * paused one, and counts on the live ones.
+ * paused one, counts on the live ones, and a message-versions draft (feat-automation-messages AMC10).
  */
 function buildSeededAutomations({
   context,
@@ -149,8 +149,51 @@ function buildSeededAutomations({
       seededRunsStarted: 12,
       seededTaps: 5,
     },
+    {
+      ...flow(),
+      name: 'Two versions and a nudge',
+      status: 'draft',
+      trigger_type: 'dm_keyword',
+      keywords: ['offer'],
+      steps: seededVersionsSteps(),
+    },
     ...buildOtherWaysToStart({ flow, organizationId }),
   ];
+}
+
+/**
+ * The steps of the message-versions example (feat-automation-messages AM4–AM6, AMC10): a hello that
+ * waits like a person, a first message with two versions (one drawn per run) and a `no_reply`
+ * follow-up a day's wait later — a draft, as versions are a PRO part.
+ */
+function seededVersionsSteps(): AutomationSteps {
+  return {
+    hello: {
+      on: true,
+      wait: 'human',
+      versions: [
+        { text: 'Hi! Want the offer?', buttons: [{ title: 'Yes please', action: 'next' }] },
+      ],
+    },
+    messages: [
+      {
+        kind: 'text',
+        wait_minutes: 0,
+        versions: [
+          { text: "Here is this week's offer: 10% off everything.", buttons: [] },
+          { text: 'This week only: 10% off the whole shop.', buttons: [] },
+        ],
+      },
+      {
+        kind: 'text',
+        wait_minutes: 1380,
+        condition: 'no_reply',
+        text: 'Still thinking about it? The offer ends soon.',
+        buttons: [],
+      },
+    ],
+    tags: { on: false, list: [] },
+  };
 }
 
 /** The demo automations of the other 14 ways to start: the untested and PRO-heavy ones as drafts. */
@@ -162,7 +205,14 @@ function buildOtherWaysToStart({
   organizationId: number;
 }): SeededAutomationShape[] {
   return [
-    { ...flow(), name: 'Live comment link', status: 'draft', trigger_type: 'live_comment' },
+    // Every Live (feat-automation-messages AM9, AMC10): live since Live comments left the untested list.
+    {
+      ...flow(),
+      name: 'Live comment link',
+      status: 'live',
+      trigger_type: 'live_comment',
+      target_scope: 'any_live',
+    },
     { ...flow(), name: 'Story replies', status: 'live', trigger_type: 'story_reply', keywords: [] },
     {
       ...flow(),

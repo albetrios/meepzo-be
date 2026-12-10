@@ -144,6 +144,22 @@ the read job at R41); the automation object shows the open one as `open_backfill
   repeat dropped (the first spelling kept) — and writes `steps.tags.when` (`sent`, the only value); an
   automation saved before is answered `sent` (`automation-tags.util.ts`).
 - **The duplicate (AU15, AL9):** an optional `public_reply_texts` replaces the copied lines.
+- **Message versions (feat-automation-messages AM4, M-D6, M-D18):** a list message holds either its
+  own body or `versions` (1–3 bodies of its kind, never both — `versions_and_body`, `count`); every
+  version passes the message checks at `steps.messages.<n>.versions.<v>`, and its files are listed per
+  version. `automation-message-version.util.ts` is the one reader of a body. A second version needs
+  the plan's `message_versions` (PRO); the run draws one per message at its start.
+- **"No reply" (AM5, M-D9):** `condition` is `always` (absent) or `no_reply`; the first message may not
+  be `no_reply` (`no_reply_first`). A `no_reply` message she answered first is skipped `replied` and
+  the run moves on.
+- **Hello wait (AM6, M-D10):** `steps.hello.wait` is `now` (absent), `human` (a random 30–90 s) or
+  `slow` (5 min), added to the hello's `not_before`.
+- **Live scopes (AM9, M-D13, M-D24):** a `live_comment` automation's `target_scope` is `any_live`
+  (the default — a stored `any` reads as `any_live`, `effectiveAutomationTargetScope`) or `next_live`
+  (waits for the account's next Live and locks to it, the `next` post lock). Its first DM may not
+  wait (`live_wait_not_allowed`, M-D12); `live_comment` is off `APP_UNTESTED_META_TRIGGER_TYPES`.
+- **Card pictures (M-D11):** a card with a picture adds the feature part `card_images`, which answers
+  `feature_not_offered` until Meta's test passes.
 
 ## Lifecycle
 

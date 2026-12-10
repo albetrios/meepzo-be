@@ -65,7 +65,7 @@ All rows: [`plans/decisions.md`](plans/decisions.md).
 | R6 | Card pictures — compose `image_url` from the presigned GET, warn and send without on an unusable upload, `card_images` untested — AMC2, ASC3 | flow | R2 | `/be-build-requirement` | A-6 | Claude | done |
 | R7 | Live scopes — constants, matcher, `next_live` lock (`linkNextPost`), `live_wait_not_allowed`, `live_comment` off the untested list — AMC1, AMC2, AMC4, AMC10 | sub-domain | R1 | `/be-build-requirement` | A-7 | Claude | done |
 | R8 | Broadcast versions + `replied` in broadcasts — per-recipient draw (`broadcast-recipient.service.ts`, Developer B told first, draft shown to the user), result save moves on — ASC7, ASC8 | sub-domain | R2, R4 | `/be-build-requirement` | A-2 | Claude | done |
-| R9 | Docs and copy — route text, OpenAPI (`en`, `es`), locales, `docs/routes.txt`, overviews, seeds | flow | R2–R8 | `/be-routes-sync` + be-change-completeness-guard | A-10 | Claude | todo |
+| R9 | Docs and copy — route text, OpenAPI (`en`, `es`), locales, `docs/routes.txt`, overviews, seeds | flow | R2–R8 | `/be-routes-sync` + be-change-completeness-guard | A-10 | Claude | done |
 | R10 | Acceptance and Close — `plans/acceptance.md`, the Close gates, the frontend route map, the test report | flow | R1–R9 | be-kickoff-iteration › Close | A-1–A-10 | Claude | todo |
 
 ## 6. Requirements index

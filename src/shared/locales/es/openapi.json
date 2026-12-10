@@ -42,14 +42,14 @@
     "Instagram account": "La cuenta profesional de Instagram conectada de la organización: consultar, cambiar su configuración, desconectar, ver sus publicaciones e historias",
     "Contact": "Las personas que interactuaron con las cuentas de Instagram de la organización: listar y borrar",
     "Instagram Webhook": "Eventos de Instagram que Meta entrega para la cuenta conectada, y la lista de lo que pasó con cada uno",
-    "Automation": "Lo que responde comentarios, DM, respuestas a historias y las demás formas de empezar en cada cuenta de canal: guardar borradores, listar, consultar, guardar contenido, activar, pausar, duplicar, probar una palabra clave y eliminar",
+    "Automation": "Lo que responde comentarios, DM, respuestas a historias y las demás formas de empezar en cada cuenta de canal: guardar borradores, listar, consultar, guardar contenido, activar, pausar, duplicar, probar una palabra clave y eliminar; un mensaje de la lista puede tener hasta 3 versiones, una sorteada por ejecución, y esperar a que no haya respuesta",
     "Instagram sending": "Cómo envían las cuentas de Instagram de la organización: el estado de envío de una cuenta (mensajes en espera, paradas, resultados de hoy) y el contador mensual de mensajes directos de la organización",
     "Instagram analytics": "Nuestros propios números de una cuenta de Instagram, automatización o difusión: mensajes directos enviados, respuestas, toques, correos y teléfonos recogidos, contactos nuevos y tiempos de respuesta del equipo, por día, semana o mes",
     "Instagram conversation": "La bandeja del equipo: una conversación por contacto de Instagram; listarlas, contarlas, consultar cambios, abrirlas, cambiar su estado o responsable, posponerlas, tomarlas, liberarlas y marcarlas como leídas",
     "Saved replies": "Textos de respuesta reutilizables de la organización, compartidos entre canales: listarlos, añadirlos, consultarlos, cambiarlos y borrarlos; una respuesta del equipo puede usar uno",
     "Segments": "Audiencias guardadas de una cuenta de canal que reutilizan las difusiones: listarlas, guardarlas, consultarlas, cambiarlas y borrarlas, y contar una audiencia",
     "Automation backfill": "Las lecturas de comentarios anteriores de una automatización: responder los comentarios de los últimos 1 a 7 días y seguir una lectura",
-    "Broadcasts": "Mensajes enviados a las personas de una cuenta de canal que coinciden con una audiencia: listarlos, crear borradores, consultarlos, editarlos, enviarlos, cancelarlos y borrarlos",
+    "Broadcasts": "Mensajes enviados a las personas de una cuenta de canal que coinciden con una audiencia: listarlos, crear borradores, consultarlos, editarlos, enviarlos, cancelarlos y borrarlos; un mensaje puede tener hasta 3 versiones, una sorteada por persona",
     "Password": "Inicio de sesión y gestión de contraseñas (entrar, olvidar, restablecer, cambiar) — registradas solo con PASSWORD_ROUTES_ENABLED=true"
   },
   "components": {

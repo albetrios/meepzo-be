@@ -1,4 +1,4 @@
-import type { ContactBulkActionFilter } from '@/domains/app/sub-domains/contact/contact.types.js';
+import type { ContactSelection } from '@/domains/app/sub-domains/contact/contact.types.js';
 
 /** The states of a bulk action row (fix-dm-engine-hardening R11, routes-final § 4.3). */
 export const CONTACT_BULK_ACTION_STATUSES = ['running', 'done', 'failed'] as const;
@@ -8,18 +8,20 @@ export type ContactBulkActionStatus = (typeof CONTACT_BULK_ACTION_STATUSES)[numb
 
 /**
  * How long a running action's last piece may be old before the resume duty re-enqueues it (CT2):
- * 2 minutes.
+ * 2 minutes — except a delete that never started past `CONTACT_BULK_DELETE_START_DEADLINE_SECONDS`
+ * (15 minutes, `contact.constants.ts`), which the duty fails instead (feat-audience AU-D34).
  */
 export const CONTACT_BULK_ACTION_RESUME_AFTER_SECONDS = 120;
 
 /**
- * What `app.contact_bulk_actions.selection` holds: exactly one of the ids or the filter, as route
- * 21 validated them (dates as ISO text once stored).
+ * What `app.contact_bulk_actions.selection` holds (feat-audience CBC2): the contact selection —
+ * exactly one of the ids or the request's `filter` as sent (the wire shape), re-read strictly by
+ * every tag or pause piece — and, for a `delete`, `selectedAt`: the click, when its snapshot
+ * (`selected_contact_ids`) was taken (CB5, AU-A21, AU-D34). A delete's pieces never read the
+ * selection: they erase the snapshot's ids. A row written before feat-audience R1 (the old
+ * camelCase filter) no longer reads and fails (AU-A25).
  */
-export interface ContactBulkActionSelection {
-  contactPublicIds: readonly string[] | null;
-  filter: ContactBulkActionFilter | null;
-}
+export type ContactBulkActionSelection = ContactSelection;
 
 /**
  * One running action the resume duty found stalled (CT2), with its organization's state (K12) and
@@ -38,4 +40,10 @@ export interface ContactBulkActionStalledRow {
   selection: ContactBulkActionSelection;
   actor_user_public_id: string | null;
   cursor: string | null;
+  /**
+   * True for a `delete` that never started — no cursor, nothing done — and began more than
+   * `CONTACT_BULK_DELETE_START_DEADLINE_SECONDS` ago: the duty fails it instead of re-queuing it
+   * (feat-audience AU-D34), on the database clock.
+   */
+  is_delete_past_start_deadline: boolean;
 }

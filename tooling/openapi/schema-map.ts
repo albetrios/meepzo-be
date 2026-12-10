@@ -8,6 +8,7 @@
  */
 import {
   contactBulkActionBodyDto,
+  contactBulkDeletionBodyDto,
   emptyContactActionBodyDto,
   updateContactBodyDto,
 } from '@/domains/app/sub-domains/contact/contact.dto.js';
@@ -26,6 +27,11 @@ import {
   createSavedReplyBodyDto,
   updateSavedReplyBodyDto,
 } from '@/domains/app/sub-domains/saved-reply/saved-reply.dto.js';
+import {
+  createContactPropertyBodyDto,
+  updateContactPropertyBodyDto,
+} from '@/domains/app/sub-domains/contact/contact-property/contact-property.dto.js';
+import { createContactExportBodyDto } from '@/domains/app/sub-domains/contact/contact-export/contact-export.dto.js';
 import {
   emptyInstagramConversationActionBodyDto,
   markInstagramConversationReadBodyDto,
@@ -284,9 +290,10 @@ export const routeSchemaMap: Record<string, ZodTypeAny> = {
   'POST /api/v1/app/automations/{automation_id}/keyword-test': keywordTestAutomationDto,
   // The past-comments read's start (DM-sending routes-final § 4.C.8, route 38): its days.
   'POST /api/v1/app/automations/{automation_id}/backfills': startAutomationBackfillDto,
-  // App: contacts (DM-sending routes-final § 3.A.8, routes 20 and 21).
+  // App: contacts (DM-sending routes-final § 3.A.8, routes 20 and 21; feat-audience RC-6).
   'PATCH /api/v1/app/contacts/{contact_id}': updateContactBodyDto,
   'POST /api/v1/app/contacts/bulk-actions': contactBulkActionBodyDto,
+  'POST /api/v1/app/contacts/bulk-deletions': contactBulkDeletionBodyDto,
   // App: segments (DM-sending routes-final § 7.B.8, routes 78, 80 and 82).
   'POST /api/v1/app/segments': createSegmentBodyDto,
   'PATCH /api/v1/app/segments/{segment_id}': updateSegmentBodyDto,
@@ -294,6 +301,10 @@ export const routeSchemaMap: Record<string, ZodTypeAny> = {
   // App: saved replies (feat-instagram-inbox routes-final § 3.8, routes 171 and 173).
   'POST /api/v1/app/saved-replies': createSavedReplyBodyDto,
   'PATCH /api/v1/app/saved-replies/{saved_reply_id}': updateSavedReplyBodyDto,
+  'POST /api/v1/app/contact-properties': createContactPropertyBodyDto,
+  'PATCH /api/v1/app/contact-properties/{contact_property_id}': updateContactPropertyBodyDto,
+  // App: contact exports (feat-audience routes-final § 1.D.8, RC-7).
+  'POST /api/v1/app/contact-exports': createContactExportBodyDto,
   // App: Instagram conversations (feat-instagram-inbox routes-final § 2.A.8, routes 159–162).
   'PATCH /api/v1/app/social/instagram/conversations/{instagram_conversation_id}':
     updateInstagramConversationBodyDto,

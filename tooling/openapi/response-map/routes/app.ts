@@ -272,6 +272,14 @@ export const appRouteResponses: Record<string, ResponseDefinition> = {
     ),
     example: null,
   },
+  'POST /api/v1/app/contacts/bulk-deletions': {
+    statusCode: 200,
+    schema: wrapSuccess(
+      schemas.contactBulkActionResultSchema,
+      schemas.contactBulkDeletionResultExample,
+    ),
+    example: null,
+  },
   'GET /api/v1/app/contact-tags': {
     statusCode: 200,
     schema: wrapSuccess({ type: 'array', items: schemas.contactTagCountSchema }, [
@@ -516,6 +524,47 @@ export const appRouteResponses: Record<string, ResponseDefinition> = {
   'DELETE /api/v1/app/saved-replies/{saved_reply_id}': {
     statusCode: 204,
     schema: null,
+    example: null,
+  },
+
+  // ── Contact properties (feat-audience routes-final § 1.B, RC-1 … RC-5) ──
+  'GET /api/v1/app/contact-properties': {
+    statusCode: 200,
+    schema: wrapSuccess({ type: 'array', items: schemas.contactPropertySchema }, [
+      schemas.contactPropertyExample,
+    ]),
+    example: null,
+  },
+  'POST /api/v1/app/contact-properties': {
+    statusCode: 200,
+    schema: wrapSuccess(schemas.contactPropertySchema, schemas.contactPropertyExample),
+    example: null,
+  },
+  'GET /api/v1/app/contact-properties/{contact_property_id}': {
+    statusCode: 200,
+    schema: wrapSuccess(schemas.contactPropertySchema, schemas.contactPropertyExample),
+    example: null,
+  },
+  'PATCH /api/v1/app/contact-properties/{contact_property_id}': {
+    statusCode: 200,
+    schema: wrapSuccess(schemas.contactPropertySchema, schemas.contactPropertyExample),
+    example: null,
+  },
+  'DELETE /api/v1/app/contact-properties/{contact_property_id}': {
+    statusCode: 204,
+    schema: null,
+    example: null,
+  },
+
+  // ── Contact exports (feat-audience routes-final § 1.D, RC-7 and RC-8) ──
+  'POST /api/v1/app/contact-exports': {
+    statusCode: 200,
+    schema: wrapSuccess(schemas.contactExportSchema, schemas.contactExportPendingExample),
+    example: null,
+  },
+  'GET /api/v1/app/contact-exports/{contact_export_id}': {
+    statusCode: 200,
+    schema: wrapSuccess(schemas.contactExportSchema, schemas.contactExportCompletedExample),
     example: null,
   },
 

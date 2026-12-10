@@ -21,7 +21,7 @@ const IDEMPOTENCY_EXCLUDED_ROUTE_PATTERNS: RegExp[] = [
 ];
 
 /**
- * JSON field names whose presence in a cached response body would expose secrets.
+ * Exact JSON field names that expose a secret when a response body carries them with a value.
  *
  * @remarks
  * sec-C/M finding #12: the prior 4-name allowlist let many secret-bearing fields slip
@@ -31,9 +31,12 @@ const IDEMPOTENCY_EXCLUDED_ROUTE_PATTERNS: RegExp[] = [
  * fragments, which Pino redaction hides too), failing closed on any field whose name carries a
  * secret fragment. Personal data the logs hide but the API returns (`username`, `phone`, …) is not
  * a secret, so its responses stay cacheable and replayable (launch D38). The named allowlist is
- * retained as a fast path / regression doc.
+ * retained as a fast path / regression doc. A field named here that holds `null` (or is absent)
+ * holds no secret and does not count (feat-audience AU-D35). Exported only so a description can
+ * name the fields; test a name with {@link isSecretResponseFieldName}, which pairs this set with
+ * the fragments — never with this set alone (feat-audience AU-D36).
  */
-const IDEMPOTENCY_SECRET_RESPONSE_FIELD_NAMES = new Set([
+export const IDEMPOTENCY_SECRET_RESPONSE_FIELD_NAMES: ReadonlySet<string> = new Set([
   'access_token',
   'raw_key',
   'mfa_session_token',
@@ -54,6 +57,23 @@ const IDEMPOTENCY_SECRET_RESPONSE_FIELD_NAMES = new Set([
   // does); named here so a body that ever carried it is neither cached nor served without no-store.
   'encrypted_access_token',
 ]);
+
+/**
+ * Returns true when a JSON field name marks a secret: one of the exact
+ * {@link IDEMPOTENCY_SECRET_RESPONSE_FIELD_NAMES} (`download_url`, `file_url`, `recovery_codes`, …)
+ * or a name holding a secret fragment ({@link isSecretKey}: `token`, `secret`, `api_key`, …).
+ *
+ * @remarks
+ * The one rule the response cache and any input that names a JSON key of a response must share:
+ * {@link responseBodyContainsSecretFields} applies it to every key of a body (the idempotency cache
+ * and the compression middleware's no-store choice), and the contact property's key refuses a name
+ * it answers true for — a property key is a key of the contact `PATCH` answer, so a key named
+ * `file_url` would make every such answer uncacheable (feat-audience AU-D36). It reads the name
+ * only: the field's value (a `null` holds no secret, AU-D35) is the caller's to weigh.
+ */
+export function isSecretResponseFieldName(key: string): boolean {
+  return IDEMPOTENCY_SECRET_RESPONSE_FIELD_NAMES.has(key) || isSecretKey(key);
+}
 
 /**
  * Normalizes a request path for idempotency fingerprinting: strips the query string and
@@ -164,13 +184,16 @@ function objectContainsSecretField(value: unknown): boolean {
   }
   if (typeof value === 'object') {
     for (const [key, nested] of Object.entries(value as Record<string, unknown>)) {
-      // sec-C/M #12: layered guard. The named allowlist is the fast path /
-      // regression doc for the four most-exposed fields; `isSecretKey` is the
-      // broad backstop that catches `token`, `secret`, `password`, `credential`,
-      // `cookie`, `jwt`, `private_key`, and similar substrings. Failing closed
-      // on either match is the same trade-off Pino redaction already accepts.
-      if (IDEMPOTENCY_SECRET_RESPONSE_FIELD_NAMES.has(key)) return true;
-      if (isSecretKey(key)) return true;
+      // sec-C/M #12: layered guard (`isSecretResponseFieldName`). The named allowlist is the
+      // fast path / regression doc for the exact names (some carry no fragment); `isSecretKey` is
+      // the broad backstop that catches `token`, `secret`, `password`, `credential`, `cookie`,
+      // `jwt`, `private_key`, and similar substrings. Failing closed on either match is the same
+      // trade-off Pino redaction already accepts.
+      // feat-audience AU-D35: a secret-named field whose value is `null` (or absent) holds no
+      // secret — the export start's `download_url: null` must not keep its answer from the replay
+      // cache (a retry would build a second export, a reused key would answer 200, not 422).
+      const holdsValue = nested !== null && nested !== undefined;
+      if (holdsValue && isSecretResponseFieldName(key)) return true;
       if (objectContainsSecretField(nested)) return true;
     }
     return false;
@@ -200,6 +223,13 @@ const RESPONSE_BODY_SECRET_FRAGMENTS = [
 /**
  * Returns true when a serialized HTTP response body carries token or raw-secret fields and must
  * not be written to the idempotency Redis cache.
+ *
+ * @remarks
+ * A field counts when {@link isSecretResponseFieldName} answers true for its name and it holds a
+ * value: a secret-named field holding `null` (or absent) does not count (feat-audience AU-D35). A
+ * body that is not JSON falls back to a substring scan of {@link RESPONSE_BODY_SECRET_FRAGMENTS}.
+ * The compression middleware reuses this matcher, so its `no-store` / `identity-no-compress`
+ * choice follows the same rule as the idempotency cache.
  */
 export function responseBodyContainsSecretFields(body: string): boolean {
   try {

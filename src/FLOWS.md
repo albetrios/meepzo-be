@@ -656,7 +656,7 @@ No Meta call: the app is already removed, so the disconnect skips the unsubscrib
 
 ### Trigger
 
-How Instagram, contact, automation and webhook-event data leaves (`iterations/launch-2026-11-20-ujai/plans/routes-final.md` § 2 CT7–CT9, § 3.B AU25–AU26, § 4.B WH18–WH19; proved end to end by ROUTE row R18, `src/domains/app/__tests__/e2e/instagram-retention-erasure.e2e.test.ts`). Four triggers: **the timers** (`scheduler.ts`, UTC); **a contact delete** — `DELETE /api/v1/app/contacts/{contact_id}` (route 10), the team honouring the person's own request (D22); **Meta's data deletion** (route 17, [instagram-meta-callback-flow](#instagram-meta-callback-flow)) — the account owner's data, never a contact's; **an organization delete** — `DELETE /api/v1/tenancy/organization`, which erases its Instagram account at once (D54), then its purge after `TOMBSTONE_RETENTION_DAYS`.
+How Instagram, contact, automation and webhook-event data leaves (`iterations/launch-2026-11-20-ujai/plans/routes-final.md` § 2 CT7–CT9, § 3.B AU25–AU26, § 4.B WH18–WH19; proved end to end by ROUTE row R18, `src/domains/app/__tests__/e2e/instagram-retention-erasure.e2e.test.ts`). Four triggers: **the timers** (`scheduler.ts`, UTC); **a contact delete** — `DELETE /api/v1/app/contacts/{contact_id}` (route 10), the team honouring the person's own request (D22) — or many at once, `POST /api/v1/app/contacts/bulk-deletions` (feat-audience RC-6, CB3–CB9: up to 500 named or a filter's matches, the same erase per contact, in background pieces of 100); **Meta's data deletion** (route 17, [instagram-meta-callback-flow](#instagram-meta-callback-flow)) — the account owner's data, never a contact's; **an organization delete** — `DELETE /api/v1/tenancy/organization`, which erases its Instagram account at once (D54), then its purge after `TOMBSTONE_RETENTION_DAYS`.
 
 ### Sequence
 
@@ -667,6 +667,7 @@ sequenceDiagram
   participant Engine as AutomationRunService
   participant Team as a team member (contact:delete)
   participant Contact as ContactService
+  participant Bulk as contact-bulk-action job
   participant Organization as OrganizationService (tenancy)
   participant Erasure as InstagramAccountErasureService
   participant Instagram as meta-graph.client (Meta Graph API)
@@ -697,6 +698,15 @@ sequenceDiagram
   Engine->>DB: open runs cancelled · contact_deleted (open keys deleted, one event each, logs cancelled), the comment-log copies cleared (a run keeps no text, D46)
   Contact->>DB: every personal column cleared, deleted_at stamped, COMMIT — all or nothing
 
+  Team->>Contact: POST /app/contacts/bulk-deletions (contact:delete) — ids or a filter
+  Contact->>DB: count the selection (more than 100,000 → 422 contact_bulk_too_many), the bulk action row (action delete) with the matched ids kept as its snapshot (selected_contact_ids, ascending — feat-audience AU-D34), COMMIT; the first piece queued; audit app.contact.bulk_delete
+  loop each contact-bulk-action piece (the organization's PRINCIPAL_SCOPE.JOB) until a short piece
+    Bulk->>Contact: applyBulkActionPiece — the filter is never re-run; a row with no snapshot → the row failed, nobody erased
+    Contact->>DB: the snapshot's next 100 ids after the row's cursor; lock those still live (FOR UPDATE)
+    Contact->>Engine: per contact eraseLockedContact — the same erasure steps as the single delete
+    Contact->>DB: per contact the anonymising update; the tag counts lowered once by the summed tags; the row's cursor, COMMIT
+  end
+
   Team->>Organization: DELETE /tenancy/organization (the owner, with a recent step-up)
   Organization->>Erasure: eraseForOrganizationOffboarding — after the subscription cancel, in the organization's own scope
   Erasure->>Instagram: unsubscribe the live account (best effort, outside any transaction)
@@ -710,7 +720,7 @@ A contact erase and a running automation meet on the contact's row: both lock it
 ### Side effects
 
 - **Timers** — rows removed or runs cancelled as above, across organizations under the retention sweep arm (deletes) or each organization's own scope (changes); contacts, stored posts and the account have no timer (D8). Log lines carry counts and public ids only.
-- **Contact delete** — the contact row stays without personal data (its runs point at it); runs and comment logs stay without the person's text, username, Instagram id, email and phone; the Instagram ids of posts, stories and comments stay (reply safety's duplicate rule). Audit `app.contact.delete` (the contact's public id only), after commit. The person's webhook events stay, their payload masked in route 18, until the 30-day clean-up (CQ1); one still waiting is processed like any new interaction and starts a fresh contact (CT9).
+- **Contact delete** (single or bulk) — the contact row stays without personal data (its runs point at it); runs and comment logs stay without the person's text, username, Instagram id, email and phone; the Instagram ids of posts, stories and comments stay (reply safety's duplicate rule). Audit `app.contact.delete` (the contact's public id only), after commit; a bulk erase writes one `app.contact.bulk_delete` (the account, `matched_count`, `selection` `ids` or `filter`) after it is queued, none per contact. The person's webhook events stay, their payload masked in route 18, until the 30-day clean-up (CQ1); one still waiting is processed like any new interaction and starts a fresh contact (CT9).
 - **Meta's data deletion** — the account's token, profile and stored posts; contacts, runs, logs, events and settings stay, and no run is cancelled (D22, D24).
 - **Organization delete** — every Instagram account it ever held unsubscribed (best effort), revoked and erased (token, profile, stored posts) and every connection still live revoked with its token, just before it is hidden (D54, IAC5), so each Instagram account connects elsewhere at once; the accounts are named on the `tenancy.organization.delete` audit entry. Automations, runs, logs, contacts, settings and events stay hidden until the purge removes every `app` row with the organization (`ON DELETE CASCADE`), whatever the `RESTRICT` links between them.
 - No log line carries a contact's email, phone, name, username or picture, or a message's text — request logs name the route or the path, never the query; a database failure is reduced to its code; and the personal keys are redacted (`sensitive-redaction.util.ts`).
@@ -718,6 +728,7 @@ A contact erase and a running automation meet on the contact's row: both lock it
 ### Failure modes
 
 - **Any part of a contact delete fails** → the whole erase rolls back: no run cancelled, no copy cleared, no audit entry; the team tries again. A repeat after success is `404 contact_not_found`.
+- **A bulk erase piece fails** → that piece rolls back, its cursor included; the resume duty re-adds the action within about 2 minutes and the piece runs again — a contact it already erased is skipped (live only), one who arrived after the click is never picked, and the tag counts move once per committed piece. A stored filter that no longer reads ends the action `failed`; what earlier pieces erased stays erased. A delete that never started (its first piece was never queued) is failed by the resume duty once it is 15 minutes old (`CONTACT_BULK_DELETE_START_DEADLINE_SECONDS`), erasing nobody; a finished or failed delete drops its snapshot (feat-audience AU-D37).
 - **The answer arrives just before the 7-day check** → the cancel re-checks the wait in its update, so the run goes on. With `SCALED_SWEEPS_ENABLED`, an answer that happened before the deadline but still waits in intake holds the run, and intake taking in her event ends a stale run first (the expiry on read), so the event starts afresh (R13, AU3–AU4). **One organization's cancel fails** → counted, logged and sent to Sentry; its runs stay due for the next hour.
 - **A deleted automation is still pointed at** → skipped (`blockedCount`) and tried again the next day.
 - **A night is skipped, or a clean-up runs twice** → the next one catches up; a repeat removes nothing. A run stopped at its batch cap leaves the rest to the next day.

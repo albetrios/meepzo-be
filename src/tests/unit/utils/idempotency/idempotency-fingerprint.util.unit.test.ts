@@ -1,7 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import {
   buildIdempotencyRequestFingerprint,
+  IDEMPOTENCY_SECRET_RESPONSE_FIELD_NAMES,
   isIdempotencyRouteExcluded,
+  isSecretResponseFieldName,
   responseBodyContainsSecretFields,
 } from '@/shared/utils/idempotency/idempotency-fingerprint.util.js';
 
@@ -104,6 +106,51 @@ describe('isIdempotencyRouteExcluded', () => {
   });
 });
 
+// feat-audience AU-D36: the one name rule the response cache and the contact property key share.
+describe('isSecretResponseFieldName', () => {
+  it('answers true for every exact name, including those that hold no secret fragment', () => {
+    for (const name of IDEMPOTENCY_SECRET_RESPONSE_FIELD_NAMES) {
+      expect(isSecretResponseFieldName(name)).toBe(true);
+    }
+    for (const name of [
+      'download_url',
+      'upload_url',
+      'file_url',
+      'thumbnail_url',
+      'recovery_codes',
+    ]) {
+      expect(isSecretResponseFieldName(name)).toBe(true);
+    }
+  });
+
+  it('answers true for a name holding a secret fragment, in any case', () => {
+    for (const name of [
+      'api_key',
+      'session_id',
+      'coupon_secret',
+      'discount_token',
+      'Client_Secret',
+    ]) {
+      expect(isSecretResponseFieldName(name)).toBe(true);
+    }
+  });
+
+  it('matches the exact names exactly: a near miss without a fragment is not a secret', () => {
+    for (const name of ['file_urls', 'download', 'upload', 'thumbnail', 'recovery_code']) {
+      expect(isSecretResponseFieldName(name)).toBe(false);
+    }
+    expect(isSecretResponseFieldName('discount_code')).toBe(false);
+  });
+
+  it('is the rule the body walk applies to every key, nested ones included', () => {
+    const body = (name: string): string =>
+      JSON.stringify({ data: { id: 'con_1', properties: { [name]: 'value' } } });
+    for (const name of ['file_url', 'download_url', 'api_key', 'file_urls', 'download']) {
+      expect(responseBodyContainsSecretFields(body(name))).toBe(isSecretResponseFieldName(name));
+    }
+  });
+});
+
 describe('responseBodyContainsSecretFields', () => {
   it('detects token and raw key fields in JSON responses', () => {
     expect(
@@ -136,6 +183,35 @@ describe('responseBodyContainsSecretFields', () => {
     expect(
       responseBodyContainsSecretFields(JSON.stringify({ data: { upload_url: 'https://s3/...' } })),
     ).toBe(true);
+  });
+
+  it('feat-audience AU-D35: a secret-named field holding null holds no secret, so the answer is cached', () => {
+    // The export start (RC-7) answers `download_url: null` — no link exists yet.
+    expect(
+      responseBodyContainsSecretFields(
+        JSON.stringify({
+          data: {
+            id: 'cexp_1',
+            status: 'pending',
+            download_url: null,
+            download_url_expires_at: null,
+          },
+        }),
+      ),
+    ).toBe(false);
+    expect(
+      responseBodyContainsSecretFields(JSON.stringify({ data: { access_token: null, id: 'x' } })),
+    ).toBe(false);
+    // A value under the same name still keeps the answer out of the cache.
+    expect(
+      responseBodyContainsSecretFields(
+        JSON.stringify({ data: { download_url: 'https://s3/key?X-Amz-Signature=abc' } }),
+      ),
+    ).toBe(true);
+    // A secret-named object, even an empty one, still counts as a value.
+    expect(responseBodyContainsSecretFields(JSON.stringify({ data: { refresh_token: {} } }))).toBe(
+      true,
+    );
   });
 
   it('C-5: flags the signed media URLs', () => {

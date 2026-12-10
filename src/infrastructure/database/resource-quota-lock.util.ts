@@ -63,6 +63,13 @@ export const RESOURCE_QUOTA_LOCK_NAMESPACE = {
    * (fix-dm-engine-hardening WH7, F35).
    */
   INSTAGRAM_WEBHOOK_EVENT_KEY: 0x49_57_45_4b,
+  /**
+   * Per-channel-account contact property cap (`CONTACT_PROPERTIES_MAX_PER_CHANNEL_ACCOUNT`), keyed
+   * by `<organization id>:<channel account id>`. ASCII `CPRP`. The add counts the account's
+   * properties and inserts under it, so two concurrent adds never both pass the cap
+   * (feat-audience routes-final § 1.B CP1, ROUTE row R7).
+   */
+  CONTACT_PROPERTY: 0x43_50_52_50,
 } as const;
 
 /**

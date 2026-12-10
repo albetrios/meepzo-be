@@ -1,25 +1,30 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { eq, sql } from 'drizzle-orm';
 
-// Pieces of 2 instead of 500, so a handful of contacts spans several pieces (WC-36).
+// Pieces of 2 instead of 500 (a delete's 100), so a handful of contacts spans several pieces (WC-36).
 vi.mock('@/domains/app/sub-domains/contact/contact.constants.js', async (importOriginal) => ({
   ...(await importOriginal<object>()),
   CONTACT_BULK_ACTION_PIECE_SIZE: 2,
+  CONTACT_BULK_DELETE_PIECE_SIZE: 2,
 }));
 
 import { env } from '@/shared/config/env.config.js';
+import { CONTACT_BULK_DELETE_START_DEADLINE_SECONDS } from '@/domains/app/sub-domains/contact/contact.constants.js';
 import type { RepairDutyContext } from '@/infrastructure/queue/worker-runtime/repair-duty.util.js';
 import type { OrganizationService } from '@/domains/tenancy/sub-domains/organization/organization.service.js';
 import { organizations } from '@/domains/tenancy/sub-domains/organization/organization.schema.js';
 import { ContactRepository } from '@/domains/app/sub-domains/contact/contact.repository.js';
 import { ContactService } from '@/domains/app/sub-domains/contact/contact.service.js';
+import { BroadcastSegmentConditionService } from '@/domains/app/sub-domains/broadcast/broadcast-segment/broadcast-segment-condition.service.js';
+import type { ContactFilterBody } from '@/domains/app/sub-domains/contact/contact.dto.js';
 import type {
-  ContactBulkActionFilter,
   ContactBulkActionJobInput,
   ContactBulkActionResumeInput,
   ContactTagChangeEvent,
 } from '@/domains/app/sub-domains/contact/contact.types.js';
 import { contact_bulk_actions } from '@/domains/app/sub-domains/contact/contact-bulk-action/contact-bulk-action.schema.js';
+import { createWorkerContactBulkActionRepository } from '@/domains/app/sub-domains/contact/contact-bulk-action/contact-bulk-action.repository.js';
+import { runOrganizationScopedWorkerJob } from '@/infrastructure/queue/worker-runtime/worker-processor.util.js';
 import {
   type ContactBulkActionTaskInput,
   contactBulkActionCursorJobId,
@@ -46,8 +51,9 @@ vi.setConfig({ testTimeout: 60_000, hookTimeout: 60_000 });
  * WC-12; AC-8): route 21 writes the row in its commit, each piece commits its contacts and the
  * row's cursor together, a piece that fails mid-way leaves the cursor where the last commit put it,
  * and the resume duty re-enqueues a stalled action from that cursor — the organization resolved
- * first (K12). Every write runs in the job's organization scope, so the suite also holds under
- * `pnpm test:rls-role`.
+ * first (K12). A bulk delete always writes its row, holding its snapshot, whatever the flag
+ * (feat-audience AU-D34). Every write runs in the job's organization scope, so the suite also holds
+ * under `pnpm test:rls-role`.
  */
 describe('contact bulk action row and resume (database, AC-8)', () => {
   const enabled = env.RESUME_SWEEPS_ENABLED;
@@ -57,6 +63,10 @@ describe('contact bulk action row and resume (database, AC-8)', () => {
   let events: ContactTagChangeEvent[];
   let failOnEventCall: number | null;
   let eventCalls: number;
+  /** The contacts the erasure step ran for (a delete's erase body), in order. */
+  let erasedContactIds: number[];
+  /** The contact whose erasure step throws — a delete piece crashing mid-way. */
+  let failOnErasureOf: number | null;
   let queued: ContactBulkActionJobInput[];
   let resumed: ContactBulkActionResumeInput[];
   let service: ContactService;
@@ -83,6 +93,8 @@ describe('contact bulk action row and resume (database, AC-8)', () => {
     events = [];
     failOnEventCall = null;
     eventCalls = 0;
+    erasedContactIds = [];
+    failOnErasureOf = null;
     queued = [];
     resumed = [];
     organizationService = {
@@ -93,38 +105,39 @@ describe('contact bulk action row and resume (database, AC-8)', () => {
   });
 
   function buildService(bulkActionQueue: typeof queue): ContactService {
-    return new ContactService(new ContactRepository(), organizationService, [], async () => null, {
-      tagEventRecorder: {
-        recordContactTagEvents: async ({ events: recorded }) => {
-          eventCalls += 1;
-          // A crash between the piece's contacts and its commit: the unit rolls back.
-          if (eventCalls === failOnEventCall) throw new Error('piece crashed mid-way');
-          events.push(...recorded);
-        },
+    const erasureSteps = [
+      async ({ contactId }: { contactId: number }) => {
+        // A crash in the middle of a delete piece: the unit rolls back, cursor included.
+        if (contactId === failOnErasureOf) throw new Error('erase crashed mid-way');
+        erasedContactIds.push(contactId);
       },
-      bulkActionQueue,
-    });
+    ];
+    return new ContactService(
+      new ContactRepository(),
+      organizationService,
+      erasureSteps,
+      async () => null,
+      {
+        tagEventRecorder: {
+          recordContactTagEvents: async ({ events: recorded }) => {
+            eventCalls += 1;
+            // A crash between the piece's contacts and its commit: the unit rolls back.
+            if (eventCalls === failOnEventCall) throw new Error('piece crashed mid-way');
+            events.push(...recorded);
+          },
+        },
+        bulkActionQueue,
+        audienceFilter: new BroadcastSegmentConditionService(),
+      },
+    );
   }
 
   afterEach(() => {
     env.RESUME_SWEEPS_ENABLED = enabled;
   });
 
-  /** Route 21's filter "tagged lead" with every other filter unset. */
-  const leadFilter = (): ContactBulkActionFilter => ({
-    q: undefined,
-    tags: ['lead'],
-    hasEmail: undefined,
-    hasPhone: undefined,
-    isFollowingAccount: undefined,
-    firstSeenFrom: undefined,
-    firstSeenTo: undefined,
-    automationPublicId: undefined,
-    isOptedOut: undefined,
-    isAutomationsPaused: undefined,
-    cameInVia: [],
-    firstAutomationPublicId: undefined,
-  });
+  /** Route 21's filter "tagged lead" as sent (the wire shape, stored verbatim — feat-audience CB1). */
+  const leadFilter = (): ContactFilterBody => ({ tags: 'lead' });
 
   const caller = () => ({
     scope: PRINCIPAL_SCOPE.JOB({ organizationPublicId: organization.public_id }),
@@ -145,6 +158,15 @@ describe('contact bulk action row and resume (database, AC-8)', () => {
       WHERE organization_id = ${organization.id}`);
   }
 
+  /** Moves the action's start back by `seconds` — its last piece with it (none committed yet). */
+  async function backdateStart(seconds: number): Promise<void> {
+    await getOperatorDatabase().execute(sql`
+      UPDATE app.contact_bulk_actions
+      SET started_at = now() - make_interval(secs => ${seconds}),
+        last_piece_at = now() - make_interval(secs => ${seconds})
+      WHERE organization_id = ${organization.id}`);
+  }
+
   /** The first piece's task input from what route 21 queued (as `app.tasks.ts` builds it). */
   function firstPieceOf(input: ContactBulkActionJobInput): ContactBulkActionTaskInput {
     return contactBulkActionTaskInputSchema.parse({
@@ -155,6 +177,7 @@ describe('contact bulk action row and resume (database, AC-8)', () => {
       tag: input.tag,
       contactPublicIds: input.contactPublicIds,
       filter: input.filter,
+      ...(input.selectedAt === undefined ? {} : { selectedAt: input.selectedAt }),
       actorUserPublicId: input.actorUserPublicId,
       afterContactPublicId: null,
     });
@@ -225,7 +248,7 @@ describe('contact bulk action row and resume (database, AC-8)', () => {
     });
     expect(row!.selection).toEqual({
       contactPublicIds: null,
-      filter: { tags: ['lead'], cameInVia: [] },
+      filter: { tags: 'lead' },
     });
     expect(contactBulkActionCursorJobId(first)).toBe(`contact-bulk-${first.bulkActionToken}-start`);
   });
@@ -338,6 +361,263 @@ describe('contact bulk action row and resume (database, AC-8)', () => {
       contacts[2]!.id,
       contacts[3]!.id,
     ]);
+  });
+
+  it('re-queues a stalled running delete with its kind and click time; the resumed chain erases the rest and ends the row done (feat-audience WC-4)', async () => {
+    const contacts = await leads(5);
+    await service.startBulkAction({
+      caller: caller(),
+      input: {
+        channelAccountPublicId: account.public_id,
+        action: 'delete',
+        tag: null,
+        contactPublicIds: null,
+        filter: leadFilter(),
+      },
+    });
+    expect(queued).toHaveLength(1);
+    const first = firstPieceOf(queued[0]!);
+    const [started] = await readActions();
+    expect(started).toMatchObject({ action: 'delete', tag: null, status: 'running' });
+    expect(started!.selection).toEqual({
+      contactPublicIds: null,
+      filter: { tags: 'lead' },
+      selectedAt: queued[0]!.selectedAt,
+    });
+
+    // Piece 1 erases two contacts and commits the cursor; then the chain stalls.
+    await runPiece(first);
+    await backdateLastPiece(3);
+    const outcome = await runContactBulkActionResumeDuty({
+      context: context(),
+      queue,
+      runInDatabaseSlot: slot,
+    });
+
+    expect(outcome).toEqual({ done: 1, backlog: 0 });
+    expect(resumed).toHaveLength(1);
+    expect(resumed[0]).toMatchObject({
+      bulkActionToken: first.bulkActionToken,
+      action: 'delete',
+      tag: null,
+      selectedAt: queued[0]!.selectedAt,
+      afterContactPublicId: contacts[1]!.public_id,
+    });
+    let next: ContactBulkActionTaskInput | null = contactBulkActionTaskInputSchema.parse({
+      ...firstPieceOf(resumed[0]!),
+      afterContactPublicId: resumed[0]!.afterContactPublicId,
+    });
+    while (next !== null) next = await runPiece(next);
+    const [row] = await readActions();
+    expect(row).toMatchObject({
+      status: 'done',
+      done_count: 5,
+      cursor: contacts[4]!.public_id,
+      selected_contact_ids: null,
+    });
+    for (const contact of contacts) {
+      expect((await readContactRow(contact.id))?.deleted_at).toBeInstanceOf(Date);
+    }
+  });
+
+  /** Starts a bulk delete of every lead (the route's filter), answering the route's answer. */
+  function startLeadDeletion() {
+    return service.startBulkAction({
+      caller: caller(),
+      input: {
+        channelAccountPublicId: account.public_id,
+        action: 'delete',
+        tag: null,
+        contactPublicIds: null,
+        filter: leadFilter(),
+      },
+    });
+  }
+
+  it('a delete piece that fails mid-way rolls back with its cursor; the resumed chain and a stale retry erase each snapshot contact exactly once (AU-D34)', async () => {
+    const contacts = await leads(5);
+    await startLeadDeletion();
+    const first = firstPieceOf(queued[0]!);
+    const second = await runPiece(first);
+
+    // Piece 2 erases contact 3, then crashes on contact 4: both, and the cursor, roll back.
+    failOnErasureOf = contacts[3]!.id;
+    await expect(runPiece(second!)).rejects.toThrow('erase crashed mid-way');
+    failOnErasureOf = null;
+    let [row] = await readActions();
+    expect(row).toMatchObject({ status: 'running', done_count: 2, cursor: contacts[1]!.public_id });
+    expect((await readContactRow(contacts[2]!.id))?.deleted_at).toBeNull();
+    const stepsBeforeResume = erasedContactIds.length;
+
+    // The duty re-adds it from the committed cursor; the resumed chain runs to the snapshot's end.
+    await backdateLastPiece(3);
+    await runContactBulkActionResumeDuty({ context: context(), queue, runInDatabaseSlot: slot });
+    expect(resumed).toHaveLength(1);
+    expect(resumed[0]).toMatchObject({
+      action: 'delete',
+      afterContactPublicId: contacts[1]!.public_id,
+    });
+    let next: ContactBulkActionTaskInput | null = contactBulkActionTaskInputSchema.parse({
+      ...firstPieceOf(resumed[0]!),
+      afterContactPublicId: resumed[0]!.afterContactPublicId,
+    });
+    while (next !== null) next = await runPiece(next);
+    // The crashed piece's own job, retried late, finds the row done and erases nobody.
+    expect(await runPiece(second!)).toBeNull();
+
+    // Neither skipped nor repeated: after the crash, exactly contacts 3–5, once each.
+    expect(erasedContactIds.slice(stepsBeforeResume)).toEqual(
+      contacts.slice(2).map((contact) => contact.id),
+    );
+    [row] = await readActions();
+    expect(row).toMatchObject({ status: 'done', done_count: 5, cursor: contacts[4]!.public_id });
+    for (const contact of contacts) {
+      expect((await readContactRow(contact.id))?.deleted_at).toBeInstanceOf(Date);
+    }
+  });
+
+  it('with RESUME_SWEEPS_ENABLED off a delete still writes its row with its snapshot, and its pieces erase from it (AU-D34)', async () => {
+    env.RESUME_SWEEPS_ENABLED = false;
+    const contacts = await leads(3);
+
+    const result = await startLeadDeletion();
+
+    expect(result).toEqual({ action: 'delete', matched_count: 3, is_queued: true });
+    const [started] = await readActions();
+    expect(started).toMatchObject({
+      action: 'delete',
+      status: 'running',
+      token: queued[0]!.bulkActionToken,
+    });
+    expect(started!.selected_contact_ids?.map(Number)).toEqual(
+      contacts.map((contact) => contact.id),
+    );
+    let next: ContactBulkActionTaskInput | null = firstPieceOf(queued[0]!);
+    while (next !== null) next = await runPiece(next);
+    expect(erasedContactIds).toEqual(contacts.map((contact) => contact.id));
+    const [row] = await readActions();
+    expect(row).toMatchObject({ status: 'done', done_count: 3, cursor: contacts[2]!.public_id });
+    // The duty stays off with the flag.
+    await backdateLastPiece(3);
+    expect(
+      await runContactBulkActionResumeDuty({ context: context(), queue, runInDatabaseSlot: slot }),
+    ).toEqual({ done: 0, backlog: 0 });
+  });
+
+  it('with RESUME_SWEEPS_ENABLED off a delete whose first piece cannot be queued ends its row failed and answers the error — nobody erased (AU-D34)', async () => {
+    env.RESUME_SWEEPS_ENABLED = false;
+    const contacts = await leads(1);
+    service = buildService({
+      ...queue,
+      enqueueContactBulkAction: async () => {
+        throw new Error('redis down');
+      },
+    });
+
+    await expect(startLeadDeletion()).rejects.toThrow('redis down');
+
+    const [row] = await readActions();
+    expect(row).toMatchObject({
+      action: 'delete',
+      status: 'failed',
+      done_count: 0,
+      selected_contact_ids: null,
+    });
+    expect(row!.finished_at).not.toBeNull();
+    expect((await readContactRow(contacts[0]!.id))?.deleted_at).toBeNull();
+  });
+
+  it('fails a delete that never started once it is past its start deadline: no piece queued, snapshot cleared, nobody erased — and a stray first piece erases nobody (AU-D34)', async () => {
+    const contacts = await leads(3);
+    await startLeadDeletion();
+    // Its first piece was never taken (with the flag off its owner got the error and the failed
+    // write failed too): the row is running, no cursor, nothing done.
+    await backdateStart(CONTACT_BULK_DELETE_START_DEADLINE_SECONDS + 60);
+
+    const outcome = await runContactBulkActionResumeDuty({
+      context: context(),
+      queue,
+      runInDatabaseSlot: slot,
+    });
+
+    expect(outcome).toEqual({ done: 1, backlog: 0 });
+    expect(resumed).toEqual([]);
+    const [row] = await readActions();
+    expect(row).toMatchObject({
+      action: 'delete',
+      status: 'failed',
+      cursor: null,
+      done_count: 0,
+      selected_contact_ids: null,
+    });
+    expect(row!.finished_at).not.toBeNull();
+    // The first piece's job, run late, finds the row failed and erases nobody.
+    expect(await runPiece(firstPieceOf(queued[0]!))).toBeNull();
+    expect(erasedContactIds).toEqual([]);
+    for (const contact of contacts) {
+      expect(await readContactRow(contact.id)).toMatchObject({ deleted_at: null, tags: ['lead'] });
+    }
+    // A failed row is never listed again.
+    await runContactBulkActionResumeDuty({ context: context(), queue, runInDatabaseSlot: slot });
+    expect(resumed).toEqual([]);
+  });
+
+  it.each([
+    ['never started, younger than its start deadline', 'unstarted'],
+    ['started before its start deadline, one piece committed', 'started'],
+  ] as const)('still re-queues a stalled delete %s (AU-D34)', async (_label, progress) => {
+    const contacts = await leads(3);
+    await startLeadDeletion();
+    if (progress === 'started') await runPiece(firstPieceOf(queued[0]!));
+    // Stalled past the 2-minute cutoff; begun either inside or well past the start deadline.
+    await backdateStart(
+      progress === 'unstarted' ? 3 * 60 : CONTACT_BULK_DELETE_START_DEADLINE_SECONDS + 60,
+    );
+
+    const outcome = await runContactBulkActionResumeDuty({
+      context: context(),
+      queue,
+      runInDatabaseSlot: slot,
+    });
+
+    expect(outcome).toEqual({ done: 1, backlog: 0 });
+    expect(resumed).toHaveLength(1);
+    expect(resumed[0]).toMatchObject({
+      action: 'delete',
+      bulkActionToken: queued[0]!.bulkActionToken,
+      afterContactPublicId: progress === 'unstarted' ? null : contacts[1]!.public_id,
+    });
+    const [row] = await readActions();
+    expect(row).toMatchObject({ action: 'delete', status: 'running' });
+    expect(row!.selected_contact_ids?.map(Number)).toEqual(contacts.map((contact) => contact.id));
+  });
+
+  it('keeps a delete running when its first piece commits before the duty fails it — the fail is guarded on nothing done (AU-D37)', async () => {
+    const contacts = await leads(3);
+    await startLeadDeletion();
+    // The duty listed it as never started past its deadline; its first piece commits before the
+    // duty's fail runs (the fail re-checks the row after the piece's lock is released).
+    await runPiece(firstPieceOf(queued[0]!));
+    await backdateStart(CONTACT_BULK_DELETE_START_DEADLINE_SECONDS + 60);
+    const [beforeFail] = await readActions();
+
+    const isFailed = await slot(() =>
+      runOrganizationScopedWorkerJob({
+        job: { organizationPublicId: organization.public_id },
+        processor: (databaseHandle) =>
+          createWorkerContactBulkActionRepository(databaseHandle).markFailed({
+            organizationId: organization.id,
+            bulkActionId: beforeFail!.id,
+            requireNeverStarted: true,
+          }),
+      }),
+    );
+
+    expect(isFailed).toBe(false);
+    const [row] = await readActions();
+    expect(row).toMatchObject({ action: 'delete', status: 'running', finished_at: null });
+    expect(row!.done_count).toBeGreaterThan(0);
+    expect(row!.selected_contact_ids?.map(Number)).toEqual(contacts.map((contact) => contact.id));
   });
 
   it('resolves the organization first: a suspended organization’s stalled action is failed, not resumed (K12)', async () => {

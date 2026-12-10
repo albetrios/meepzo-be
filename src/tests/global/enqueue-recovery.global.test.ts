@@ -137,6 +137,11 @@ const JOB_NAME_RECOVERY: Readonly<Record<string, Recovery>> = {
   // change-instagram-ux-polish WC-5: the comment's `reply_check_at` is the outbox — the claim's
   // 5-minute hold brings a lost settle read due again (the 1-hour cap clears it at worst).
   'comment-reply-settle': { sweep: 'repair-comment-reply-settle' },
+  // feat-audience WC-5, WC-6 (CE9): the export row is the outbox, with no repair duty.
+  'contact-export': {
+    reason:
+      "the requester's status read re-queues a pending or processing export past its stale age",
+  },
   // feat-automation-health HPC3: the five-minute sweep adds every organization's task again.
   'health-evaluation': { sweep: 'sweep-health-evaluation' },
   'instagram-analytics-fill': {

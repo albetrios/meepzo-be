@@ -1,6 +1,6 @@
 ================================================================================
   ROUTE CATALOG — Meepzo Backend
-  Total routes: 257
+  Total routes: 265
 ================================================================================
 
 Legend:
@@ -13,7 +13,7 @@ Legend:
 
 ================================================================================
   DOMAIN: APP (/api/v1/app)
-  Routes: 105
+  Routes: 113
 ================================================================================
 
   — Sub Domains —
@@ -41,6 +41,13 @@ Legend:
   DELETE /api/v1/app/broadcasts/:broadcast_id                     204  -    team  PERM: automation:delete
   POST   /api/v1/app/broadcasts/:broadcast_id/cancel              200  req  team  PERM: automation:update
   POST   /api/v1/app/broadcasts/:broadcast_id/send                200  req  team  PERM: automation:update
+  POST   /api/v1/app/contact-exports                              200  req  team  PERM: contact:export
+  GET    /api/v1/app/contact-exports/:contact_export_id           200  -    team  PERM: contact:export
+  GET    /api/v1/app/contact-properties                           200  -    team  PERM: contact:read
+  POST   /api/v1/app/contact-properties                           200  req  team  PERM: contact:update
+  GET    /api/v1/app/contact-properties/:contact_property_id      200  -    team  PERM: contact:read
+  PATCH  /api/v1/app/contact-properties/:contact_property_id      200  -    team  PERM: contact:update
+  DELETE /api/v1/app/contact-properties/:contact_property_id      204  -    team  PERM: contact:update
   GET    /api/v1/app/contact-tags                                 200  -    team  PERM: contact:read
   GET    /api/v1/app/contacts                                     200  -    team  PERM: contact:read
   GET    /api/v1/app/contacts/:contact_id                         200  -    team  PERM: contact:read
@@ -52,18 +59,19 @@ Legend:
   GET    /api/v1/app/contacts/:contact_id/failed-messages/summary  200  -    team  PERM: contact:read
   GET    /api/v1/app/contacts/:contact_id/trace                   200  -    team  PERM: contact:read
   POST   /api/v1/app/contacts/bulk-actions                        200  req  team  PERM: contact:update
+  POST   /api/v1/app/contacts/bulk-deletions                      200  req  team  PERM: contact:delete
   GET    /api/v1/app/health/problems                              200  -    team  PERM: automation:read
   GET    /api/v1/app/saved-replies                                200  -    team  PERM: contact:read
   POST   /api/v1/app/saved-replies                                200  req  team  PERM: contact:update
   GET    /api/v1/app/saved-replies/:saved_reply_id                200  -    team  PERM: contact:read
   PATCH  /api/v1/app/saved-replies/:saved_reply_id                200  -    team  PERM: contact:update
   DELETE /api/v1/app/saved-replies/:saved_reply_id                204  -    team  PERM: contact:update
-  GET    /api/v1/app/segments                                     200  -    team  PERM: automation:read
-  POST   /api/v1/app/segments                                     200  req  team  PERM: automation:create
-  GET    /api/v1/app/segments/:segment_id                         200  -    team  PERM: automation:read
-  PATCH  /api/v1/app/segments/:segment_id                         200  -    team  PERM: automation:update
-  DELETE /api/v1/app/segments/:segment_id                         204  -    team  PERM: automation:delete
-  POST   /api/v1/app/segments/audience-count                      200  req  team  PERM: automation:read
+  GET    /api/v1/app/segments                                     200  -    team  PERM: contact:read
+  POST   /api/v1/app/segments                                     200  req  team  PERM: contact:update
+  GET    /api/v1/app/segments/:segment_id                         200  -    team  PERM: contact:read
+  PATCH  /api/v1/app/segments/:segment_id                         200  -    team  PERM: contact:update
+  DELETE /api/v1/app/segments/:segment_id                         204  -    team  PERM: contact:update
+  POST   /api/v1/app/segments/audience-count                      200  req  team  PERM: contact:read
   GET    /api/v1/app/social/channel-accounts                      200  -    team  PERM: channel-account:read
   GET    /api/v1/app/social/channel-accounts/:channel_account_id  200  -    team  PERM: channel-account:read
   DELETE /api/v1/app/social/channel-accounts/:channel_account_id  204  -    team  PERM: channel-account:manage
@@ -348,16 +356,16 @@ Legend:
   SUMMARY
 ================================================================================
 
-  Total routes    : 257
+  Total routes    : 265
   Public          : 20
   Authenticated   : 63
   Role-guarded    : 12
-  Perm-guarded    : 157
+  Perm-guarded    : 165
   Token-guarded   : 5
-  Team-only (O)   : 113
+  Team-only (O)   : 121
 
 ================================================================================
-  IDEMPOTENCY-REQUIRED WRITES (36) — X-Idempotency-Key required
+  IDEMPOTENCY-REQUIRED WRITES (39) — X-Idempotency-Key required
 ================================================================================
 
   Routes flagged I = req reject a missing or reused key (422); every other write
@@ -370,8 +378,11 @@ Legend:
     POST /api/v1/app/broadcasts
     POST /api/v1/app/broadcasts/:broadcast_id/cancel
     POST /api/v1/app/broadcasts/:broadcast_id/send
+    POST /api/v1/app/contact-exports
+    POST /api/v1/app/contact-properties
     POST /api/v1/app/contacts/:contact_id/failed-messages/retry
     POST /api/v1/app/contacts/bulk-actions
+    POST /api/v1/app/contacts/bulk-deletions
     POST /api/v1/app/saved-replies
     POST /api/v1/app/segments
     POST /api/v1/app/segments/audience-count
@@ -428,9 +439,9 @@ Legend:
   App:
     automation:create             automation:delete             automation:read
     automation:update             channel-account:manage        channel-account:read
-    contact:delete                contact:read                  contact:update
-    instagram-account:manage      instagram-account:read        instagram-comment:manage
-    instagram-webhook-event:read
+    contact:delete                contact:export                contact:read
+    contact:update                instagram-account:manage      instagram-account:read
+    instagram-comment:manage      instagram-webhook-event:read
 
   Global Roles:
     super_admin                   user

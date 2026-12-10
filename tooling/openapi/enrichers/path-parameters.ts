@@ -50,6 +50,8 @@ const ENTITY_LABELS: Record<PublicIdEntity, string> = {
   broadcast: 'broadcast',
   organizationEntitlementOverride: 'entitlement override',
   healthProblem: 'health problem',
+  contactProperty: 'contact property',
+  contactExport: 'contact export',
 };
 
 /** Stable, realistic 21-char example core (alphabet [a-z0-9]). */

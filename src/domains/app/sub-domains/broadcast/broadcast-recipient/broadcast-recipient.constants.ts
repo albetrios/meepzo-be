@@ -24,7 +24,9 @@ export const BROADCAST_RECIPIENT_STATUSES_WITH_REASON = [
 
 /**
  * The recipient's own reasons (7.C.3): she got a broadcast lately, the owner typed to her, her chat
- * closed, her stop word or pause, the broadcast cancelled or switched off, her erasure. The message
+ * closed, her stop word or pause, the broadcast cancelled or switched off, her erasure, or she held
+ * an open automation run when a `skip_in_automation` broadcast's audience was built
+ * (`in_automation`, feat-audience BR1 — a row made `skipped`, never sent). The message
  * reasons a channel reports (`person_error`, `tries_used_up`, …) are stored as they come, so the
  * column checks only the shape ({@link BROADCAST_RECIPIENT_REASON_PATTERN}) — broadcasts name no
  * channel's list (BC18).
@@ -38,6 +40,7 @@ export const BROADCAST_RECIPIENT_REASONS = [
   'broadcast_cancelled',
   'plan_feature_off',
   'contact_deleted',
+  'in_automation',
 ] as const;
 
 /** One of {@link BROADCAST_RECIPIENT_REASONS}. */

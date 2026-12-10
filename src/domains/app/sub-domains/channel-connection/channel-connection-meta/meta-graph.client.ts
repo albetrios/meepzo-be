@@ -106,7 +106,7 @@ const INSTAGRAM_MEDIA_FIELDS =
 const INSTAGRAM_STORY_FIELDS = 'id,media_type,media_url,thumbnail_url,permalink,timestamp';
 /** A person's profile and follow status in one read (contacts CQ3, the follow check). */
 const INSTAGRAM_USER_PROFILE_FIELDS =
-  'name,username,profile_pic,follower_count,is_user_follow_business';
+  'name,username,profile_pic,follower_count,is_user_follow_business,is_business_follow_user';
 
 /**
  * Receives Meta's usage read from one answer's headers (MC19, S13) — the channel connection's usage
@@ -2014,6 +2014,8 @@ export interface InstagramUserProfile {
   followerCount: number | null;
   /** `is_user_follow_business` — the follow check; `null` when Instagram did not say. */
   isUserFollowingBusiness: boolean | null;
+  /** `is_business_follow_user` — the account follows them; `null` when Instagram did not say. */
+  isBusinessFollowingUser: boolean | null;
 }
 
 /**
@@ -2022,7 +2024,7 @@ export interface InstagramUserProfile {
  *
  * @remarks
  * - **Algorithm:** `GET /v27.0/{igsid}?fields=name,username,profile_pic,follower_count,
- *   is_user_follow_business` with the token in the `Authorization` header.
+ *   is_user_follow_business,is_business_follow_user` with the token in the `Authorization` header.
  * - **Failure modes:** `MetaGraphApiError` (`refused` when Instagram will not show this person).
  * - **Side effects:** one Instagram call.
  * - **Notes:** Instagram shows the profile only of someone who messaged or commented; callers fail
@@ -2051,6 +2053,8 @@ export async function readInstagramUserProfile({
     followerCount: readAnswerCount(answer.follower_count),
     isUserFollowingBusiness:
       typeof answer.is_user_follow_business === 'boolean' ? answer.is_user_follow_business : null,
+    isBusinessFollowingUser:
+      typeof answer.is_business_follow_user === 'boolean' ? answer.is_business_follow_user : null,
   };
 }
 

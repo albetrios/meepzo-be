@@ -25,6 +25,8 @@
     "broadcastDoneMessage": "{{broadcastName}} finished: {{sentCount}} sent, {{skippedCount}} skipped, {{replyCount}} replies.",
     "broadcastStoppedTitle": "Broadcast stopped",
     "broadcastStoppedMessage": "{{broadcastName}} was stopped: an automation in its audience conditions was deleted. Open it to see who already got it, then send a new one.",
+    "broadcastStoppedPropertyGoneTitle": "Broadcast stopped",
+    "broadcastStoppedPropertyGoneMessage": "{{broadcastName}} was stopped: a custom property in its audience conditions was deleted. Open it to see who already got it, then send a new one.",
     "automationBackfillDoneTitle": "Past comments done",
     "automationBackfillDoneMessage": "{{automationName}} finished reading past comments: {{found}} found, {{matched}} matched, {{queuedCount}} replies queued.",
     "billingTrialEndingTitle": "Your trial ends soon",

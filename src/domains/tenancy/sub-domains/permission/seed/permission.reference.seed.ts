@@ -69,6 +69,8 @@ export const SYSTEM_PERMISSIONS = [
   // feat-instagram-dm-sending P20 (TN2): a contact's note, tags and pause.
   { code: 'contact:update', name: 'Update Contacts', category: 'contacts' },
   { code: 'contact:delete', name: 'Delete Contacts', category: 'contacts' },
+  // feat-audience CE2 (AU-D18): the contact CSV export — Owner and Admin.
+  { code: 'contact:export', name: 'Export Contacts', category: 'contacts' },
 ] as const;
 
 /**

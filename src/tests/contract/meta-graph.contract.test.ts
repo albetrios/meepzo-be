@@ -981,7 +981,7 @@ describe('Meta outbound contract (`meta-graph.client`)', () => {
       expect(mediaItem).toEqual(mediaItemSuccessFixture);
     });
 
-    test("the profile read and the follow check come from one read of the person's Instagram-scoped id", async () => {
+    test("the profile read, the follow check and whether the account follows her come from one read of the person's Instagram-scoped id", async () => {
       z.object({
         name: z.string().min(1),
         username: z.string().min(1),
@@ -995,7 +995,8 @@ describe('Meta outbound contract (`meta-graph.client`)', () => {
       graphWithAccountToken()
         .get(`${GRAPH_VERSION_PATH}/${userProfileSuccessFixture.id}`)
         .query({
-          fields: 'name,username,profile_pic,follower_count,is_user_follow_business',
+          fields:
+            'name,username,profile_pic,follower_count,is_user_follow_business,is_business_follow_user',
           ...appSecretProofQuery(),
         })
         .reply(200, userProfileSuccessFixture);
@@ -1005,13 +1006,15 @@ describe('Meta outbound contract (`meta-graph.client`)', () => {
         instagramScopedUserId: userProfileSuccessFixture.id,
       });
 
-      // `false` stays `false` — a person who does not follow is not "unknown".
+      // `false` stays `false` — a person who does not follow is not "unknown"; Meta's documented
+      // sample answers `is_business_follow_user: true` — the account follows her (feat-audience CT11).
       expect(userProfile).toEqual({
         name: userProfileSuccessFixture.name,
         username: userProfileSuccessFixture.username,
         profilePictureUrl: userProfileSuccessFixture.profile_pic,
         followerCount: userProfileSuccessFixture.follower_count,
         isUserFollowingBusiness: false,
+        isBusinessFollowingUser: true,
       });
     });
   });

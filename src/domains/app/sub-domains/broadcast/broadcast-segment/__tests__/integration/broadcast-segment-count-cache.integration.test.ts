@@ -9,8 +9,9 @@ import {
   FREE_PLAN_FEATURES,
 } from '@/domains/billing/sub-domains/plan/seed/plan.reference.seed.js';
 import { createTestSubscription } from '@/domains/billing/__tests__/factories/subscription.factory.js';
-import { segmentConditionsSchema } from '@/domains/app/sub-domains/broadcast/broadcast-segment/broadcast-segment.dto.js';
+import { segmentConditionsSchema } from '@/domains/app/sub-domains/broadcast/broadcast-segment/broadcast-segment-condition.dto.js';
 import { hashConditions } from '@/domains/app/sub-domains/broadcast/broadcast-segment/broadcast-segment.service.js';
+import { getCachedSegmentCount } from '@/domains/app/sub-domains/broadcast/broadcast-segment/broadcast-segment-count.cache.js';
 import { runSegmentCountTask } from '@/domains/app/sub-domains/broadcast/broadcast-segment/workers/broadcast-segment-count.processor.js';
 import { createTestPlan } from '@/tests/factories/plan.factory.js';
 import { getOperatorDatabase, operatorQuery } from '@/tests/helpers/operator-database.js';
@@ -31,6 +32,9 @@ import {
   insertContact,
   insertInstagramAccount,
 } from '@/domains/app/sub-domains/contact/__tests__/factories/contact.factory.js';
+import { insertAutomation } from '@/domains/app/sub-domains/automation/__tests__/factories/automation.factory.js';
+import { insertAutomationRun } from '@/domains/app/sub-domains/automation/automation-run/__tests__/factories/automation-run.factory.js';
+import { insertInstagramConversation } from '@/domains/app/sub-domains/instagram-conversation/__tests__/factories/instagram-conversation.factory.js';
 
 const AUDIENCE_COUNT_PATH = testApiPath('/app/segments/audience-count');
 
@@ -243,6 +247,174 @@ describe('Segment count copy (route 82, BC14)', () => {
     expect(counted.statusCode).toBe(200);
     expect((counted.json() as { data: Record<string, unknown> }).data).toMatchObject({
       matched: 2,
+      is_counting: false,
+    });
+  });
+
+  it('counts a tree of has_unread, window_open and in_automation right and caches it under its own hash (feat-audience R3, BSC6)', async () => {
+    const { team, account } = await teamWithContacts(2);
+    const organizationId = team.organization.id;
+    const channelAccountId = account.channel_account_id;
+    const automation = await insertAutomation({ organizationId, instagramAccountId: account.id });
+    const anHourAgo = new Date(Date.now() - 3_600_000);
+    /** A contact with an unread conversation or not, a window open or not, in a run or not. */
+    const addInboxContact = async ({
+      unreadCount,
+      isWindowOpen,
+      isInRun,
+    }: {
+      unreadCount: number;
+      isWindowOpen: boolean;
+      isInRun: boolean;
+    }) => {
+      const contact = await insertContact({
+        organizationId,
+        instagramAccountId: account.id,
+        last_direct_message_received_at: isWindowOpen ? anHourAgo : null,
+      });
+      await insertInstagramConversation({
+        organizationId,
+        channelAccountId,
+        contactId: contact.id,
+        unread_count: unreadCount,
+      });
+      if (isInRun) {
+        await insertAutomationRun({
+          organizationId,
+          automationId: automation.id,
+          contactId: contact.id,
+        });
+      }
+    };
+    await addInboxContact({ unreadCount: 2, isWindowOpen: true, isInRun: true });
+    await addInboxContact({ unreadCount: 2, isWindowOpen: true, isInRun: false });
+    await addInboxContact({ unreadCount: 2, isWindowOpen: false, isInRun: true });
+    await addInboxContact({ unreadCount: 0, isWindowOpen: true, isInRun: true });
+    const inboxConditions = segmentConditionsSchema.parse({
+      op: 'and',
+      items: [
+        { field: 'has_unread', value: true },
+        { field: 'window_open', value: true },
+        { field: 'in_automation', value: true },
+      ],
+    });
+    // The two email contacts have no conversation, never wrote and are in no run.
+    const nobodyCounted = segmentConditionsSchema.parse({
+      op: 'and',
+      items: [
+        { field: 'has_unread', value: false },
+        { field: 'window_open', value: false },
+        { field: 'in_automation', value: false },
+      ],
+    });
+
+    const counted = await count({ team, account, conditions: inboxConditions });
+    expect(counted.statusCode).toBe(200);
+    expect(matchedOf(counted)).toBe(1);
+    expect(matchedOf(await count({ team, account, conditions: nobodyCounted }))).toBe(2);
+
+    expect(hashConditions(inboxConditions)).not.toBe(hashConditions(nobodyCounted));
+    await warmCopy({ team, account, conditions: inboxConditions });
+    // Written straight to Postgres: the warm copy of this tree is served until its 60 s.
+    await addInboxContact({ unreadCount: 1, isWindowOpen: true, isInRun: true });
+    expect(matchedOf(await count({ team, account, conditions: inboxConditions }))).toBe(1);
+    // The same facts under another tree are another key: counted inline, the new contact included.
+    const reordered = segmentConditionsSchema.parse({
+      op: 'and',
+      items: [
+        { field: 'in_automation', value: true },
+        { field: 'window_open', value: true },
+        { field: 'has_unread', value: true },
+      ],
+    });
+    expect(matchedOf(await count({ team, account, conditions: reordered }))).toBe(2);
+  });
+
+  it('counts skipped_in_automation — the part of can_receive_now in a run — and carries it in the copy (feat-audience R4, BS5)', async () => {
+    const { team, account } = await teamWithContacts(1);
+    const organizationId = team.organization.id;
+    const automation = await insertAutomation({ organizationId, instagramAccountId: account.id });
+    const anHourAgo = new Date(Date.now() - 3_600_000);
+    /** An email contact whose window is open or not, in a run or not. */
+    const addEmailContactWith = async ({
+      isWindowOpen,
+      isInRun,
+    }: {
+      isWindowOpen: boolean;
+      isInRun: boolean;
+    }) => {
+      const contact = await insertContact({
+        organizationId,
+        instagramAccountId: account.id,
+        email: `${randomUUID()}@example.com`,
+        email_collected_at: new Date(),
+        last_direct_message_received_at: isWindowOpen ? anHourAgo : null,
+      });
+      if (isInRun) {
+        await insertAutomationRun({
+          organizationId,
+          automationId: automation.id,
+          contactId: contact.id,
+        });
+      }
+    };
+    await addEmailContactWith({ isWindowOpen: true, isInRun: true });
+    await addEmailContactWith({ isWindowOpen: true, isInRun: false });
+    // In a run, but her chat is closed: not in can_receive_now, so never in skipped_in_automation.
+    await addEmailContactWith({ isWindowOpen: false, isInRun: true });
+
+    const inline = await count({ team, account });
+    expect(inline.statusCode).toBe(200);
+    expect((inline.json() as { data: Record<string, unknown> }).data).toMatchObject({
+      matched: 4,
+      can_receive_now: 2,
+      skipped_in_automation: 1,
+      is_counting: false,
+    });
+
+    await warmCopy({ team, account, conditions: EMAIL_CONDITIONS });
+    const key = {
+      organizationPublicId: team.organization.public_id,
+      channelAccountPublicId: account.public_id,
+      conditionsHash: hashConditions(EMAIL_CONDITIONS),
+    };
+    expect(await getCachedSegmentCount(key)).toMatchObject({
+      matched: 4,
+      canReceiveNow: 2,
+      skippedInAutomation: 1,
+    });
+    // Written straight to Postgres: the warm copy still answers its own three numbers.
+    await addEmailContactWith({ isWindowOpen: true, isInRun: true });
+    const served = await count({ team, account });
+    expect((served.json() as { data: Record<string, unknown> }).data).toMatchObject({
+      matched: 4,
+      can_receive_now: 2,
+      skipped_in_automation: 1,
+    });
+  });
+
+  it('reads an older copy without skipped_in_automation as a miss and counts again (feat-audience R4, BS5)', async () => {
+    const { team, account } = await teamWithContacts(2);
+    const key = {
+      organizationPublicId: team.organization.public_id,
+      channelAccountPublicId: account.public_id,
+      conditionsHash: hashConditions(EMAIL_CONDITIONS),
+    };
+    // The payload the previous release wrote: two numbers and the time.
+    await redisConnection.set(
+      `app:segment_count:${key.organizationPublicId}:${key.channelAccountPublicId}:${key.conditionsHash}`,
+      JSON.stringify({ matched: 99, can_receive_now: 99, counted_at: new Date().toISOString() }),
+      'EX',
+      60,
+    );
+    expect(await getCachedSegmentCount(key)).toBeNull();
+
+    const counted = await count({ team, account });
+    expect(counted.statusCode).toBe(200);
+    expect((counted.json() as { data: Record<string, unknown> }).data).toMatchObject({
+      matched: 2,
+      can_receive_now: 0,
+      skipped_in_automation: 0,
       is_counting: false,
     });
   });

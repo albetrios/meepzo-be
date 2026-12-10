@@ -26,11 +26,14 @@ export interface BroadcastAudiencePieceInput {
 }
 
 /**
- * What one piece of the audience build did (WC-40): the recipients it made, the ones whose first
- * message could not be saved (`skipped`), where the next piece starts, and whether this was the last.
+ * What one piece of the audience build did (WC-40): the recipients it made, the ones made `skipped`
+ * (her first message could not be saved, or she held an open run — `in_automation`, feat-audience
+ * BR3), where the next piece starts, and whether this was the last.
  */
 export interface BroadcastAudiencePieceResult {
+  /** Every recipient row the piece made — `waiting` and `skipped` · `in_automation` alike. */
   createdCount: number;
+  /** The rows made `skipped` — a refused first message or `in_automation`; never more than created. */
   skippedCount: number;
   /** The last contact this piece read (`con_…`) — the next piece's `afterContactPublicId`. */
   lastContactPublicId: string | null;

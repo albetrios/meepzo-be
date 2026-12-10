@@ -16,13 +16,15 @@ broadcast lane (R45).
 
 ## Layout
 
-- `broadcast-segment/` — saved audiences of one account (`app.segments`), the audience builder and
-  the audience count — [Broadcast segment](broadcast-segment/broadcast-segment.overview.md)
+- `broadcast-segment/` — saved audiences of one account (`app.segments`), the audience count and
+  the one condition language every contact filter reads (`broadcast-segment-condition.*`,
+  feat-audience R1) — [Broadcast segment](broadcast-segment/broadcast-segment.overview.md)
 - the folder root — the broadcast itself: `broadcast.schema.ts` (`app.broadcasts`, prefix `brc_`),
   `broadcast.repository.ts` (the list, the reads, each status move as one guarded `UPDATE`, the
   segment delete's draft step), `broadcast.service.ts` (`BroadcastService` — draft, edit, send,
   cancel, delete), `broadcast-automation-check.service.ts` (`resolveBroadcastAutomationsOrCancel`
-  — the conditions' automations, or the `automation_gone` cancel and its notice), DTOs (the automation's message schema and the segment condition tree reused),
+  — the conditions' automations, or the `automation_gone` cancel and its notice;
+  `cancelBroadcastForInvalidAudience` — the `audience_invalid` cancel), DTOs (the automation's message schema and the segment condition tree reused),
   validator (each message's own automation checks), serializer, controller (the five audit
   actions), routes 70–76, `seed/`
 - `broadcast-recipient/` — who a broadcast goes to and what happened (`app.broadcast_recipients`,
@@ -34,7 +36,8 @@ broadcast lane (R45).
 - One account each (BC5): a segment and a broadcast name their channel account at create and keep
   it; their conditions read only that account's contacts; a broadcast's segment and its button
   automation (`start_automation_id`, a live automation) are the account's.
-- The automation codes gate every route (P20): `automation:read` · `create` · `update` · `delete`.
+- The automation codes gate every broadcast route (P20): `automation:read` · `create` · `update` ·
+  `delete`; the six segment routes use `contact:read` / `contact:update` (feat-audience BS1).
 - PRO through the plan's switches (BC3, BC19, P76, P83): segment create, edit and the audience count
   need the `segments` switch; broadcast create and send the `broadcasts` switch; reading, editing a
   draft, cancelling and deleting stay open. The read-only plan refuses the send only.
@@ -61,7 +64,7 @@ stateDiagram-v2
   waiting_for_chats --> done: end duty at ends_at (R47)
   draft --> cancelled: route 76
   scheduled --> cancelled: route 76 or plan_feature_off
-  sending --> cancelled: route 76, organization_off (R12) or automation_gone
+  sending --> cancelled: route 76, organization_off (R12), automation_gone or audience_invalid
   waiting_for_chats --> cancelled: route 76, plan_feature_off or automation_gone
 ```
 
@@ -77,7 +80,7 @@ Route 75 refuses a draft whose conditions name a deleted automation (`422`, an `
 `resolveBroadcastAutomationsOrCancel` (`broadcast-automation-check.service.ts`) runs before the
 audience piece, the "when her chat opens" match and the waiting broadcast's matched count. When an
 automation was purged since the send, the broadcast becomes `cancelled` · `automation_gone`
-(`cancelForAutomationGone`, a guarded `UPDATE` from an active status). Nothing more is built or
+(`cancelForAudienceProblem`, a guarded `UPDATE` from an active status). Nothing more is built or
 matched, and the automation editors get one `broadcast.stopped` notice (`automation_problem` kind,
 in-app and email, keyed `broadcast-stopped:<brc_…>`, sent in a savepoint so a failed notice is
 logged and never undoes the cancel or the webhook intake around it). The notice carries the caller's
@@ -85,6 +88,35 @@ own scope — the job's, or the delete route's request scope when an automation 
 end hook reaches "when her chat opens" — never one the check mints (the principal-scope minting
 policy). The segment SQL never reads a missing
 automation as id `0`: `automationIdOf` throws.
+
+A custom property named in the conditions takes the same path (feat-audience AU-D30). Its delete is
+refused while a live segment or an unfinished broadcast names it (CP8), so only a race reaches a
+gone one. Route 75 then refuses the send with an `errors[]` item `conditions` ·
+`conditions_invalid`. After the send, `resolveBroadcastAutomationsOrCancel` cancels the broadcast
+`cancelled` · `audience_invalid` and sends the same `broadcast.stopped` notice, whose copy
+(`broadcastStoppedPropertyGone`) names a deleted custom property. A gone automation keeps
+`automation_gone` when both are gone. The background segment count counts nothing.
+
+The broadcast's copy of the conditions is re-read strictly before any SQL (feat-audience BS4, BCC2,
+WC-1, WC-8): route 75 refuses a draft whose stored tree no longer reads (`422`, an `errors[]` item
+`conditions` · `conditions_invalid`); the audience piece cancels a `sending` broadcast whose copy no
+longer reads as `cancelled` · `audience_invalid` (`cancelBroadcastForInvalidAudience`, the same
+guarded `UPDATE`, a warning and no notice — the owner sees the reason on the broadcast); the "when
+her chat opens" match passes such a broadcast over with a warning (the end duty ends it at its end
+time), and the waiting broadcast's matched count answers nothing for it.
+
+`skip_in_automation` (feat-audience R4 — BC1–BC3, BR1–BR4; AU-D10–AU-D12; migration
+`20261209104636_app_broadcasts_skip_in_automation.sql`) says whether people in an automation are
+skipped. It is `true` for a new broadcast (the migration set every existing non-draft broadcast to
+`false`), set on create and edit, and frozen at send — the edit's `409 broadcast_not_draft` guards it.
+It acts only at the audience build of a `now` or `scheduled` broadcast: a matched contact who holds an
+open run when her piece is built becomes a `skipped` · `in_automation` recipient with no message,
+counted in `matched` and `skipped` (so the totals meet the count's `skipped_in_automation`). Someone
+who starts a run after her row was made still gets the message — the sending lane is not changed
+(BC6). A `when_chat_opens` broadcast ignores it: she always waits until her runs end. "Holds an open
+run" has one definition, the contact folder's `contactHoldsOpenRunSql`
+(`contact/contact-open-run.repository.ts`), read by the build, the hold, the count and the
+`in_automation` condition.
 
 With `RESUME_SWEEPS_ENABLED` (fix-dm-engine-hardening R12, BC1, BC2, BC5) the broadcast row is the
 audience build's outbox: each piece commits `audience_cursor` / `audience_piece_at` with its

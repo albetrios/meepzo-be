@@ -9,7 +9,7 @@ nothing is left `open` without an owner.
 
 | Source (file:line) | Item | Requirement | Feature | Acceptance | Status |
 | --- | --- | --- | --- | --- | --- |
-| `BRIEF.md:12` | What changes 1 — public redirect, click recorded on contact + run/broadcast | `operations.link-redirect`, `data.tracked-link`, `data.link-click`, `data.link-code-lookup` | link-tracking | A-1, A-2 | covered |
+| `BRIEF.md:12` | What changes 1 — public redirect, click recorded on contact + run/broadcast | `operations.link-redirect`, `data.tracked-link`, `data.link-click`, `data.link-code-resolver` | link-tracking | A-1, A-2 | covered |
 | `BRIEF.md:18` | What changes 2 — rewrite URLs at send, incl. versions, untracked when env unset | `integrations.link-rewrite`, `quality.link-env-flag` | link-tracking | A-1 | covered |
 | `BRIEF.md:21` | What changes 3a — `clicked_link` segment condition | `operations.clicked-link-condition` | link-tracking | A-3 | covered |
 | `BRIEF.md:21` | What changes 3b — `counts.link_clicks` on the contact | `data.contact-link-clicks` | link-tracking | A-3 | covered |
@@ -22,9 +22,9 @@ nothing is left `open` without an owner.
 | `BRIEF.md:41` | What changes 10 — en + es copy for every kind | `notifications.email-copy` | email-only-notifications | A-8 | covered |
 | `BRIEF.md:69` | Rule — `LINK_REDIRECT_BASE_URL`, unset → untracked | `quality.link-env-flag` | link-tracking | A-1 | covered |
 | `BRIEF.md:71` | Rule — automations and broadcasts | `integrations.link-rewrite` | link-tracking | A-1 | covered |
-| `BRIEF.md:72` | Rule — links forever, click retention | `data.tracked-link`, `quality.click-retention`, `background.click-retention` | link-tracking | A-2 | covered |
+| `BRIEF.md:72` | Rule — links forever, click retention | `data.tracked-link`, `background.click-retention` | link-tracking | A-2 | covered |
 | `BRIEF.md:73` | Rule — no open redirect | `access.link-redirect-public`, `quality.no-open-redirect` | link-tracking | A-2 | covered |
-| `BRIEF.md:75` | Rule — global lookup, RLS for tenant rows, fail-open, rate limit | `data.link-code-lookup`, `quality.redirect-fail-open`, `quality.redirect-rate-limit` | link-tracking | A-2 | covered |
+| `BRIEF.md:75` | Rule — global lookup, RLS for tenant rows, fail-open, rate limit | `data.link-code-resolver`, `quality.redirect-fail-open`, `quality.redirect-rate-limit` | link-tracking | A-2 | covered |
 | `BRIEF.md:78` | Rule — unique per button, crawlers ignored | `quality.unique-clicks` | link-tracking | A-3 | covered |
 | `BRIEF.md:81` | Rule — FORCE RLS on organization tables | `access.tenant-isolation` | all | A-9 | covered |
 | `BRIEF.md:83` | Rule — tag public id | `data.contact-tag` | tag-manager | A-4 | covered ([L-D26](decisions.md)) |

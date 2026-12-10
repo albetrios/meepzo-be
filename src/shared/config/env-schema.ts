@@ -882,6 +882,13 @@ const envSchemaBase = z.object({
   // Required (https) in production — see the FRONTEND_URL production refine below.
   FRONTEND_URL: z.url().optional(),
   API_DOCS_BASE_URL: z.url().optional(),
+  /**
+   * Public base of the tracked-link redirect `GET /l/{tracked_link_code}` (feat-notifications-links-
+   * tags-and-inbox TL3, TL11) — e.g. `https://l.example.com`. Set, every owner-typed http(s) URL an
+   * automation or broadcast sends goes out as `<base>/l/<code>`; unset, messages send exactly as
+   * before (K2). Production requires https (refine below).
+   */
+  LINK_REDIRECT_BASE_URL: z.url().optional(),
 
   // Rate limiting
   // Upper bound (audit #34) catches a fat-fingered value that would silently disable global
@@ -1846,6 +1853,26 @@ export const envSchema = envSchemaBase
       message:
         'FRONTEND_URL must be set to an https URL in production (emailed links and the OAuth callback are built from it).',
       path: ['FRONTEND_URL'],
+    },
+  )
+  .refine(
+    (data) => {
+      /**
+       * The tracked-link base (TL11) is optional everywhere; when production sets it, it must be
+       * https — a person's tap would otherwise leave Instagram over plaintext.
+       */
+      if (data.NODE_ENV !== 'production' || !data.LINK_REDIRECT_BASE_URL) {
+        return true;
+      }
+      try {
+        return new URL(data.LINK_REDIRECT_BASE_URL).protocol === 'https:';
+      } catch {
+        return false;
+      }
+    },
+    {
+      message: 'LINK_REDIRECT_BASE_URL, when set in production, must be an https URL.',
+      path: ['LINK_REDIRECT_BASE_URL'],
     },
   )
   .refine(

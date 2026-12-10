@@ -5,7 +5,7 @@
 
 Allowed values + description come from the explicit registry; the **default** and **required/optional**
 status are read from each Zod field, so this can never disagree with what boots. Registry coverage:
-**34 / 270** variables migrated to an explicit `{ allowed, description }` entry.
+**34 / 271** variables migrated to an explicit `{ allowed, description }` entry.
 
 | Variable | Allowed values | Default | In registry | Description |
 | --- | --- | --- | :---: | --- |
@@ -109,6 +109,7 @@ status are read from each Zod field, so this can never disagree with what boots.
 | `JWT_PUBLIC_KEY` | — | — *(required)* |  | — |
 | `JWT_SIGNING_KID` | — | `default` |  | — |
 | `LAPSED_PLAN_READ_ONLY_ENABLED` | true \| false (or 1 \| 0) | `false` | ✓ | Read-only mode for lapsed paid plans: a TEAM organization whose paid plan lapsed reports plan_access read_only once its grace ends (BILLING_DUNNING_GRACE_DAYS after the period end), and a cancelled paid plan from its period end. Free never ends. While read-only, only POST /app/automations/{automation_id}/go-live and POST /app/broadcasts/{broadcast_id}/send answer 403 organization_read_only (P10); drafts, edits, pause and delete stay open, as do billing, auth, team management and data export, so the owner can always pay. Off, every organization reports plan_access active. |
+| `LINK_REDIRECT_BASE_URL` | — | — *(optional)* |  | — |
 | `LOG_LEVEL` | fatal \| error \| warn \| info \| debug \| trace \| silent | `info` | ✓ | Pino log level. Enum-constrained so a typo fails at boot instead of silently degrading. |
 | `LOG_PRETTY` | — | `false` |  | — |
 | `MAIL_OUTBOX_RECLAIM_SENDING_MINUTES` | — | `30` |  | — |

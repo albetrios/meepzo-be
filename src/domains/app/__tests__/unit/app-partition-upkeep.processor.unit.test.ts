@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 /**
  * The shared partition upkeep's processor (feat-instagram-dm-sending WC-55, WHC13; P92, S17): the
- * fourteen tables in order under the upkeep's maintenance scope, the gauges, and the alerts; with
+ * sixteen tables in order under the upkeep's maintenance scope, the gauges, and the alerts; with
  * `SCALED_SWEEPS_ENABLED` (fix-dm-engine-hardening AW1, AW2, AW4, WC-16, WC-18) 60 days ahead and
  * one part per call, repeated while parts remain; without it the previous single call.
  */
@@ -138,6 +138,7 @@ describe('runAppPartitionUpkeepJob', () => {
       ['app.automation_outcome_day_counts', 60, 396, true, 1],
       ['app.automation_run_events', 60, 98, true, 1],
       ['app.automation_runs', 60, 98, true, 1],
+      ['app.tracked_link_clicks', 60, 396, true, 1],
     ]);
     expect(new Set(state.calls.map((call) => call.scope))).toEqual(
       new Set([{ kind: 'APP_PARTITION_UPKEEP' }]),

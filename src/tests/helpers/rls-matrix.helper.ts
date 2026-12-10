@@ -42,6 +42,8 @@ import { contact_activities } from '@/domains/app/sub-domains/contact/contact-ac
 import { instagram_conversations } from '@/domains/app/sub-domains/instagram-conversation/instagram-conversation.schema.js';
 import { instagram_conversation_messages } from '@/domains/app/sub-domains/instagram-conversation/instagram-conversation-message/instagram-conversation-message.schema.js';
 import { instagram_mentions } from '@/domains/app/sub-domains/instagram-account/instagram-mention/instagram-mention.schema.js';
+import { tracked_links } from '@/domains/app/sub-domains/tracked-link/tracked-link.schema.js';
+import { tracked_link_clicks } from '@/domains/app/sub-domains/tracked-link/tracked-link-click/tracked-link-click.schema.js';
 import { instagram_insight_snapshots } from '@/domains/app/sub-domains/instagram-account/instagram-insight/instagram-insight.schema.js';
 import { health_problems } from '@/domains/app/sub-domains/health-problem/health-problem.schema.js';
 import { instagram_story_insights } from '@/domains/app/sub-domains/instagram-account/instagram-insight/instagram-story-insight/instagram-story-insight.schema.js';
@@ -1418,6 +1420,49 @@ export async function seedRlsMatrixFixtures(): Promise<RlsTenantFixture> {
   rowIdsByTable.set(
     tableKey({ schemaName: 'app', tableName: 'automation_comment_logs' }),
     commentLogIds,
+  );
+
+  // Tracked links and their clicks (feat-notifications-links-tags-and-inbox R1): one link of each
+  // organization's automation, opened once.
+  const trackedLinkIds = { organizationA: 0, organizationB: 0 };
+  const trackedLinkClickIds = { organizationA: 0, organizationB: 0 };
+  for (const [side, organization] of [
+    ['organizationA', organizationA],
+    ['organizationB', organizationB],
+  ] as const) {
+    const [trackedLink] = await database
+      .insert(tracked_links)
+      .values({
+        organization_id: organization.id,
+        channel_account_id: channelAccountIds[side],
+        code: side === 'organizationA' ? 'rlsmatrixaaa' : 'rlsmatrixbbb',
+        instagram_outgoing_message_public_id: generatePublicId('instagramMessage'),
+        slot: 'button_1',
+        contact_id: contactIds[side],
+        automation_id: automationIds[side],
+        automation_run_public_id: generatePublicId('automationRun'),
+        target_url: 'https://example.com/rls-matrix',
+        first_clicked_at: new Date(),
+        counted_click_count: 1,
+      })
+      .returning();
+    trackedLinkIds[side] = trackedLink!.id;
+    const [click] = await database
+      .insert(tracked_link_clicks)
+      .values({
+        organization_id: organization.id,
+        tracked_link_id: trackedLink!.id,
+        clicked_at: new Date(),
+        is_counted: true,
+        client: 'person',
+      })
+      .returning();
+    trackedLinkClickIds[side] = click!.id;
+  }
+  rowIdsByTable.set(tableKey({ schemaName: 'app', tableName: 'tracked_links' }), trackedLinkIds);
+  rowIdsByTable.set(
+    tableKey({ schemaName: 'app', tableName: 'tracked_link_clicks' }),
+    trackedLinkClickIds,
   );
 
   return {

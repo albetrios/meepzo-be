@@ -58,6 +58,8 @@ TableGroup app {
   app.saved_replies
   app.segments
   app.sending_states
+  app.tracked_link_clicks
+  app.tracked_links
 }
 
 TableGroup audit {
@@ -1325,6 +1327,44 @@ Table app.sending_states {
 
 Note app.sending_states {
   'RLS: enabled\nPolicies: sending_states_maintenance_access\nFORCE ROW LEVEL SECURITY'
+}
+
+Table app.tracked_link_clicks {
+  clicked_at timestamptz [not null]
+  client varchar(8) [not null]
+  id bigint [increment, not null]
+  is_counted boolean [not null]
+  organization_id bigint [not null]
+  tracked_link_id bigint [not null]
+  indexes {
+    (id, clicked_at) [pk]
+  }
+}
+
+Note app.tracked_link_clicks {
+  'RLS: enabled\nPolicies: tracked_link_clicks_tenant_isolation\nFORCE ROW LEVEL SECURITY'
+}
+
+Table app.tracked_links {
+  AND 
+  automation_id bigint
+  automation_run_public_id varchar(28)
+  broadcast_id bigint
+  channel_account_id bigint [not null]
+  code varchar(12) [not null]
+  contact_id bigint [not null]
+  counted_click_count int [not null]
+  created_at timestamptz [not null]
+  first_clicked_at timestamptz
+  id bigint [pk, increment]
+  instagram_outgoing_message_public_id varchar(28) [not null]
+  organization_id bigint [not null]
+  slot varchar(24) [not null]
+  target_url varchar(2048) [not null]
+}
+
+Note app.tracked_links {
+  'Partitioned BY RANGE (clicked_at)\nRLS: enabled\nPolicies: tracked_links_tenant_isolation\nFORCE ROW LEVEL SECURITY'
 }
 
 Table audit.dead_letter_jobs {

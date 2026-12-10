@@ -68,6 +68,8 @@ export const EXPECTED_FORCE_RLS_TABLES: ForceRlsTableRef[] = [
   { schemaName: 'app', tableName: 'broadcasts' },
   { schemaName: 'app', tableName: 'broadcast_recipients' },
   { schemaName: 'app', tableName: 'sending_states' },
+  { schemaName: 'app', tableName: 'tracked_link_clicks' },
+  { schemaName: 'app', tableName: 'tracked_links' },
   { schemaName: 'audit', tableName: 'dead_letter_jobs' },
   { schemaName: 'audit', tableName: 'logs' },
   { schemaName: 'audit', tableName: 'outbox' },

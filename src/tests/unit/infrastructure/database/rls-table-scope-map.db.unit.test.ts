@@ -86,6 +86,10 @@ const RLS_TABLE_SCOPE_MAP: Record<string, readonly string[]> = {
     'app.current_organization_public_id',
     'app.global_retention_cleanup',
   ],
+  // Tracked links and their clicks (feat-notifications-links-tags-and-inbox R1): the part upkeep
+  // reads the clicks across organizations; the links carry the same sweep arm in USING only.
+  'app.tracked_links': ['app.current_organization_public_id', 'app.global_retention_cleanup'],
+  'app.tracked_link_clicks': ['app.current_organization_public_id', 'app.global_retention_cleanup'],
   // Notes (R4): organization-scoped only — nothing reads them across organizations.
   'app.instagram_conversation_notes': ['app.current_organization_public_id'],
   // Saved replies (R5): organization-scoped only.

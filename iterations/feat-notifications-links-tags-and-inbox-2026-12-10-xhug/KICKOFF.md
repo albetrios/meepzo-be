@@ -59,7 +59,7 @@ no push until the freeze (L-D6).
 
 | # | Work item | Kind | Depends on | Skill/driver | Acceptance | Assignee | Status |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| R1 | Schema — `app.tracked_links`, `app.tracked_link_clicks` (monthly), the resolver function + grants, RLS, the partition-upkeep row; env `LINK_REDIRECT_BASE_URL` — TLC1, TLC5, TLC6 | table | — | staged-build prompt (NEW table) | A-9 | Claude | open |
+| R1 | Schema — `app.tracked_links`, `app.tracked_link_clicks` (monthly), the resolver function + grants, RLS, the partition-upkeep row; env `LINK_REDIRECT_BASE_URL` — TLC1, TLC5, TLC6 | table | — | staged-build prompt (NEW table) | A-9 | Claude | done |
 | R2 | Tracked-link sub-domain — `GET /l/{tracked_link_code}` (302, root path, status + param exceptions), open/record service, crawler list, soft/hard limits, fail-open — TLC2, TLC4, TLC7 | sub-domain | R1 | `/be-build-requirement` | A-2, A-3 | Claude | open |
 | R3 | URL rewrite at send — `ensureTrackedLinks` upsert per (message, slot), compose util swap for automation + broadcast sends, every version — TLC3 | sub-domain | R2 | `/be-build-requirement` | A-1 | Claude | open |
 | R4 | Schema — `app.contact_tags` (+ RLS, backfill), `contact_bulk_actions.target_tag` + `rename_tag` CHECK — CGC1 | table | — | staged-build prompt (NEW table) | A-4, A-9 | Claude | open |

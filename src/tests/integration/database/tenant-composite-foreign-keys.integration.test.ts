@@ -329,6 +329,15 @@ const CONVERSIONS: readonly Conversion[] = [
     'restrict',
     'instagram_mentions_contact_fk',
   ),
+  // feat-notifications-links-tags-and-inbox R1 (§ 1.A.3): a tracked link names its account and contact.
+  link(
+    'app.tracked_links',
+    'channel_account_id',
+    'app.channel_accounts',
+    'restrict',
+    'tracked_links_channel_account_fk',
+  ),
+  link('app.tracked_links', 'contact_id', 'app.contacts', 'restrict', 'tracked_links_contact_fk'),
   link(
     'app.instagram_analytics_day_counts',
     'channel_account_id',
@@ -656,6 +665,20 @@ async function seedOrganizationWithLinks(): Promise<{ id: number }> {
       organization.id,
       Number(channelAccount?.id),
       Number(contact?.id),
+    ],
+  );
+  // One tracked link of the automation, sent to the contact (feat-notifications-links-tags-and-inbox R1).
+  await operatorQuery.unsafe(
+    `INSERT INTO app.tracked_links (organization_id, channel_account_id, code, instagram_outgoing_message_public_id, slot, contact_id, automation_id, automation_run_public_id, target_url)
+     VALUES ($1, $2, $3, $4, 'button_1', $5, $6, $7, 'https://example.com/composite')`,
+    [
+      organization.id,
+      Number(channelAccount?.id),
+      `ck${String(organization.id).padStart(10, '0')}`,
+      `igm_${String(organization.id).padStart(21, '0')}`,
+      Number(contact?.id),
+      Number(automation?.id),
+      `run_${String(organization.id).padStart(21, '0')}`,
     ],
   );
   // One day-count row of the account (feat-instagram-insights R1).

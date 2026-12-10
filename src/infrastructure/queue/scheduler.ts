@@ -307,7 +307,7 @@ function withSchedulerTimezone({
 }
 
 /**
- * The app domain's clean-ups: the shared partition upkeep of the fourteen time-split tables (the daily
+ * The app domain's clean-ups: the shared partition upkeep of the sixteen time-split tables (the daily
  * make and the hourly drop, feat-instagram-dm-sending WC-55, P96 — ROUTE row R49; runs, run events,
  * comment logs, messages, send attempts, webhook events and their keys — and, with
  * `SCALED_SWEEPS_ENABLED`, broadcast recipients (fix-dm-engine-hardening WC-18) — expire by part

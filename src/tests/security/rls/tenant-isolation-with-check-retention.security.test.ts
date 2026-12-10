@@ -81,6 +81,9 @@ const ORG_SCOPED_TABLES = [
   { schemaName: 'app', tableName: 'instagram_story_insights' },
   // Health problems (feat-automation-health R2): the clean-up's sweep arm in USING only.
   { schemaName: 'app', tableName: 'health_problems' },
+  // Tracked links and their clicks (feat-notifications-links-tags-and-inbox R1): the sweep arm in USING only.
+  { schemaName: 'app', tableName: 'tracked_links' },
+  { schemaName: 'app', tableName: 'tracked_link_clicks' },
 ] as const;
 
 async function resolveOrganizationInternalId(organizationPublicId: string): Promise<number> {

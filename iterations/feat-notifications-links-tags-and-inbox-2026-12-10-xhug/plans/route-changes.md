@@ -1,0 +1,63 @@
+# Route changes — feat-notifications-links-tags-and-inbox-2026-12-10-xhug
+
+MODE initial · Intake mode brief · Intake hash `1778c285466b` · 2026-12-10
+
+Proposals — kickoff confirms each route when it builds it; the built truth is `docs/routes.txt`.
+
+| Area | NEW | CHANGED | REMOVED |
+| --- | --- | --- | --- |
+| Link tracking | 1 | 0 | 0 |
+| Tags | 3 | 1 | 0 |
+| Inbox | 1 | 1 | 0 |
+| Audience (Developer B's, additive) | 0 | 5 | 0 |
+| Notification preferences | 0 | 2 | 0 |
+| **Total** | **5** | **9** | **0** |
+
+## Link tracking
+
+| # | Change | Method | Path | Access | Operation | Source |
+| --- | --- | --- | --- | --- | --- | --- |
+| RC-1 | NEW | GET | `/l/{tracked_link_code}` (outside `/api/v1`, a registered contract exception — [L-D29](decisions.md)) | public, no sign-in, rate-limited per IP | redirect to the stored URL, record the click | `BRIEF.md:12`, `:73`, `:75` |
+
+## Tags
+
+| # | Change | Method | Path | Access | Operation | Source |
+| --- | --- | --- | --- | --- | --- | --- |
+| RC-2 | CHANGED | GET | `/api/v1/app/contact-tags` | contact · read | list tags — adds `id`, `color` | `BRIEF.md:26` |
+| RC-3 | NEW | PATCH | `/api/v1/app/contact-tags/{contact_tag_id}` | contact · update | rename and/or recolour; rename into an existing name merges (target keeps id + colour); warns when in use | `BRIEF.md:26`, `:85` |
+| RC-4 | NEW | POST | `/api/v1/app/contact-tags/merge` | contact · update | merge 2+ tags into one; warns when in use | `BRIEF.md:26` |
+| RC-5 | NEW | DELETE | `/api/v1/app/contact-tags/{contact_tag_id}` | contact · delete | remove the tag from every contact; warns when in use | `BRIEF.md:26` |
+
+## Inbox
+
+| # | Change | Method | Path | Access | Operation | Source |
+| --- | --- | --- | --- | --- | --- | --- |
+| RC-6 | CHANGED | GET | `/api/v1/app/social/instagram/conversations/{instagram_conversation_id}/messages` | contact · read | adds what we sent (`content`) and the tap payload | `BRIEF.md:31`, `:35` |
+| RC-7 | NEW | POST | `/api/v1/app/social/instagram/conversations/{instagram_conversation_id}/messages/{instagram_conversation_message_id}/retry` | contact · update | retry a failed team reply (idempotency key) | `BRIEF.md:34`, `:97` |
+
+## Audience (Developer B's area — additive only, [L-D21](decisions.md))
+
+| # | Change | Method | Path | Access | Operation | Source |
+| --- | --- | --- | --- | --- | --- | --- |
+| RC-8 | CHANGED | POST | `/api/v1/app/segments` | automation · create | accepts the `clicked_link` condition | `BRIEF.md:21` |
+| RC-9 | CHANGED | PATCH | `/api/v1/app/segments/{segment_id}` | automation · update | accepts `clicked_link` | `BRIEF.md:21` |
+| RC-10 | CHANGED | POST | `/api/v1/app/segments/audience-count` | automation · read | counts `clicked_link` | `BRIEF.md:21` |
+| RC-11 | CHANGED | GET | `/api/v1/app/contacts`, `/api/v1/app/contacts/{contact_id}` | contact · read | adds `counts.link_clicks` | `BRIEF.md:21` |
+
+## Notification preferences (route in Developer B's `user/`; driven from the constants — [L-D28](decisions.md))
+
+| # | Change | Method | Path | Access | Operation | Source |
+| --- | --- | --- | --- | --- | --- | --- |
+| RC-12 | CHANGED | GET | `/api/v1/users/me/notification-preferences` | signed in | app kinds: new email defaults; IN_APP / WEB_PUSH read `false` | `BRIEF.md:39`, `:94` |
+| RC-13 | CHANGED | PUT | `/api/v1/users/me/notification-preferences` | signed in | app kinds: turning IN_APP / WEB_PUSH on is refused | `BRIEF.md:94` |
+
+## Before → after
+
+| # | Route | What changes | Before | After | Why |
+| --- | --- | --- | --- | --- | --- |
+| RC-2 | `GET /api/v1/app/contact-tags` | output | `{ tag, contact_count }` per tag | adds `id`, `color` | L-D12 |
+| RC-6 | `GET …/conversations/{instagram_conversation_id}/messages` | output | kind, text, attachments, status; a tap shows only its title | adds `content` for our sent messages and `tap_payload` for taps | `BRIEF.md:31`, `:35` |
+| RC-8–10 | segments | input | 21 → this branch's conditions | adds `clicked_link` (automation or broadcast + time window) | `BRIEF.md:21` |
+| RC-11 | contacts | output | no `counts` on this branch | `counts: { link_clicks }` | `BRIEF.md:21`, F10 |
+| RC-12 | `GET …/notification-preferences` | output | 3 kinds email-off by default; IN_APP stored per kind | every kind email-on by default; app kinds' IN_APP / WEB_PUSH `false` | L-D16, L-D18 |
+| RC-13 | `PUT …/notification-preferences` | behaviour | any channel may be set | app kinds: only EMAIL may be set on | L-D18 |

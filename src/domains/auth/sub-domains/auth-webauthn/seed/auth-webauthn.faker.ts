@@ -16,10 +16,14 @@ export interface BulkWebauthnProfile {
   backed_up: boolean;
   /** Supported client transports. */
   transports: string[];
+  /** The name the owner sees — the shape of the default built from the browser text ("Chrome on Mac"). */
+  name: string;
 }
 
 const DEVICE_TYPES = ['singleDevice', 'multiDevice'] as const;
 const TRANSPORTS = ['internal', 'usb', 'nfc', 'ble', 'hybrid'] as const;
+const BROWSERS = ['Chrome', 'Safari', 'Firefox', 'Edge'] as const;
+const DEVICES = ['Mac', 'Windows', 'iPhone', 'Android'] as const;
 
 /** Builds one fake passkey profile from the provided faker instance. */
 export function generateBulkWebauthn(faker: Faker): BulkWebauthnProfile {
@@ -30,5 +34,6 @@ export function generateBulkWebauthn(faker: Faker): BulkWebauthnProfile {
     device_type: deviceType,
     backed_up: deviceType === 'multiDevice',
     transports: faker.helpers.arrayElements(TRANSPORTS, { min: 1, max: 2 }),
+    name: `${faker.helpers.arrayElement(BROWSERS)} on ${faker.helpers.arrayElement(DEVICES)}`,
   };
 }

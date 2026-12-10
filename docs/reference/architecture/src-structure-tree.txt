@@ -1187,15 +1187,16 @@ src/
     │   │   │   ├── auth-me-context.integration.test.ts
     │   │   │   ├── auth-route-smoke.integration.test.ts
     │   │   │   ├── auth.integration.test.ts
+    │   │   │   ├── email-change.integration.test.ts
     │   │   │   ├── login-restores-last-organization.integration.test.ts
     │   │   │   ├── logout-revokes-token.integration.test.ts
     │   │   │   ├── organization-mfa-enforcement.integration.test.ts
-    │   │   │   ├── password-routes.integration.test.ts
     │   │   │   ├── refresh-preserves-active-organization.integration.test.ts
     │   │   │   ├── refresh-reuse-detection.integration.test.ts
     │   │   │   ├── refresh-rotates-token-hash.integration.test.ts
     │   │   │   ├── refresh-session-lifetime.integration.test.ts
-    │   │   │   └── step-up-email-code.integration.test.ts
+    │   │   │   ├── step-up-email-code.integration.test.ts
+    │   │   │   └── step-up-passkey.integration.test.ts
     │   │   ├── unit/
     │   │   │   ├── auth-me-context.serializer.unit.test.ts
     │   │   │   ├── auth-me-context.service.unit.test.ts
@@ -1216,13 +1217,14 @@ src/
     │   │   └── index.ts
     │   ├── handlers/
     │   │   ├── auth-auth-method.handlers.ts
+    │   │   ├── auth-email-change.handlers.ts
     │   │   ├── auth-email-confirmation.handlers.ts
     │   │   ├── auth-email-login.handlers.ts
     │   │   ├── auth-me-context.handlers.ts
     │   │   ├── auth-mfa.handlers.ts
     │   │   ├── auth-oauth.handlers.ts
-    │   │   ├── auth-password.handlers.ts
     │   │   ├── auth-session.handlers.ts
+    │   │   ├── auth-trusted-device.handlers.ts
     │   │   └── auth-webauthn.handlers.ts
     │   ├── seed/
     │   │   └── index.ts
@@ -1230,9 +1232,11 @@ src/
     │   │   ├── __tests__/
     │   │   │   └── unit/
     │   │   │   │   ├── audit-login.util.unit.test.ts
-    │   │   │   │   └── complete-first-factor-auth.unit.test.ts
+    │   │   │   │   ├── complete-first-factor-auth.unit.test.ts
+    │   │   │   │   └── provisional-factor.util.unit.test.ts
     │   │   ├── audit-login.util.ts
-    │   │   └── complete-first-factor-auth.ts
+    │   │   ├── complete-first-factor-auth.ts
+    │   │   └── provisional-factor.util.ts
     │   ├── sub-domains/
     │   │   ├── auth-method/
     │   │   │   ├── __tests__/
@@ -1247,6 +1251,7 @@ src/
     │   │   │   │   │   ├── auth-method.service.last-method-guard.unit.test.ts
     │   │   │   │   │   ├── auth-method.service.unit.test.ts
     │   │   │   │   │   ├── auth-method.validator.unit.test.ts
+    │   │   │   │   │   ├── email-change.service.unit.test.ts
     │   │   │   │   │   ├── email-confirmation.service.unit.test.ts
     │   │   │   │   │   ├── email-login.service.unit.test.ts
     │   │   │   │   │   ├── email-login.verify-atomicity.db.unit.test.ts
@@ -1299,9 +1304,9 @@ src/
     │   │   │   ├── auth-method.schema.ts
     │   │   │   ├── auth-method.service.ts
     │   │   │   ├── auth-method.types.ts
+    │   │   │   ├── email-change.service.ts
     │   │   │   ├── email-confirmation.service.ts
     │   │   │   ├── email-login.service.ts
-    │   │   │   ├── password-auth.service.ts
     │   │   │   └── verification-code.ts
     │   │   ├── auth-mfa/
     │   │   │   ├── __tests__/
@@ -1375,13 +1380,18 @@ src/
     │   │   │   │   ├── integration/
     │   │   │   │   │   └── auth-trusted-device.integration.test.ts
     │   │   │   │   └── unit/
-    │   │   │   │   │   └── auth-trusted-device.service.unit.test.ts
+    │   │   │   │   │   ├── auth-trusted-device.serializer.unit.test.ts
+    │   │   │   │   │   ├── auth-trusted-device.service.unit.test.ts
+    │   │   │   │   │   └── auth-trusted-device.validator.unit.test.ts
     │   │   │   ├── auth-trusted-device.constants.ts
+    │   │   │   ├── auth-trusted-device.dto.ts
     │   │   │   ├── auth-trusted-device.overview.md
     │   │   │   ├── auth-trusted-device.repository.ts
     │   │   │   ├── auth-trusted-device.schema.ts
+    │   │   │   ├── auth-trusted-device.serializer.ts
     │   │   │   ├── auth-trusted-device.service.ts
-    │   │   │   └── auth-trusted-device.types.ts
+    │   │   │   ├── auth-trusted-device.types.ts
+    │   │   │   └── auth-trusted-device.validator.ts
     │   │   └── auth-webauthn/
     │   │   │   ├── __tests__/
     │   │   │       ├── integration/
@@ -1391,12 +1401,14 @@ src/
     │   │   │       │   ├── webauthn-config.expected-origin.unit.test.ts
     │   │   │       │   ├── webauthn-credential.repository.counter-monotonicity.db.unit.test.ts
     │   │   │       │   ├── webauthn-credential.repository.counter-monotonicity.unit.test.ts
+    │   │   │       │   ├── webauthn-default-name.util.unit.test.ts
     │   │   │       │   ├── webauthn-user-verification.policy.unit.test.ts
     │   │   │       │   ├── webauthn.serializer.unit.test.ts
     │   │   │       │   ├── webauthn.service.authenticate-options.unit.test.ts
     │   │   │       │   ├── webauthn.service.ceremonies.unit.test.ts
     │   │   │       │   ├── webauthn.service.credential-management.unit.test.ts
     │   │   │       │   ├── webauthn.service.registration-cap.unit.test.ts
+    │   │   │       │   ├── webauthn.service.step-up.unit.test.ts
     │   │   │       │   └── webauthn.validator.unit.test.ts
     │   │   │   ├── seed/
     │   │   │       ├── auth-webauthn.bulk.seed.ts
@@ -1406,6 +1418,7 @@ src/
     │   │   │   ├── webauthn-challenge.ts
     │   │   │   ├── webauthn-credential.repository.ts
     │   │   │   ├── webauthn-credential.schema.ts
+    │   │   │   ├── webauthn-default-name.util.ts
     │   │   │   ├── webauthn.config.ts
     │   │   │   ├── webauthn.dto.ts
     │   │   │   ├── webauthn.serializer.ts
@@ -2141,6 +2154,7 @@ src/
     │   │   │       ├── integration/
     │   │   │       │   └── permissions.integration.test.ts
     │   │   │       └── unit/
+    │   │   │       │   ├── assert-grantable-permissions.util.unit.test.ts
     │   │   │       │   ├── authorization.service.configuration.unit.test.ts
     │   │   │       │   ├── authorization.service.unit.test.ts
     │   │   │       │   ├── permission-cache-lock-order.policy.unit.test.ts
@@ -2979,7 +2993,6 @@ src/
     │   │   ├── field-secret-encryption.util.ts
     │   │   ├── image-location.util.ts
     │   │   ├── jwt.util.ts
-    │   │   ├── password.util.ts
     │   │   ├── response-encryption-keyring.util.ts
     │   │   ├── safe-webhook-url-for-logs.util.ts
     │   │   ├── secrets-sub-key.util.ts
@@ -3147,6 +3160,7 @@ src/
     │   ├── turnstile.live.contract.test.ts
     │   └── webhook-request-id-forward.contract.test.ts
     ├── e2e/
+    │   ├── account-security.e2e.test.ts
     │   ├── billing-onboarding.e2e.test.ts
     │   ├── data-export-deletion.e2e.test.ts
     │   ├── e2e.overview.md
@@ -3436,7 +3450,8 @@ src/
     │   │   ├── oauth-callback.security.test.ts
     │   │   ├── open-redirect.security.test.ts
     │   │   ├── privilege-escalation.security.test.ts
-    │   │   └── session-invalidation.security.test.ts
+    │   │   ├── session-invalidation.security.test.ts
+    │   │   └── strong-step-up-gate-matrix.security.test.ts
     │   ├── authz/
     │   │   ├── admin-only.security.test.ts
     │   │   ├── auth-token-flow.security.test.ts
@@ -3922,7 +3937,6 @@ src/
     │   │   │   ├── image-location.util.unit.test.ts
     │   │   │   ├── jwt-key-material.unit.test.ts
     │   │   │   ├── jwt.util.unit.test.ts
-    │   │   │   ├── password.util.unit.test.ts
     │   │   │   ├── response-encryption-keyring.util.unit.test.ts
     │   │   │   ├── secrets-sub-key.util.unit.test.ts
     │   │   │   ├── sensitive-redaction.util.unit.test.ts

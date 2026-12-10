@@ -2,13 +2,20 @@ import { describe, it, expect, beforeAll, afterAll, beforeEach } from 'vitest';
 import type { FastifyInstance } from 'fastify';
 import { testApiPath } from '@/tests/helpers/test-api-prefix.helper.js';
 import { createTestApp } from '@/tests/helpers/test-app.js';
-import { injectUnauthenticated } from '@/tests/helpers/test-http-inject.helper.js';
+import {
+  injectAuthenticated,
+  injectUnauthenticated,
+} from '@/tests/helpers/test-http-inject.helper.js';
 import { cleanupDatabase } from '@/tests/helpers/test-database.js';
 import { createTestUser } from '@/tests/factories/user.factory.js';
 import { getOperatorDatabase } from '@/tests/helpers/operator-database.js';
 import { webauthn_credentials } from '@/domains/auth/sub-domains/auth-webauthn/webauthn-credential.schema.js';
 import { generatePublicId } from '@/shared/utils/identity/public-id.util.js';
 import type { InjectHttpResult } from '@/tests/helpers/test-http-inject.helper.js';
+import { generateTestTokenAndSession } from '@/tests/helpers/test-auth.js';
+import { seedRecentStepUpForTestUser } from '@/tests/helpers/test-step-up.helper.js';
+import { env } from '@/shared/config/env.config.js';
+import { ANTI_ENUMERATION_MINIMUM_DURATION_MS } from '@/shared/utils/security/anti-enumeration.util.js';
 
 /**
  * Account-enumeration resistance for the public auth surface.
@@ -158,5 +165,52 @@ describe('Security: auth account-enumeration resistance', () => {
     const { challenge: _unknownChallenge, ...unknownRest } = unknownData.options;
     expect(enrolledRest).toEqual(unknownRest);
     expect(Object.keys(enrolledData).sort()).toEqual(Object.keys(unknownData).sort());
+  });
+
+  it('auth/me/email-change: a free, a taken, a placeholder and an admin address answer alike, after the same floor (change-sign-in EM3, EM4)', async () => {
+    const adminEmail = env.GLOBAL_ADMIN_EMAILS?.split(',')[0]?.trim().toLowerCase();
+    if (!adminEmail) throw new Error('this test needs GLOBAL_ADMIN_EMAILS (src/tests/setup.ts)');
+    await createTestUser({ email: 'enumeration-change-taken@example.com', isEmailVerified: true });
+    await createTestUser({ email: 'enumeration-change-placeholder@example.com' });
+    const targets = [
+      'enumeration-change-free@example.com',
+      'enumeration-change-taken@example.com',
+      'enumeration-change-placeholder@example.com',
+      adminEmail,
+    ];
+
+    const answers: Array<{ status: number; keys: string[]; email_change_requested: unknown }> = [];
+    for (const target of targets) {
+      // A new person per target, so the 60 s wait of one ask does not answer the next.
+      const person = await createTestUser({ isEmailVerified: true });
+      const { token, sessionPublicId } = await generateTestTokenAndSession({
+        userId: person.public_id,
+      });
+      await seedRecentStepUpForTestUser(person.public_id, sessionPublicId, 'email_code');
+      const startedAt = Date.now();
+      const response = await injectAuthenticated(app, {
+        method: 'POST',
+        url: testApiPath('/auth/me/email-change'),
+        token,
+        payload: { email: target },
+      });
+      // The 300 ms floor hides the lookup's timing (the inject adds, never removes, time).
+      expect(Date.now() - startedAt).toBeGreaterThanOrEqual(
+        ANTI_ENUMERATION_MINIMUM_DURATION_MS - 5,
+      );
+      const data = (response.json() as { data?: Record<string, unknown> }).data ?? {};
+      expect(data.new_email).toBe(target);
+      answers.push({
+        status: response.statusCode,
+        keys: Object.keys(data).sort(),
+        email_change_requested: data.email_change_requested,
+      });
+    }
+    expect(answers[0]).toEqual({
+      status: 200,
+      keys: ['email_change_requested', 'expires_at', 'new_email', 'resend_after_seconds'],
+      email_change_requested: true,
+    });
+    for (const answer of answers) expect(answer).toEqual(answers[0]);
   });
 });

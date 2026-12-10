@@ -176,6 +176,7 @@ export const PARAM_NAME_TO_ENTITY = {
   session_id: 'authSession',
   mfa_method_id: 'authMethod',
   credential_id: 'webauthnCredential',
+  trusted_device_id: 'trustedDevice',
   notification_id: 'notification',
   webhook_id: 'webhook',
   plan_id: 'plan',

@@ -63,6 +63,7 @@ export async function seedAuthWebauthnBulk(context: SeedContext): Promise<void> 
         device_type: profile.device_type,
         backed_up: profile.backed_up,
         transports: profile.transports,
+        name: profile.name,
       })
       .onConflictDoNothing();
     inserted += 1;

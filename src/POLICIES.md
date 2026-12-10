@@ -100,11 +100,11 @@ The canonical exports live under [src/shared/constants/](src/shared/constants/) 
 
 - **Value**: 10 live trusted devices per person
 - **Source**: [src/domains/auth/sub-domains/auth-trusted-device/auth-trusted-device.constants.ts](src/domains/auth/sub-domains/auth-trusted-device/auth-trusted-device.constants.ts)
-- **Rationale**: Bounds the rows and the trusted surface per person (AT17); an 11th revokes the oldest under a per-user advisory lock.
+- **Rationale**: Bounds the rows and the trusted surface per person (AT17); an 11th revokes the oldest under a per-user advisory lock. Also the `LIMIT` of `GET /auth/me/trusted-devices`, which is not paginated (change-sign-in TD2).
 - **Consequences of change**:
   - Decreasing → people with many browsers lose trust on the oldest sooner.
-  - Increasing → more live trusted cookies per account.
-- **Last reviewed**: 2026-11-24
+  - Increasing → more live trusted cookies per account, and a longer unpaginated list.
+- **Last reviewed**: 2026-12-09
 
 ## WEBAUTHN_CHALLENGE_TTL_SECONDS
 
@@ -218,7 +218,7 @@ The canonical exports live under [src/shared/constants/](src/shared/constants/) 
 
 - **Value**: 20 wrong tries per email per 24 hours (`EMAIL_CODE_WRONG_TRIES_DAY_SECONDS`, from the first wrong try)
 - **Source**: [src/domains/auth/sub-domains/auth-method/verification-code.ts](src/domains/auth/sub-domains/auth-method/verification-code.ts)
-- **Rationale**: Passwords are off (feat-instagram-dm-sending P84), so the six-digit email code is the main way in; besides the 5 wrong tries per code (`VERIFICATION_CODE_MAX_VERIFY_ATTEMPTS`), one email may spend 20 wrong tries a day before `POST /auth/email/login` answers `429 code_day_limit` with the wait. Counted in Redis by the email's hash (it limits, it does not record — a lost counter only resets the limit); a successful sign-in clears it. A stranger can spend it (routes-final § 10.A.10) — Google, Apple and passkeys still work, and the signed-in step-up has its own count.
+- **Rationale**: Passwords are off (feat-instagram-dm-sending P84), so the six-digit email code is the main way in; besides the 5 wrong tries per code (`VERIFICATION_CODE_MAX_VERIFY_ATTEMPTS`), one email may spend 20 wrong tries a day before `POST /auth/email/login` answers `429 code_day_limit` with the wait. The email-change confirm (`POST /auth/me/email-change/confirm`) counts its wrong tries on the pending new address's counter and answers the same `429` at the limit — a new change request does not clear it (change-sign-in D-CL1). Counted in Redis by the email's hash (it limits, it does not record — a lost counter only resets the limit); a successful sign-in or email change clears it. A stranger can spend it (routes-final § 10.A.10) — Google, Apple and passkeys still work, and the signed-in step-up has its own count.
 - **Consequences of change**:
   - Decreasing → a stranger locks a person's email-code sign-in out sooner.
   - Increasing → more online guesses per email per day against the 10^6 code space.

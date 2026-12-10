@@ -3,14 +3,15 @@ import type { FastifyReply } from 'fastify';
 import { NotImplementedError, UnauthorizedError, ValidationError } from '@/shared/errors/index.js';
 import { createAuthController } from '@/domains/auth/auth.controller.js';
 import { createAuthSessionHandlers } from '@/domains/auth/handlers/auth-session.handlers.js';
+import { createAuthTrustedDeviceHandlers } from '@/domains/auth/handlers/auth-trusted-device.handlers.js';
 import { createAuthEmailLoginHandlers } from '@/domains/auth/handlers/auth-email-login.handlers.js';
 import { createAuthEmailConfirmationHandlers } from '@/domains/auth/handlers/auth-email-confirmation.handlers.js';
+import { createAuthEmailChangeHandlers } from '@/domains/auth/handlers/auth-email-change.handlers.js';
 import { createAuthOauthHandlers } from '@/domains/auth/handlers/auth-oauth.handlers.js';
 import { createAuthAuthMethodHandlers } from '@/domains/auth/handlers/auth-auth-method.handlers.js';
 import { createAuthMfaHandlers } from '@/domains/auth/handlers/auth-mfa.handlers.js';
 import { createAuthWebauthnHandlers } from '@/domains/auth/handlers/auth-webauthn.handlers.js';
 import { createAuthMeContextHandlers } from '@/domains/auth/handlers/auth-me-context.handlers.js';
-import { createAuthPasswordHandlers } from '@/domains/auth/handlers/auth-password.handlers.js';
 import { generatePublicId } from '@/shared/utils/identity/public-id.util.js';
 import { attachPrincipalScope } from '@/tests/helpers/principal-scope.helper.js';
 
@@ -92,25 +93,6 @@ describe('createAuthController', () => {
       .mockResolvedValue({ access_token: 'new-token', refresh_secret: 'new-refresh-secret' }),
   };
 
-  // PASSWORD-ROUTES-DISABLED: the password handlers' service (restored, owner 2026-11-25, P251).
-  const passwordAuthService = {
-    login: vi.fn().mockResolvedValue({
-      access_token: 'token',
-      session_public_id: 'session',
-      session_refresh_secret: 'refresh-secret',
-    }),
-    forgotPassword: vi.fn().mockResolvedValue({ messageKey: 'success:passwordResetEmailSent' }),
-    resetPassword: vi.fn().mockResolvedValue({
-      userPublicId: 'usr_resetresetresetreset1',
-      loginResult: {
-        access_token: 'token',
-        session_public_id: 'session',
-        session_refresh_secret: 'refresh-secret',
-      },
-    }),
-    changePassword: vi.fn().mockResolvedValue(undefined),
-  };
-
   const authMethodService = {
     list: vi.fn().mockResolvedValue([]),
     create: vi.fn().mockResolvedValue({ id: 1 }),
@@ -160,6 +142,10 @@ describe('createAuthController', () => {
     }),
     listMfaMethods: vi.fn().mockResolvedValue([]),
     deleteMfa: vi.fn().mockResolvedValue({ revoked_trusted_device_ids: [] }),
+    regenerateRecoveryCodes: vi.fn().mockResolvedValue({
+      recovery_codes: ['K7MPQ2XR9TWA', 'B3NV8HJC4ZEY'],
+      method_public_id: 'am_totpmethod000000000000',
+    }),
   };
 
   const authSessionService = {
@@ -177,16 +163,39 @@ describe('createAuthController', () => {
     verifyAuthentication: vi.fn(),
   };
 
+  const trustedDeviceService = {
+    listForUser: vi.fn().mockResolvedValue([]),
+    revokeOne: vi.fn().mockResolvedValue({ was_current: false }),
+  };
+
+  const emailChangeExpiresAt = new Date('2026-12-08T10:15:00.000Z');
+  const emailChangeService = {
+    request: vi.fn().mockResolvedValue({
+      email_change_requested: true,
+      new_email: 'new@example.com',
+      expires_at: emailChangeExpiresAt,
+      resend_after_seconds: 60,
+    }),
+    confirm: vi.fn().mockResolvedValue({
+      email: 'new@example.com',
+      is_email_verified: true,
+      previous_email: 'old@example.com',
+      revoked_trusted_device_ids: [],
+    }),
+    cancel: vi.fn().mockResolvedValue({ ended: true }),
+  };
+
   const controller = createAuthController({
     authService: authService as never,
     authMethodService: authMethodService as never,
     emailLoginService: emailLoginService as never,
-    passwordAuthService: passwordAuthService as never,
     emailConfirmationService: { requestLink: vi.fn(), confirm: vi.fn() } as never,
+    emailChangeService: emailChangeService as never,
     oauthService: oauthService as never,
     mfaService: mfaService as never,
     webauthnService: webauthnService as never,
     authSessionService: authSessionService as never,
+    trustedDeviceService: trustedDeviceService as never,
     authMeContextService: { getContext: vi.fn() } as never,
   });
 
@@ -198,59 +207,6 @@ describe('createAuthController', () => {
     );
     expect(authService.logout).toHaveBeenCalledWith('access-token');
     expect(reply.clearCookie).toHaveBeenCalled();
-  });
-
-  it('login sets session cookie and returns token (PASSWORD-ROUTES-DISABLED)', async () => {
-    const reply = mockReply();
-    const response = await controller.login(
-      mockRequest({ body: { email: 'a@b.com', password: 'pass' } }),
-      reply,
-    );
-    expect(passwordAuthService.login).toHaveBeenCalledWith({
-      body: { email: 'a@b.com', password: 'pass' },
-      ipAddress: '127.0.0.1',
-      userAgent: 'vitest',
-    });
-    expect(response).toMatchObject({
-      data: { access_token: 'token' },
-      meta: { request_id: 'request-id' },
-    });
-    expect(reply.setCookie).toHaveBeenCalledWith(
-      'session_id',
-      'session.refresh-secret',
-      expect.objectContaining({ httpOnly: true }),
-    );
-  });
-
-  it('password handlers delegate to the password service and send the security notice (PASSWORD-ROUTES-DISABLED)', async () => {
-    const forgot = await controller.forgotPassword(
-      mockRequest({ body: { email: 'a@b.com' }, t: undefined }),
-      mockReply(),
-    );
-    expect(forgot.data).toHaveProperty('message');
-    const resetReply = mockReply();
-    await controller.resetPassword(
-      mockRequest({ body: { token: 't', password: 'p' } }),
-      resetReply,
-    );
-    expect(passwordAuthService.resetPassword).toHaveBeenCalled();
-    // Reset auto-logs-in: it sets the session cookie.
-    expect(resetReply.setCookie).toHaveBeenCalled();
-    const changeReply = mockReply();
-    await controller.changePassword(
-      mockRequest({
-        body: { current_password: 'a', new_password: 'b' },
-        headers: { authorization: 'Bearer current-token', 'user-agent': 'vitest' },
-      }),
-      changeReply,
-    );
-    expect(passwordAuthService.changePassword).toHaveBeenCalledWith(
-      expect.objectContaining({ currentAccessToken: 'current-token' }),
-    );
-    expect(changeReply.code).toHaveBeenCalledWith(204);
-    expect(authMethodService.sendAccountSecurityNotice).toHaveBeenCalledWith(
-      expect.objectContaining({ notice: 'password_changed' }),
-    );
   });
 
   it('logout rejects missing authorization header', async () => {
@@ -339,6 +295,150 @@ describe('createAuthController', () => {
     expect(authSessionService.markSessionMfaVerified).toHaveBeenCalled();
   });
 
+  it('regenerateRecoveryCodes (change-sign-in route 12) answers the codes, audits WARNING without a code and emails the notice', async () => {
+    const request = mockRequest() as unknown as {
+      auth: { userId: string };
+      server: { auditDomain: { auditService: { record: ReturnType<typeof vi.fn> } } };
+    };
+    const response = await controller.regenerateRecoveryCodes(request as never, mockReply());
+
+    expect(mfaService.regenerateRecoveryCodes).toHaveBeenCalledWith({
+      userPublicId: request.auth.userId,
+    });
+    expect(response.data).toEqual({ recovery_codes: ['K7MPQ2XR9TWA', 'B3NV8HJC4ZEY'] });
+    const auditRow = request.server.auditDomain.auditService.record.mock.calls[0]?.[0] as Record<
+      string,
+      unknown
+    >;
+    expect(auditRow).toMatchObject({
+      action: 'auth.mfa.recovery_codes_regenerate',
+      resource_type: 'mfa_method',
+      severity: 'WARNING',
+      metadata: { mfa_method_id: 'am_totpmethod000000000000' },
+    });
+    expect(JSON.stringify(auditRow)).not.toContain('K7MPQ2XR9TWA');
+    expect(authMethodService.sendAccountSecurityNotice).toHaveBeenCalledWith(
+      expect.objectContaining({
+        userPublicId: request.auth.userId,
+        notice: 'recovery_codes_changed',
+      }),
+    );
+  });
+
+  it('requestEmailChange (change-sign-in route 13) answers the request and audits it without an address', async () => {
+    const request = mockRequest({ body: { email: 'new@example.com' } }) as unknown as {
+      auth: { userId: string };
+      server: { auditDomain: { auditService: { record: ReturnType<typeof vi.fn> } } };
+    };
+    const response = await controller.requestEmailChange(request as never, mockReply());
+
+    expect(emailChangeService.request).toHaveBeenCalledWith(
+      expect.objectContaining({ body: { email: 'new@example.com' } }),
+    );
+    expect(response.data).toEqual({
+      email_change_requested: true,
+      new_email: 'new@example.com',
+      expires_at: '2026-12-08T10:15:00.000Z',
+      resend_after_seconds: 60,
+    });
+    const auditRow = request.server.auditDomain.auditService.record.mock.calls[0]?.[0] as Record<
+      string,
+      unknown
+    >;
+    expect(auditRow).toMatchObject({ action: 'user.email.change_request', resource_type: 'user' });
+    expect(JSON.stringify(auditRow)).not.toContain('new@example.com');
+  });
+
+  it("confirmEmailChange (route 14) audits WARNING, mails the OLD address, keeps this session and this browser's device", async () => {
+    vi.mocked(authSessionService.revokeAllSessionsExceptCurrent).mockClear();
+    vi.mocked(authMethodService.sendAccountSecurityNotice).mockClear();
+    vi.mocked(emailChangeService.confirm).mockClear();
+    vi.mocked(emailChangeService.confirm).mockResolvedValueOnce({
+      email: 'new@example.com',
+      is_email_verified: true,
+      previous_email: 'old@example.com',
+      revoked_trusted_device_ids: ['td_otherbrowser00000000000'],
+    });
+    const request = mockRequest({
+      body: { code: '123456' },
+      headers: { authorization: 'Bearer access-token', 'user-agent': 'vitest' },
+      cookies: { trusted_device: 'this-browser' },
+    }) as unknown as {
+      auth: { userId: string };
+      server: { auditDomain: { auditService: { record: ReturnType<typeof vi.fn> } } };
+    };
+    const response = await controller.confirmEmailChange(request as never, mockReply());
+
+    expect(response.data).toEqual({ email: 'new@example.com', is_email_verified: true });
+    expect(JSON.stringify(response)).not.toContain('old@example.com');
+    expect(authMethodService.sendAccountSecurityNotice).toHaveBeenCalledWith(
+      expect.objectContaining({
+        userPublicId: request.auth.userId,
+        notice: 'email_changed',
+        recipientEmail: 'old@example.com',
+      }),
+    );
+    // One notice only: no second "sessions signed out" mail (EM8).
+    expect(authMethodService.sendAccountSecurityNotice).toHaveBeenCalledOnce();
+    // EM8 (2), D-CL2: the service ends the other sessions and devices inside its unit of work,
+    // keeping this bearer's session and this browser's device — the handler revokes nothing after.
+    expect(emailChangeService.confirm).toHaveBeenCalledWith(
+      expect.objectContaining({
+        body: { code: '123456' },
+        currentAccessToken: 'access-token',
+        keepTrustedDeviceToken: 'this-browser',
+      }),
+    );
+    expect(authSessionService.revokeAllSessionsExceptCurrent).not.toHaveBeenCalled();
+    const auditRows = request.server.auditDomain.auditService.record.mock.calls.map(
+      (call) => call[0] as Record<string, unknown>,
+    );
+    expect(auditRows).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          action: 'user.email.change',
+          resource_type: 'user',
+          severity: 'WARNING',
+        }),
+        expect.objectContaining({
+          action: 'auth.trusted_device.revoke',
+          metadata: { trusted_device_ids: ['td_otherbrowser00000000000'], reason: 'email_changed' },
+        }),
+      ]),
+    );
+    expect(JSON.stringify(auditRows)).not.toContain('new@example.com');
+  });
+
+  it.each([
+    [true, 1],
+    [false, 0],
+  ])(
+    'cancelEmailChange (route 15) answers 204; a pending change ended: %s → %i audit rows',
+    async (ended, auditCount) => {
+      vi.mocked(emailChangeService.cancel).mockResolvedValueOnce({ ended });
+      const request = mockRequest() as unknown as {
+        server: { auditDomain: { auditService: { record: ReturnType<typeof vi.fn> } } };
+      };
+      const reply = mockReply();
+      await controller.cancelEmailChange(request as never, reply);
+      expect(reply.code).toHaveBeenCalledWith(204);
+      const cancelRows = request.server.auditDomain.auditService.record.mock.calls.filter(
+        (call) => (call[0] as { action?: string }).action === 'user.email.change_cancel',
+      );
+      expect(cancelRows).toHaveLength(auditCount);
+    },
+  );
+
+  it('regenerateRecoveryCodes refuses any body field with 400 before the service runs', async () => {
+    vi.mocked(mfaService.regenerateRecoveryCodes).mockClear();
+    await expect(
+      controller.regenerateRecoveryCodes(mockRequest({ body: { count: 5 } }), mockReply()),
+    ).rejects.toBeInstanceOf(ValidationError);
+    // No body at all is an empty one.
+    await controller.regenerateRecoveryCodes(mockRequest({ body: undefined }), mockReply());
+    expect(mfaService.regenerateRecoveryCodes).toHaveBeenCalledOnce();
+  });
+
   it('verifyMfaLogin returns session_id and sets session cookie', async () => {
     const loginReply = mockReply();
     const responsePayload = await controller.verifyMfaLogin(
@@ -394,6 +494,79 @@ describe('createAuthController', () => {
     );
     // The cookie must NOT be cleared — the caller's preserved session still needs it.
     expect(revokeAllReply.clearCookie).not.toHaveBeenCalled();
+  });
+
+  // change-sign-in TD2–TD4: the trusted-device handlers pass this browser's cookie to the service,
+  // and the revoke clears the cookie only when the revoked device was this browser's.
+  it("listTrustedDevices passes this browser's trusted_device cookie and answers the list", async () => {
+    const request = mockRequest({ cookies: { trusted_device: 'this-browser' } });
+    trustedDeviceService.listForUser.mockResolvedValueOnce([
+      {
+        public_id: 'tdv_q4w8e2r6t1y5u9i3o7p0a',
+        user_agent: null,
+        created_at: new Date('2026-11-20T09:00:00.000Z'),
+        last_used_at: null,
+        expires_at: new Date('2026-12-20T09:00:00.000Z'),
+        is_current: true,
+      },
+    ]);
+
+    const response = (await controller.listTrustedDevices(request, mockReply())) as {
+      data: { id: string; is_current: boolean }[];
+    };
+
+    expect(trustedDeviceService.listForUser).toHaveBeenCalledWith({
+      userPublicId: (request as { auth: { userId: string } }).auth.userId,
+      currentToken: 'this-browser',
+    });
+    expect(response.data).toEqual([
+      expect.objectContaining({ id: 'tdv_q4w8e2r6t1y5u9i3o7p0a', is_current: true }),
+    ]);
+  });
+
+  it.each([
+    [true, 'clears'],
+    [false, 'keeps'],
+  ])(
+    'revokeTrustedDevice answers 204; was_current %s → %s the trusted_device cookie',
+    async (wasCurrent) => {
+      const trustedDeviceId = generatePublicId('trustedDevice');
+      trustedDeviceService.revokeOne.mockResolvedValueOnce({ was_current: wasCurrent });
+      const reply = mockReply();
+
+      await controller.revokeTrustedDevice(
+        mockRequest({
+          params: { trusted_device_id: trustedDeviceId },
+          cookies: { trusted_device: 'this-browser' },
+        }),
+        reply,
+      );
+
+      expect(trustedDeviceService.revokeOne).toHaveBeenLastCalledWith(
+        expect.objectContaining({
+          trustedDevicePublicId: trustedDeviceId,
+          currentToken: 'this-browser',
+        }),
+      );
+      expect(reply.code).toHaveBeenCalledWith(204);
+      if (wasCurrent) {
+        expect(reply.clearCookie).toHaveBeenCalledWith('trusted_device', expect.any(Object));
+      } else {
+        expect(reply.clearCookie).not.toHaveBeenCalled();
+      }
+    },
+  );
+
+  it('revokeTrustedDevice refuses a path id that is not a tdv_ id before the service', async () => {
+    trustedDeviceService.revokeOne.mockClear();
+
+    await expect(
+      controller.revokeTrustedDevice(
+        mockRequest({ params: { trusted_device_id: generatePublicId('authSession') } }),
+        mockReply(),
+      ),
+    ).rejects.toBeInstanceOf(ValidationError);
+    expect(trustedDeviceService.revokeOne).not.toHaveBeenCalled();
   });
 
   it('refreshToken rejects missing session cookie', async () => {
@@ -593,8 +766,8 @@ describe('createAuthController', () => {
   });
 
   /**
-   * The nine `handlers/*.ts` factories are exercised transitively by the cases above, but nothing
-   * asserted the composition itself. `createAuthController` is a flat spread of nine factory
+   * The ten `handlers/*.ts` factories are exercised transitively by the cases above, but nothing
+   * asserted the composition itself. `createAuthController` is a flat spread of ten factory
    * results — dropping one line silently removes a whole flow's handlers, and the failure only
    * surfaces at route-registration time as an `undefined` handler.
    */
@@ -603,28 +776,30 @@ describe('createAuthController', () => {
       authService: authService as never,
       authMethodService: authMethodService as never,
       emailLoginService: emailLoginService as never,
-      passwordAuthService: passwordAuthService as never,
       emailConfirmationService: { requestLink: vi.fn(), confirm: vi.fn() } as never,
+      emailChangeService: emailChangeService as never,
       oauthService: oauthService as never,
       mfaService: mfaService as never,
       webauthnService: webauthnService as never,
       authSessionService: authSessionService as never,
+      trustedDeviceService: trustedDeviceService as never,
       authMeContextService: { getContext: vi.fn() } as never,
     };
 
     const handlerFactories = [
       createAuthSessionHandlers,
+      createAuthTrustedDeviceHandlers,
       createAuthEmailLoginHandlers,
       createAuthEmailConfirmationHandlers,
+      createAuthEmailChangeHandlers,
       createAuthOauthHandlers,
       createAuthAuthMethodHandlers,
       createAuthMfaHandlers,
       createAuthWebauthnHandlers,
       createAuthMeContextHandlers,
-      createAuthPasswordHandlers,
     ];
 
-    it('exposes every handler contributed by all nine factories', () => {
+    it('exposes every handler contributed by all ten factories', () => {
       const composed = createAuthController(container);
       for (const factory of handlerFactories) {
         const contributed = Object.keys(factory(container));

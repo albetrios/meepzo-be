@@ -29,6 +29,13 @@ function hashRefreshSecret(refreshSecret: string): string {
   return createHash('sha256').update(refreshSecret).digest('hex');
 }
 
+/** The token hashes of revoked session rows, without the rows that never had one. */
+function tokenHashesOf(revokedSessions: readonly { token_hash: string | null }[]): string[] {
+  return revokedSessions
+    .map((session) => session.token_hash)
+    .filter((sessionTokenHash): sessionTokenHash is string => Boolean(sessionTokenHash));
+}
+
 /** Constant-time equality of two hex digests (equal length when both are SHA-256 hex). */
 function refreshHashesEqual({ left, right }: { left: string; right: string }): boolean {
   const leftBuffer = Buffer.from(left);
@@ -123,12 +130,7 @@ export class AuthSessionService {
   private async invalidateRevokedSessionCaches(
     revokedSessions: { token_hash: string | null }[],
   ): Promise<void> {
-    await Promise.all(
-      revokedSessions
-        .map((session) => session.token_hash)
-        .filter((sessionTokenHash): sessionTokenHash is string => Boolean(sessionTokenHash))
-        .map((sessionTokenHash) => invalidateCachedSessionToken(sessionTokenHash)),
-    );
+    await this.purgeSessionTokenCaches(tokenHashesOf(revokedSessions));
   }
 
   /**
@@ -187,18 +189,18 @@ export class AuthSessionService {
    * supplied bearer access token, and invalidates their token caches.
    *
    * @remarks
-   * - **Algorithm:** hashes `currentAccessToken` (SHA-256) and runs a single
-   *   `UPDATE … WHERE user_id = ? AND is_revoked = false AND token_hash <> ?`,
-   *   then invalidates the Redis token cache for each revoked hash.
+   * - **Algorithm:** resolves the user, runs {@link endOtherSessionsAndTrustedDevices} (its own
+   *   unit of work), then {@link purgeSessionTokenCaches} for the revoked sessions' token hashes.
    * - **Failure modes:** throws `NotFoundError('User')` when the user no longer
    *   exists. If the current token's session was already rotated/revoked, this
    *   simply revokes the remaining sessions.
-   * - **Side effects:** writes `auth.sessions` rows; invalidates cached
-   *   token-validity entries so revocation takes effect immediately.
+   * - **Side effects:** writes `auth.sessions` and `auth.trusted_devices` rows (one transaction);
+   *   invalidates cached token-validity entries so revocation takes effect immediately.
    * - **Notes:** "sign out everywhere else" (`DELETE /auth/me/sessions`, route 144) — keeps the
    *   caller's current session alive and also ends every trusted device but this browser's
    *   (`keepTrustedDeviceToken`, the caller's `trusted_device` cookie; AT17). Returns the trusted
-   *   devices it ended, for the audit.
+   *   devices it ended, for the audit. The email-change confirm runs the database part inside its
+   *   own unit of work instead (change-sign-in EM7, D-CL2).
    */
   async revokeAllSessionsExceptCurrent({
     userPublicId,
@@ -211,19 +213,78 @@ export class AuthSessionService {
   }): Promise<{ revoked_trusted_device_ids: string[] }> {
     const user = await this.userService.requireUserRecordByPublicId(userPublicId);
     if (!user) throw new NotFoundError('User');
-    const currentTokenHash = hashAccessToken(currentAccessToken);
-    const revokedSessions = await withAppDatabaseContext({
-      scope: PRINCIPAL_SCOPE.VERIFIED({ userPublicId: userPublicId }),
-      callback: (_databaseHandle) =>
-        this.sessionRepository.revokeAllByUserIdExcept(user.id, currentTokenHash),
+    const ended = await this.endOtherSessionsAndTrustedDevices({
+      owner: { id: user.id, public_id: user.public_id },
+      currentAccessToken,
+      keepTrustedDeviceToken,
     });
-    await this.invalidateRevokedSessionCaches(revokedSessions);
-    const revokedTrustedDeviceIds =
-      (await this.trustedDeviceService?.revokeAllForUser({
-        owner: { id: user.id, public_id: user.public_id },
-        keepToken: keepTrustedDeviceToken,
-      })) ?? [];
-    return { revoked_trusted_device_ids: revokedTrustedDeviceIds };
+    await this.purgeSessionTokenCaches(ended.revoked_session_token_hashes);
+    return { revoked_trusted_device_ids: ended.revoked_trusted_device_ids };
+  }
+
+  /**
+   * The database part of "end every other session and trusted device": revokes every live session
+   * of `owner` but the one of `currentAccessToken`, and every trusted device but `keepTrustedDeviceToken`'s.
+   *
+   * @remarks
+   * - **Algorithm:** hashes `currentAccessToken` (SHA-256), then in ONE user-scoped
+   *   `withAppDatabaseContext`: `UPDATE … WHERE user_id = ? AND is_revoked = false AND token_hash <> ?`
+   *   on `auth.sessions`, then the trusted devices' revoke. Inside a caller's open unit of work
+   *   (the email-change confirm, EM7) both join that transaction, so they commit or roll back with
+   *   it.
+   * - **Failure modes:** a database error propagates — inside a caller's unit of work it rolls the
+   *   whole unit back.
+   * - **Side effects:** writes `auth.sessions` and `auth.trusted_devices`. Purges NO cache: the
+   *   caller passes `revoked_session_token_hashes` to {@link purgeSessionTokenCaches} after the
+   *   commit — a cache purge before it could be undone by a rollback.
+   * - **Notes:** `owner` is resolved by the caller (no user lookup here); returns the revoked
+   *   sessions' token hashes and the ended trusted devices' public ids (for the audit).
+   */
+  async endOtherSessionsAndTrustedDevices({
+    owner,
+    currentAccessToken,
+    keepTrustedDeviceToken,
+  }: {
+    owner: { id: number; public_id: string };
+    currentAccessToken: string;
+    keepTrustedDeviceToken?: string | undefined;
+  }): Promise<{ revoked_session_token_hashes: string[]; revoked_trusted_device_ids: string[] }> {
+    const currentTokenHash = hashAccessToken(currentAccessToken);
+    return withAppDatabaseContext({
+      scope: PRINCIPAL_SCOPE.VERIFIED({ userPublicId: owner.public_id }),
+      callback: async (_databaseHandle) => {
+        const revokedSessions = await this.sessionRepository.revokeAllByUserIdExcept(
+          owner.id,
+          currentTokenHash,
+        );
+        const revokedTrustedDeviceIds =
+          (await this.trustedDeviceService?.revokeAllForUser({
+            owner,
+            keepToken: keepTrustedDeviceToken,
+          })) ?? [];
+        return {
+          revoked_session_token_hashes: tokenHashesOf(revokedSessions),
+          revoked_trusted_device_ids: revokedTrustedDeviceIds,
+        };
+      },
+    });
+  }
+
+  /**
+   * Drops revoked sessions' access tokens from the session-token cache, after the revoke committed.
+   *
+   * @remarks
+   * - **Algorithm:** one revocation tombstone per token hash ({@link invalidateCachedSessionToken}),
+   *   in parallel.
+   * - **Failure modes:** none — best effort: a Redis error is logged per key by the tombstone
+   *   helper and never thrown; a missed purge closes itself within the cache's 60 s lifetime.
+   * - **Side effects:** Redis writes only.
+   * - **Notes:** the post-commit half of {@link endOtherSessionsAndTrustedDevices}.
+   */
+  async purgeSessionTokenCaches(sessionTokenHashes: readonly string[]): Promise<void> {
+    await Promise.all(
+      sessionTokenHashes.map((sessionTokenHash) => invalidateCachedSessionToken(sessionTokenHash)),
+    );
   }
 
   async createSessionForUser({

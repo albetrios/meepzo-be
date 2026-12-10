@@ -217,6 +217,7 @@ describe('Auth WebAuthn — Integration', () => {
               device_type: 'multiDevice',
               backed_up: true,
               transports: ['internal'],
+              name: 'Passkey',
             }),
         },
       );
@@ -231,6 +232,7 @@ describe('Auth WebAuthn — Integration', () => {
             device_type: 'singleDevice',
             backed_up: false,
             transports: ['usb'],
+            name: 'Passkey',
           }),
       });
 

@@ -20,8 +20,8 @@ return count
  *   never land in the gap between them and leave a counter with no TTL — the foot-gun of the
  *   separate `INCR` + `if (count === 1) EXPIRE` pattern (route-audit C5).
  * - **Returns:** the post-increment count.
- * - **Notes:** for fixed-window counters (failed-login / MFA-lockout); the window is anchored to the
- *   first increment and not extended by later ones.
+ * - **Notes:** for fixed-window counters (email-code attempts, the MFA-verification lockout);
+ *   the window is anchored to the first increment and not extended by later ones.
  */
 export async function incrementWithExpiryOnFirst({
   redis,

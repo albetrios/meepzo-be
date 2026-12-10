@@ -34,14 +34,18 @@ describe('auth routes rate-limit policy (sec-r5-followup-tc-3)', () => {
   }
 
   const STRICT_AUTHED_ROUTES: Array<{ method: string; url: string; description: string }> = [
-    // PASSWORD-ROUTES-DISABLED: inside the PASSWORD_ROUTES_ENABLED block of auth.routes.ts.
-    { method: 'post', url: '/password/change', description: 'authenticated password change' },
     { method: 'post', url: '/step-up', description: 'recent-step-up re-auth' },
     { method: 'post', url: '/me/mfa/enroll', description: 'MFA enrollment phase 1' },
     {
       method: 'post',
       url: '/me/mfa/enroll/confirm',
       description: 'MFA enrollment phase 2 (returns recovery codes)',
+    },
+    // change-sign-in route 12: replace the recovery codes (strong re-sign-in).
+    {
+      method: 'post',
+      url: '/me/mfa/recovery-codes',
+      description: 'MFA recovery codes replacement (returns recovery codes)',
     },
     {
       method: 'post',
@@ -53,6 +57,33 @@ describe('auth routes rate-limit policy (sec-r5-followup-tc-3)', () => {
       url: '/me/webauthn/register/verify',
       description: 'WebAuthn register verify',
     },
+    // change-sign-in routes 7–9: rename, and the passkey re-sign-in pair.
+    {
+      method: 'patch',
+      url: '/me/webauthn/credentials/:credential_id',
+      description: 'WebAuthn passkey rename',
+    },
+    {
+      method: 'post',
+      url: '/me/webauthn/step-up/options',
+      description: 'passkey re-sign-in options',
+    },
+    {
+      method: 'post',
+      url: '/me/webauthn/step-up/verify',
+      description: 'passkey re-sign-in verify',
+    },
+    // change-sign-in routes 10–11: the trusted-device list and the revoke of one.
+    { method: 'get', url: '/me/trusted-devices', description: 'trusted-device list' },
+    {
+      method: 'delete',
+      url: '/me/trusted-devices/:trusted_device_id',
+      description: 'trusted-device revoke',
+    },
+    // change-sign-in routes 13–15: ask, confirm and cancel an email change.
+    { method: 'post', url: '/me/email-change', description: 'email change request' },
+    { method: 'post', url: '/me/email-change/confirm', description: 'email change confirm' },
+    { method: 'delete', url: '/me/email-change', description: 'email change cancel' },
   ];
 
   for (const route of STRICT_AUTHED_ROUTES) {
@@ -106,11 +137,8 @@ describe('auth public-route rate-limit + captcha policy (public go-live surface)
   // IP-keyed strict public cap — must be present on every unauthenticated credential / token /
   // outbound-email / OAuth route so brute-force and enumeration cannot run unbounded.
   const STRICT_PUBLIC_ROUTES: Array<{ method: string; url: string }> = [
-    { method: 'post', url: '/login' },
     { method: 'post', url: '/email/send-code' },
     { method: 'post', url: '/email/login' },
-    { method: 'post', url: '/password/forgot' },
-    { method: 'post', url: '/password/reset' },
     { method: 'post', url: '/mfa/login' },
     { method: 'post', url: '/webauthn/authenticate/options' },
     { method: 'post', url: '/webauthn/authenticate/verify' },
@@ -128,11 +156,8 @@ describe('auth public-route rate-limit + captcha policy (public go-live surface)
 
   // CAPTCHA (Turnstile) on the public credential / outbound-email forms.
   const CAPTCHA_PROTECTED_ROUTES: Array<{ method: string; url: string }> = [
-    { method: 'post', url: '/login' },
     { method: 'post', url: '/email/send-code' },
     { method: 'post', url: '/email/login' },
-    { method: 'post', url: '/password/forgot' },
-    { method: 'post', url: '/password/reset' },
     { method: 'post', url: '/mfa/login' },
     { method: 'post', url: '/webauthn/authenticate/options' },
   ];
@@ -152,10 +177,11 @@ describe('auth public-route rate-limit + captcha policy (public go-live surface)
   // Per-identity (per-email) throttle layered on the IP cap so spoofed-IP rotation cannot bypass
   // the public limit on the highest-value credential / email-sending endpoints.
   const PER_EMAIL_THROTTLED_ROUTES: Array<{ method: string; url: string }> = [
-    { method: 'post', url: '/login' },
     { method: 'post', url: '/email/send-code' },
-    { method: 'post', url: '/password/forgot' },
     { method: 'post', url: '/webauthn/authenticate/options' },
+    // change-sign-in route 13 (D-CL1): the email-change ask sends a code to the body's address, so
+    // it shares the sign-in's per-address send limit — many accounts cannot mail one address.
+    { method: 'post', url: '/me/email-change' },
   ];
   for (const route of PER_EMAIL_THROTTLED_ROUTES) {
     it(`${route.method.toUpperCase()} ${route.url} carries the per-email throttle`, () => {

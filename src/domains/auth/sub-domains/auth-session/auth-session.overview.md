@@ -12,6 +12,7 @@ Session lifecycle: create on successful authentication, validate on every authen
 
 - **One JWT per session**: `auth_sessions.token_hash = sha256(jwt)` is unique. A second `signAccessToken` call for the same user produces a fresh row, not an alias of an existing one.
 - **Revocation propagation ≤ 60 s**: the auth middleware's positive cache uses `SESSION_TOKEN_CACHE_TTL_SECONDS = 60`. A revoked session keeps working at most one minute past revocation.
+- **Revoke in the unit of work, purge after the commit**: `endOtherSessionsAndTrustedDevices` ends every live session but this bearer's and every trusted device but this browser's in one user-scoped unit of work — inside a caller's open one (the email-change confirm, change-sign-in D-CL2) it joins that transaction and rolls back with it — and purges no cache; the caller then calls `purgeSessionTokenCaches` (best effort, a Redis error is logged). `revokeAllSessionsExceptCurrent` ("sign out everywhere else") is the two in a row.
 - **Origin-checked refresh**: the refresh path requires the `session_id` cookie + matching `Origin` header (CSRF defence). See [docs/reference/security/csrf-and-session-cookies.md](docs/reference/security/csrf-and-session-cookies.md).
 - **MFA assurance**: `auth_sessions.mfa_verified_at` is set when the session proves a second factor — created by the MFA login challenge, or marked by `markSessionMfaVerified` after an authenticated MFA verification or enrollment confirmation (only on a non-revoked, unexpired row). It is never cleared while the session lives; switch and refresh mint `amr: ['mfa']` from it.
 - **The live token names the session's organization**: a switch writes `token_hash` and `organization_id` together; a refresh signs for the organization it read, then rotates. A switch committing between that read and the rotation moves the session, so `refreshToken` compares the rotated row's `organization_id` with the one it signed for and, when they differ, re-mints for the row's organization and swaps it in (`replaceRefreshedAccessToken` — only while the refreshed token is still the live one). The refresh never answers with a token for the organization the caller just left.
@@ -25,7 +26,7 @@ Session lifecycle: create on successful authentication, validate on every authen
 stateDiagram-v2
   [*] --> active: signAccessToken + INSERT auth_sessions
   active --> active: refresh (Origin-checked)
-  active --> revoked: explicit logout / admin revoke / lockout
+  active --> revoked: explicit logout / admin revoke
   active --> revoked: refresh after idle timeout / absolute cap
   active --> expired: expires_at < NOW
   revoked --> purged: retention worker

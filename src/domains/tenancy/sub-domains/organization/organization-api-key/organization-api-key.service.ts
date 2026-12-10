@@ -1,6 +1,6 @@
 import { createHash, randomBytes } from 'node:crypto';
 import { env } from '@/shared/config/env.config.js';
-import { ConflictError, NotFoundError } from '@/shared/errors/index.js';
+import { ConflictError, ForbiddenError, NotFoundError } from '@/shared/errors/index.js';
 import { omitUndefined } from '@/shared/utils/validation/omit-undefined.util.js';
 import {
   PRINCIPAL_SCOPE,
@@ -15,6 +15,7 @@ import type { PermissionRepository } from '@/domains/tenancy/sub-domains/permiss
 import {
   assertCallerCanGrantPermissionCodes,
   assertCallerHoldsMemberPermissionCodes,
+  resolveGrantablePermissionCodes,
 } from '@/domains/tenancy/sub-domains/permission/assert-grantable-permissions.util.js';
 import type {
   OrganizationApiKeyOutput,
@@ -135,6 +136,20 @@ export class OrganizationApiKeyService {
     });
   }
 
+  /**
+   * Mints a key: the grant check on its scopes, then — under the organization's creation lock —
+   * the per-organization cap and the insert. Returns the key, its raw secret (shown once) and
+   * whether the scopes were defaulted.
+   *
+   * @remarks
+   * - **Algorithm:** a body without `scopes` gets {@link resolveGrantablePermissionCodes} — the
+   *   catalog limited to what the creator holds now, read from the database (change-sign-in AK4);
+   *   the grant check then runs on the final list either way.
+   * - **Failure modes:** `ValidationError` for a bad body; `ForbiddenError('errors:cannotGrantPermissionNotHeld')`
+   *   for a scope the creator cannot grant, or a default that comes out empty (never a key without
+   *   scopes); `ConflictError('errors:organizationApiKeyMaxReached')` at the cap; `NotFoundError`.
+   * - **Side effects:** one `tenancy.api_keys` row.
+   */
   async create({
     scope,
     body,
@@ -148,12 +163,26 @@ export class OrganizationApiKeyService {
   }): Promise<CreateOrganizationApiKeyResult> {
     const organization_public_id = scope.organizationPublicId;
     const parsed = validateCreateOrganizationApiKey(body);
+    const scopesDefaulted = parsed.scopes === undefined;
+    const scopes =
+      parsed.scopes ??
+      (await resolveGrantablePermissionCodes({
+        authorizationService: this.authorizationService,
+        permissionRepository: this.permissionRepository,
+        callerUserPublicId: created_by_user_public_id,
+        organizationPublicId: organization_public_id,
+      }));
+    // The grant check returns early on an empty list, so an empty default must be refused here —
+    // a key that holds nothing is never minted.
+    if (scopes.length === 0) {
+      throw new ForbiddenError('errors:cannotGrantPermissionNotHeld');
+    }
     await assertCallerCanGrantPermissionCodes({
       authorizationService: this.authorizationService,
       permissionRepository: this.permissionRepository,
       callerUserPublicId: created_by_user_public_id,
       organizationPublicId: organization_public_id,
-      requestedPermissionCodes: parsed.scopes,
+      requestedPermissionCodes: scopes,
     });
     return withAppDatabaseContext({
       scope,
@@ -193,12 +222,12 @@ export class OrganizationApiKeyService {
           name: parsed.name,
           key_hash: keyHash,
           key_prefix: keyPrefix,
-          scopes: parsed.scopes,
+          scopes,
           expires_at: expiresAt,
           created_by_user_id: userId,
         });
         const apiKey = serializeOrganizationApiKey({ row, organization_public_id });
-        return { api_key: apiKey, raw_key: rawKey };
+        return { api_key: apiKey, raw_key: rawKey, scopes_defaulted: scopesDefaulted };
       },
     });
   }

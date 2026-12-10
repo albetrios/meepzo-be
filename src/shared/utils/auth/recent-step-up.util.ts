@@ -13,16 +13,26 @@ export const RECENT_STEP_UP_TTL_SECONDS = 10 * 60;
  * window belongs to a person whose mailbox can already sign them in — it is STRONG (it can revoke
  * sessions and remove a passkey, a sign-in way or the 2FA factor). A person with only a
  * provisional factor still opens it with an email code (A-1). `provisional_mfa` is an MFA step-up
- * with a factor that was enrolled under an email-code window and is still provisional
- * (`PROVISIONAL_FACTOR_PERIOD_SECONDS`, or the enrolling session) — weak: enough to enroll, not to
- * revoke.
+ * with a factor that was enrolled under an email-code or not-settled window and is still
+ * provisional (`PROVISIONAL_FACTOR_PERIOD_SECONDS`, or the enrolling session) — weak: enough to
+ * enroll, not to revoke. `passkey` is a passkey re-sign-in (`POST /auth/me/webauthn/step-up/verify`,
+ * change-sign-in K1) with a settled passkey — STRONG; `provisional_passkey` the same with a passkey
+ * that is not settled yet (K2) — weak, like `provisional_mfa`. Both passkey factors must be listed:
+ * {@link findRecentStepUpFactor} returns only listed values, so an unlisted one would read as "no
+ * window". A passkey is not 2FA (PK10): neither passkey factor marks the session MFA-verified.
  */
-export const STEP_UP_FACTORS = ['mfa', 'email_code', 'provisional_mfa'] as const;
-/** A factor accepted by `POST /auth/step-up` / MFA verify — see {@link STEP_UP_FACTORS}. */
+export const STEP_UP_FACTORS = [
+  'mfa',
+  'email_code',
+  'provisional_mfa',
+  'passkey',
+  'provisional_passkey',
+] as const;
+/** A factor accepted by `POST /auth/step-up`, MFA verify or the passkey re-sign-in — see {@link STEP_UP_FACTORS}. */
 export type StepUpFactor = (typeof STEP_UP_FACTORS)[number];
 
-/** Factors strong enough to authorize destructive credential/session mutations (AT15 — never `provisional_mfa`). */
-const STRONG_STEP_UP_FACTORS: readonly StepUpFactor[] = ['mfa', 'email_code'];
+/** Factors strong enough to authorize destructive credential/session mutations (AT15, K1 — never `provisional_mfa` or `provisional_passkey`). */
+const STRONG_STEP_UP_FACTORS: readonly StepUpFactor[] = ['mfa', 'email_code', 'passkey'];
 
 const RECENT_STEP_UP_KEY_PREFIX = 'step-up:';
 
@@ -53,7 +63,7 @@ function buildRecentStepUpKey({
  * @remarks Requires a non-empty `sessionPublicId` so the sentinel is per-session (sec-A2);
  * an empty/missing session id is a programming error and would defeat the binding. The stored
  * value is the factor (not the session id) so {@link hasRecentStrongStepUp} can exclude
- * `provisional_mfa` windows from destructive mutations.
+ * `provisional_mfa` and `provisional_passkey` windows from destructive mutations.
  */
 export async function recordRecentStepUp({
   redis,
@@ -80,9 +90,10 @@ export async function recordRecentStepUp({
 /**
  * The factor of the session's current step-up window, or `undefined` when it has none.
  *
- * @remarks A-1 — MFA enrollment reads it to tell an enrollment under an email-code window (a
- * provisional factor) from one under an MFA window. Fails closed on a missing session
- * id (`undefined`) and on a stored value that is not a known factor.
+ * @remarks A-1, K2 — MFA and passkey enrollment read it to tell an enrollment under an email-code
+ * or not-settled window (a provisional factor) from one under a settled MFA or passkey window.
+ * Fails closed on a missing session id (`undefined`) and on a stored value that is not a known
+ * factor.
  */
 export async function findRecentStepUpFactor({
   redis,
@@ -124,12 +135,13 @@ export async function hasRecentStepUp({
 
 /**
  * Returns true only when the session's recent step-up was completed via a STRONG factor
- * (`mfa`, or `email_code` — only a person without settled 2FA can open that one, AT15) — used to
- * gate destructive credential/session mutations.
+ * (`mfa`, a settled `passkey`, or `email_code` — only a person without settled 2FA can open that
+ * one, AT15) — used to gate destructive credential/session mutations.
  *
- * @remarks Excludes `provisional_mfa` windows: a factor enrolled minutes ago under an email-code
- * window must not by itself revoke sessions or delete credentials. Fails closed on a missing
- * session id and on any stored value that is not a strong factor.
+ * @remarks Excludes `provisional_mfa` and `provisional_passkey` windows: a factor enrolled minutes
+ * ago under an email-code or not-settled window must not by itself revoke sessions or delete
+ * credentials. Fails closed on a missing session id and on any stored value that is not a strong
+ * factor.
  */
 export async function hasRecentStrongStepUp({
   redis,

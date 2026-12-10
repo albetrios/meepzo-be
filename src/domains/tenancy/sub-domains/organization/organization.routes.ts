@@ -2,6 +2,7 @@ import type { FastifyPluginAsync } from 'fastify';
 import {
   requireRecentStepUpPreHandler,
   requireRecentStepUpWhenBodyHas,
+  requireStrongRecentStepUpPreHandler,
 } from '@/shared/middlewares/core/recent-step-up.middleware.js';
 import type { ZodTypeProvider } from 'fastify-type-provider-zod';
 import {
@@ -328,12 +329,18 @@ export function organizationRoutes(deps: OrganizationRoutesDeps): FastifyPluginA
         schema: {
           summary: 'Create API key',
           description:
-            'Creates a new API key. The full key value is only returned once in the creation response. Requires a user principal with API_KEY_MANAGE permission.',
+            'Creates a new API key. The full key value is only returned once in the creation response, beside the key and its `scopes`. Requires a user principal with API_KEY_MANAGE permission (an API key gets 401) and a strong re-sign-in on this session within 10 minutes — the 2FA code, a settled passkey, or the email code for a person without settled 2FA — else 403 `errors:strongStepUpRequired` with no `reason` (a member without API_KEY_MANAGE gets 403 `missing_permission` first). A refused re-sign-in comes before the `X-Idempotency-Key` check, so the same key works after re-signing in. `scopes` (1–50 codes) is optional: left out, the key gets every permission the creator may grant now (the catalog limited to what the creator holds); `[]` and `null` are 400. A scope the creator does not hold, or a default that comes out empty, is 403 `errors:cannotGrantPermissionNotHeld`.',
           tags: ['API Key'],
           body: createOrganizationApiKeyDto,
         },
         onRequest: [app.authenticate],
-        preHandler: [requireOrganizationPermission(TENANCY_PERMISSIONS.API_KEY_MANAGE)],
+        preHandler: [
+          // Permission first (as DELETE /organization orders them): a member who can never manage
+          // keys hears missing_permission, not a re-sign-in prompt (change-sign-in AK1).
+          requireOrganizationPermission(TENANCY_PERMISSIONS.API_KEY_MANAGE),
+          // A stolen session alone must not mint a long-lived credential.
+          requireStrongRecentStepUpPreHandler,
+        ],
       },
       apiKeyController.createApiKey,
     );
@@ -382,7 +389,11 @@ export function organizationRoutes(deps: OrganizationRoutesDeps): FastifyPluginA
       '/organization/api-keys/:api_key_id/rotate',
       {
         onRequest: [app.authenticate],
-        preHandler: [requireOrganizationPermission(TENANCY_PERMISSIONS.API_KEY_MANAGE)],
+        preHandler: [
+          // Permission first, then the strong re-sign-in (change-sign-in AK1), as on create.
+          requireOrganizationPermission(TENANCY_PERMISSIONS.API_KEY_MANAGE),
+          requireStrongRecentStepUpPreHandler,
+        ],
         config: {
           ...STRICT_AUTHED_RATE_LIMIT.config,
           planGate: { open: PLAN_GATE_OPEN_REASON.TEAM },
@@ -390,7 +401,7 @@ export function organizationRoutes(deps: OrganizationRoutesDeps): FastifyPluginA
         schema: {
           summary: 'Rotate API key',
           description:
-            "Regenerates the API key secret. The old key is immediately invalidated. Requires a user principal with API_KEY_MANAGE permission. A key another member created is changed, rotated or deleted only by a caller holding every code its creator holds (403 otherwise) — a lower-ranked manager cannot touch the owner's or an Admin's keys.",
+            "Regenerates the API key secret. The old key is immediately invalidated; the new one keeps its name, scopes and expiry. Requires a user principal with API_KEY_MANAGE permission (an API key gets 401) and a strong re-sign-in on this session within 10 minutes — else 403 `errors:strongStepUpRequired` with no `reason`. A key another member created is changed, rotated or deleted only by a caller holding every code its creator holds (403 otherwise) — a lower-ranked manager cannot touch the owner's or an Admin's keys.",
           tags: ['API Key'],
           params: apiKeyIdParamsDto,
         },

@@ -49,8 +49,6 @@ describe('Auth Domain — Response contract (integration)', () => {
     await cleanupDatabase();
   });
 
-  // ─── Per-IP failed-login throttle ─────────────────────────────
-
   describe('POST /api/v1/auth/email/login — MFA challenge envelope', () => {
     it('should return mfa_required without access_token when MFA is enabled', async () => {
       const user = await createTestUser();

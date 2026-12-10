@@ -1,6 +1,6 @@
 # Authorization coverage & gap map (all routes)
 
-> Point-in-time analysis derived from `docs/routes.txt` + `tooling/openapi/route-catalog/route-authorization-model.json`. Generated 2026-06-15. Since then the password routes (`POST /auth/login`, `/auth/password/forgot`, `/reset`, `/change`) are removed (feat-instagram-dm-sending P84) and later routes are not listed — `docs/routes.txt` is the live set.
+> Point-in-time analysis derived from `docs/routes.txt` + `tooling/openapi/route-catalog/route-authorization-model.json`. Generated 2026-06-15. Since then the password routes (`POST /auth/login`, `/auth/password/forgot`, `/reset`, `/change`) are removed — nothing registers them, so they answer 404 (feat-instagram-dm-sending P84; their rows below are marked removed) — and later routes are not listed — `docs/routes.txt` is the live set.
 
 Answers "is every route — organization-level included — covered, and what is **not** in the codebase/tests yet?" Companion to [`authorization-testing-plan.md`](./authorization-testing-plan.md).
 
@@ -51,7 +51,7 @@ Answers "is every route — organization-level included — covered, and what is
 
 | Method | Path | Access | Bucket | Status |
 | --- | --- | --- | --- | --- |
-| POST | `/api/v1/auth/login` | PUBLIC | `public` | — (n/a authz) |
+| POST | `/api/v1/auth/login` | PUBLIC | `public` | removed — 404 |
 | POST | `/api/v1/auth/logout` | PUBLIC | `public` | — (n/a authz) |
 | POST | `/api/v1/auth/email/send-code` | PUBLIC | `public` | — (n/a authz) |
 | POST | `/api/v1/auth/email/login` | PUBLIC | `public` | — (n/a authz) |
@@ -70,9 +70,9 @@ Answers "is every route — organization-level included — covered, and what is
 | GET | `/api/v1/auth/oauth/:provider` | PUBLIC | `public` | — (n/a authz) |
 | GET | `/api/v1/auth/oauth/:provider/callback` | PUBLIC | `public` | — (n/a authz) |
 | GET | `/api/v1/auth/oauth/providers` | PUBLIC | `public` | — (n/a authz) |
-| POST | `/api/v1/auth/password/change` | AUTH | `auth-self-mutation` | ⚠ self; not asserted |
-| POST | `/api/v1/auth/password/forgot` | PUBLIC | `public` | — (n/a authz) |
-| POST | `/api/v1/auth/password/reset` | PUBLIC | `public` | — (n/a authz) |
+| POST | `/api/v1/auth/password/change` | AUTH | `auth-self-mutation` | removed — 404 |
+| POST | `/api/v1/auth/password/forgot` | PUBLIC | `public` | removed — 404 |
+| POST | `/api/v1/auth/password/reset` | PUBLIC | `public` | removed — 404 |
 | POST | `/api/v1/auth/refresh` | PUBLIC | `public` | — (n/a authz) |
 | POST | `/api/v1/auth/step-up` | AUTH | `auth-self-mutation` | ⚠ self; not asserted |
 | POST | `/api/v1/auth/switch-to-organization` | AUTH | `auth-self-mutation` | ⚠ self; not asserted |

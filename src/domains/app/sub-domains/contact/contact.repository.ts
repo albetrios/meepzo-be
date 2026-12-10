@@ -506,7 +506,10 @@ export class ContactRepository {
    * rows `FOR NO KEY UPDATE` for the piece's commit (the contact lock first — the lock order; the
    * activity row is read, never locked — feat-audience CT13). The joined pick is a subquery and the
    * outer lock reads `app.contacts` alone: Postgres refuses a schema-qualified `FOR … OF` (the
-   * conversation repository's pattern).
+   * conversation repository's pattern). The pick is read as `= any(array(…))`, which Postgres runs
+   * once: as `in (…)` with its limit it became a semi-join that re-ran the pick for every contact —
+   * under the row-security role, before the tables had statistics, 1,200 contacts took 0.6–20 s and
+   * hit the statement timeout; this form takes about 1 ms (feat-audience push fix).
    */
   async lockBulkPiece(
     piece: ContactBulkPieceSelection,
@@ -523,7 +526,7 @@ export class ContactRepository {
         and(
           eq(contacts.organization_id, piece.organizationId),
           LIVE_CONTACT,
-          inArray(contacts.id, this.pickBulkPieceIds(piece)),
+          sql`${contacts.id} = any(array(${this.pickBulkPieceIds(piece)}))`,
         ),
       )
       .orderBy(asc(contacts.id))

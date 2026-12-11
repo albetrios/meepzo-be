@@ -29,8 +29,14 @@ import { InstagramMediaRepository } from '@/domains/app/sub-domains/instagram-ac
 import type { InstagramAttachmentFilePort } from './instagram-attachment/instagram-attachment.types.js';
 import {
   composeInstagramMessage,
+  type InstagramComposeInput,
   isSkippedAsReplied,
+  listTrackableInstagramLinks,
 } from './instagram-outgoing-message/instagram-outgoing-message-compose.util.js';
+import type {
+  TrackedLinkEnsureInput,
+  TrackedLinkEnsurePort,
+} from '@/domains/app/sub-domains/tracked-link/tracked-link.types.js';
 import { fingerprintInstagramPayload } from './instagram-outgoing-message/instagram-outgoing-message.util.js';
 import type { InstagramOutgoingMessageRow } from './instagram-outgoing-message/instagram-outgoing-message.repository.js';
 import type { InstagramOutgoingMessageReason } from './instagram-outgoing-message/instagram-outgoing-message.constants.js';
@@ -197,8 +203,57 @@ export class InstagramSendComposeService {
        * where every card goes without its picture.
        */
       filePort?: InstagramAttachmentFilePort | undefined;
+      /**
+       * Link tracking (A4 TL4, TL5): the tracked-link maker and the redirect's base URL
+       * (`LINK_REDIRECT_BASE_URL`) — given only when that variable is set; absent, every owner URL
+       * is sent as typed.
+       */
+      trackedLinks?: { port: TrackedLinkEnsurePort; baseUrl: string } | undefined;
     } = {},
   ) {}
+
+  /**
+   * The owner URLs' swap for one message (A4 TL4, TL5): its trackable URLs listed by slot, their
+   * links made (or found) before the Meta call, and the `linkFor` that puts `<base>/l/<code>` in
+   * their place.
+   *
+   * @remarks
+   * Algorithm: no tracking configured, or no trackable URL → `undefined` (sent as typed). Failure
+   * modes: the link write's error propagates, so the send is retried as for a failed compose read —
+   * a message never goes out with a link that has no row. Side effects: writes `app.tracked_links`.
+   */
+  private async trackOwnerLinks({
+    scope,
+    message,
+    composeInput,
+    source,
+  }: {
+    scope: OrganizationPrincipalDatabaseScope;
+    message: InstagramOutgoingMessageRow;
+    composeInput: InstagramComposeInput;
+    source: TrackedLinkEnsureInput['source'];
+  }): Promise<InstagramComposeInput['linkFor']> {
+    const tracking = this.options.trackedLinks;
+    if (tracking === undefined) return undefined;
+    const links = listTrackableInstagramLinks(composeInput);
+    if (links.length === 0) return undefined;
+    const codes = await tracking.port.ensureTrackedLinks({
+      scope,
+      input: {
+        organizationId: message.organization_id,
+        channelAccountId: message.channel_account_id,
+        messagePublicId: message.public_id,
+        contactId: message.contact_id,
+        source,
+        links: links.map((link) => ({ slot: link.slot, targetUrl: link.url })),
+      },
+    });
+    const baseUrl = tracking.baseUrl.replace(/\/+$/, '');
+    return ({ slot, url }) => {
+      const code = codes.get(slot);
+      return code === undefined ? url : `${baseUrl}/l/${code}`;
+    };
+  }
 
   /**
    * The links of the card pictures the row's version sends (feat-automation-messages AS5, M-D22):
@@ -333,7 +388,7 @@ export class InstagramSendComposeService {
       message,
       steps: automation.steps,
     });
-    const composed = composeInstagramMessage({
+    const composeInput: InstagramComposeInput = {
       message,
       steps: automation.steps,
       contactName: contact.full_name ?? contact.username,
@@ -346,7 +401,14 @@ export class InstagramSendComposeService {
       newestMediaId: read.newestMediaId,
       translate: this.options.translate ?? translateDefault,
       cardImageUrls,
+    };
+    const linkFor = await this.trackOwnerLinks({
+      scope,
+      message,
+      composeInput,
+      source: { kind: 'automation', automationId, automationRunPublicId: run.public_id },
     });
+    const composed = composeInstagramMessage({ ...composeInput, linkFor });
     if (composed.kind === 'skip') return skipOf(composed.reason);
     const key = { organizationId: message.organization_id };
     return this.sendComposed({
@@ -450,7 +512,7 @@ export class InstagramSendComposeService {
       message,
       steps: { messages: broadcast.messages },
     });
-    const composed = composeInstagramMessage({
+    const composeInput: InstagramComposeInput = {
       message,
       steps: { messages: broadcast.messages },
       contactName: contact.full_name ?? contact.username,
@@ -462,7 +524,14 @@ export class InstagramSendComposeService {
       newestMediaId: read.newestMediaId,
       translate: this.options.translate ?? translateDefault,
       cardImageUrls,
+    };
+    const linkFor = await this.trackOwnerLinks({
+      scope,
+      message,
+      composeInput,
+      source: { kind: 'broadcast', broadcastId },
     });
+    const composed = composeInstagramMessage({ ...composeInput, linkFor });
     if (composed.kind === 'skip') return skipOf(composed.reason);
     const key = { organizationId: message.organization_id };
     return this.sendComposed({

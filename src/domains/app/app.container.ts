@@ -1,4 +1,5 @@
 import { instagramInboundBacklogPort } from '@/domains/app/sub-domains/instagram-webhook/instagram-webhook-event/instagram-webhook-event.repository.js';
+import { env } from '@/shared/config/env.config.js';
 import type { FastifyInstance } from 'fastify';
 import { redisConnection } from '@/infrastructure/cache/redis.client.js';
 import {
@@ -1083,7 +1084,15 @@ function createInstagramSendWork({
   const lanes = container.instagramSendLaneService;
   const messageService = container.instagramOutgoingMessageService;
   // One composer for every lane: the last-moment read, the card pictures by their links (AS5).
-  const composeService = new InstagramSendComposeService({ filePort: messageFilePort });
+  // A4 TL4, TL5: owner URLs go through tracked links only while `LINK_REDIRECT_BASE_URL` is set.
+  const linkRedirectBaseUrl = env.LINK_REDIRECT_BASE_URL;
+  const composeService = new InstagramSendComposeService({
+    filePort: messageFilePort,
+    trackedLinks:
+      linkRedirectBaseUrl === undefined
+        ? undefined
+        : { port: container.trackedLinkService, baseUrl: linkRedirectBaseUrl },
+  });
   const sendCore = new InstagramSendCoreService({
     laneService: lanes,
     messageService: container.instagramOutgoingMessageService,

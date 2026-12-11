@@ -272,6 +272,9 @@ instagram_not_connected` for another organization's, a revoked or a non-Instagra
   (15 min), read at send time by both compose paths; an upload no longer usable or not an image logs
   `instagram_send.card_image_unusable` and the card goes without it (feat-automation-messages AS5, M-D22).
   `card_images` stays on `APP_UNTESTED_META_FEATURES` until the owner's real send (M-D11).
+  Owner-typed `http(s)` URLs (text buttons, the hello's link buttons, card links — never the profile button) go out as
+  `<LINK_REDIRECT_BASE_URL>/l/<code>` while that variable is set: the links are upserted per (message, slot) before the
+  call, so a retry keeps its codes (A4 TL4, TL5 — `tracked-link/`)
 - `instagram-send-pace.util.ts` — the boxes, the mix, the reply box second and the line pick (pure).
 - `instagram-send-gate.service.ts` — gate 1 (an advisory Redis sorted set per account and count group, 100 ms, skipped
   30 s after 3 timeouts; with `FAIR_SENDING_ENABLED` an atomic semaphore on its own key `app:instagram_send_gate_slot:…`

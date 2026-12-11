@@ -8,7 +8,7 @@ import type { TrackedLinkClickClient } from './tracked-link-click/tracked-link-c
 import { organizations } from '@/domains/tenancy/sub-domains/organization/organization.schema.js';
 import { tracked_link_clicks } from './tracked-link-click/tracked-link-click.schema.js';
 import { tracked_links } from './tracked-link.schema.js';
-import type { TrackedLinkForOpen } from './tracked-link.types.js';
+import type { TrackedLinkEnsureInput, TrackedLinkForOpen } from './tracked-link.types.js';
 
 /**
  * Drizzle access to `app.tracked_links` and `app.tracked_link_clicks`
@@ -105,5 +105,61 @@ export class TrackedLinkRepository {
       client,
     });
     return { isCounted };
+  }
+
+  /**
+   * Makes the message's links, or finds them (TL4): one insert of a row per slot, its code drawn by
+   * the caller; a slot the message already has keeps its code and takes the URL composed now (a
+   * retry after an edit sends the new URL through the same link). Returns the code per slot.
+   *
+   * @remarks
+   * Upsert on `(organization_id, instagram_outgoing_message_public_id, slot)`. A drawn code that
+   * another link holds fails the whole insert with a unique violation on `idx_tracked_links_code`
+   * (the caller draws again).
+   */
+  async upsertLinks({
+    input,
+    codes,
+  }: {
+    input: TrackedLinkEnsureInput;
+    /** One fresh code per entry of `input.links`, same order. */
+    codes: readonly string[];
+  }): Promise<Map<string, string>> {
+    const source =
+      input.source.kind === 'automation'
+        ? {
+            automation_id: input.source.automationId,
+            automation_run_public_id: input.source.automationRunPublicId,
+            broadcast_id: null,
+          }
+        : {
+            automation_id: null,
+            automation_run_public_id: null,
+            broadcast_id: input.source.broadcastId,
+          };
+    const rows = await this.db()
+      .insert(tracked_links)
+      .values(
+        input.links.map((link, index) => ({
+          organization_id: input.organizationId,
+          channel_account_id: input.channelAccountId,
+          code: codes[index] ?? '',
+          instagram_outgoing_message_public_id: input.messagePublicId,
+          slot: link.slot,
+          contact_id: input.contactId,
+          ...source,
+          target_url: link.targetUrl,
+        })),
+      )
+      .onConflictDoUpdate({
+        target: [
+          tracked_links.organization_id,
+          tracked_links.instagram_outgoing_message_public_id,
+          tracked_links.slot,
+        ],
+        set: { target_url: sql`excluded.target_url` },
+      })
+      .returning({ slot: tracked_links.slot, code: tracked_links.code });
+    return new Map(rows.map((row) => [row.slot, row.code]));
   }
 }

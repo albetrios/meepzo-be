@@ -1,7 +1,10 @@
 import {
+  type OrganizationPrincipalDatabaseScope,
   PRINCIPAL_SCOPE,
   withAppDatabaseContext,
 } from '@/infrastructure/database/contexts/database-context.js';
+import { generateRandomLowercaseAlphanumeric } from '@/shared/utils/identity/public-id.util.js';
+import { isPostgresUniqueViolation } from '@/shared/utils/infrastructure/postgres-error.util.js';
 import { NotFoundError, ServiceUnavailableError } from '@/shared/errors/index.js';
 import { logger } from '@/shared/utils/infrastructure/logger.util.js';
 import {
@@ -9,9 +12,15 @@ import {
   type TrackedLinkClickClient,
 } from './tracked-link-click/tracked-link-click.constants.js';
 import type { TrackedLinkClickRecordLimiter } from './tracked-link-click/tracked-link-click-record-limiter.js';
-import { TRACKED_LINK_CODE_PATTERN } from './tracked-link.constants.js';
+import {
+  TRACKED_LINK_CODE_INSERT_ATTEMPTS,
+  TRACKED_LINK_CODE_LENGTH,
+  TRACKED_LINK_CODE_PATTERN,
+} from './tracked-link.constants.js';
 import type { TrackedLinkRepository } from './tracked-link.repository.js';
 import type {
+  TrackedLinkEnsureInput,
+  TrackedLinkEnsurePort,
   TrackedLinkForOpen,
   TrackedLinkOpenInput,
   TrackedLinkOpenResult,
@@ -76,11 +85,47 @@ export function classifyTrackedLinkClient({
  * - **Notes:** the destination is only ever the stored `target_url` — nothing from the request is
  *   used (§ 1.10, no open redirect).
  */
-export class TrackedLinkService {
+export class TrackedLinkService implements TrackedLinkEnsurePort {
   constructor(
     private readonly repository: TrackedLinkRepository,
     private readonly recordLimiter: TrackedLinkClickRecordLimiter,
   ) {}
+
+  /**
+   * The message's link codes by slot, made before its Meta call (TL4): a retry or resend of the
+   * same message gets the same codes, never a second link.
+   *
+   * @remarks
+   * Algorithm: draw one 12-character `[a-z0-9]` code per slot, upsert them in the organization's
+   * unit; a drawn code another link already holds (a unique violation) draws again, up to
+   * `TRACKED_LINK_CODE_INSERT_ATTEMPTS` units. Failure modes: any other database error, or the
+   * last collision, propagates — the send is retried as for any compose read. Side effects: writes
+   * `app.tracked_links`.
+   */
+  async ensureTrackedLinks({
+    scope,
+    input,
+  }: {
+    scope: OrganizationPrincipalDatabaseScope;
+    input: TrackedLinkEnsureInput;
+  }): Promise<ReadonlyMap<string, string>> {
+    if (input.links.length === 0) return new Map();
+    for (let attempt = 1; ; attempt += 1) {
+      const codes = input.links.map(() =>
+        generateRandomLowercaseAlphanumeric(TRACKED_LINK_CODE_LENGTH),
+      );
+      try {
+        return await withAppDatabaseContext({
+          scope,
+          callback: () => this.repository.upsertLinks({ input, codes }),
+        });
+      } catch (error) {
+        if (!isPostgresUniqueViolation(error) || attempt >= TRACKED_LINK_CODE_INSERT_ATTEMPTS) {
+          throw error;
+        }
+      }
+    }
+  }
 
   /** Opens a tracked link: where to send the person, and the click recorded on the way. */
   async openTrackedLink(input: TrackedLinkOpenInput): Promise<TrackedLinkOpenResult> {

@@ -10,6 +10,10 @@ import {
   AUTOMATION_MESSAGE_TEXT_MAX_BYTES,
 } from '@/domains/app/sub-domains/automation/automation.constants.js';
 import type { InstagramOutgoingMessage } from '@/domains/app/sub-domains/channel-connection/channel-connection-meta/meta-graph.client.js';
+import {
+  TRACKED_LINK_TARGET_URL_MAX_LENGTH,
+  TRACKED_LINK_TARGET_URL_PATTERN,
+} from '@/domains/app/sub-domains/tracked-link/tracked-link.constants.js';
 import type { InstagramOutgoingMessageRow } from './instagram-outgoing-message.repository.js';
 
 /**
@@ -77,6 +81,60 @@ export interface InstagramComposeInput {
    * `image_upload_id` is missing here goes without its picture; none given — no card has one.
    */
   cardImageUrls?: ReadonlyMap<string, string> | undefined;
+  /**
+   * The URL sent for an owner-typed link (A4 TL5): given its slot (`button_<n>`, `card_<n>`, 1-based)
+   * and the owner's URL, the URL to put in the message — the tracked link `<base>/l/<code>`, or the
+   * URL itself. Absent — every URL goes as the owner typed it. Never called for the follow ask's
+   * profile button (our own link).
+   */
+  linkFor?: ((link: InstagramComposedLink) => string) | undefined;
+}
+
+/** An owner-typed URL of a composed message and its slot (A4 TL5). */
+export interface InstagramComposedLink {
+  slot: string;
+  url: string;
+}
+
+const TRACKABLE_URL_REGULAR_EXPRESSION = new RegExp(TRACKED_LINK_TARGET_URL_PATTERN, 'i');
+
+/** The URL to send for an owner link: through `linkFor` when given, else unchanged. */
+function ownerLink({
+  input,
+  slot,
+  url,
+}: {
+  input: InstagramComposeInput;
+  slot: string;
+  url: string;
+}): string {
+  return input.linkFor === undefined ? url : input.linkFor({ slot, url });
+}
+
+/**
+ * The owner-typed URLs a message would send that can be tracked (A4 TL5): `http(s)` and at most
+ * 2,048 characters — text buttons, the hello's link buttons, the cards' links — by slot.
+ *
+ * @remarks
+ * Pure: composes the message once with a recording `linkFor` (the URLs unchanged). A skipped message
+ * or one with no such URL → `[]`. Any other URL (`mailto:`, `tel:`, an Instagram deep link) is left
+ * out, so it is sent untouched.
+ */
+export function listTrackableInstagramLinks(input: InstagramComposeInput): InstagramComposedLink[] {
+  const found: InstagramComposedLink[] = [];
+  composeInstagramMessage({
+    ...input,
+    linkFor: (link) => {
+      if (
+        link.url.length <= TRACKED_LINK_TARGET_URL_MAX_LENGTH &&
+        TRACKABLE_URL_REGULAR_EXPRESSION.test(link.url)
+      ) {
+        found.push(link);
+      }
+      return link.url;
+    },
+  });
+  return found;
 }
 
 /**
@@ -244,9 +302,13 @@ export function composeInstagramMessage(input: InstagramComposeInput): Instagram
       return fixed(
         textWithButtons({
           text: fill({ text: version.text, limit: BUTTON_TEXT_LIMIT }),
-          buttons: version.buttons.map((button) =>
+          buttons: version.buttons.map((button, index) =>
             button.action === 'link'
-              ? { type: 'web_url', title: button.title, url: button.url ?? '' }
+              ? {
+                  type: 'web_url',
+                  title: button.title,
+                  url: ownerLink({ input, slot: `button_${index + 1}`, url: button.url ?? '' }),
+                }
               : nextButton(button.title),
           ),
         }),
@@ -356,13 +418,13 @@ function composeListMessage({
             text: listMessage.text,
             limit: (listMessage.buttons ?? []).length > 0 ? BUTTON_TEXT_LIMIT : PLAIN_TEXT_LIMIT,
           }),
-          buttons: (listMessage.buttons ?? []).map((button) => ({
+          buttons: (listMessage.buttons ?? []).map((button, index) => ({
             type: 'web_url',
             title:
               button.title.length > 0
                 ? button.title
                 : input.translate(AUTOMATION_MESSAGE_KEYS.linkButtonTitle),
-            url: button.url,
+            url: ownerLink({ input, slot: `button_${index + 1}`, url: button.url }),
           })),
         }),
       );
@@ -381,7 +443,7 @@ function composeListMessage({
           type: 'template',
           payload: {
             template_type: 'generic',
-            elements: listMessage.cards.map((card) => {
+            elements: listMessage.cards.map((card, cardIndex) => {
               // The picture by its link (Meta's generic template takes `image_url` only, AS5).
               const imageUrl =
                 card.image_upload_id === undefined
@@ -402,7 +464,7 @@ function composeListMessage({
                           title:
                             card.button_title ??
                             input.translate(AUTOMATION_MESSAGE_KEYS.linkButtonTitle),
-                          url: card.url,
+                          url: ownerLink({ input, slot: `card_${cardIndex + 1}`, url: card.url }),
                         },
                       ],
                     }),

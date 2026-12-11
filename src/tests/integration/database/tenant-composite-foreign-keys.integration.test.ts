@@ -1,3 +1,4 @@
+import { generatePublicId } from '@/shared/utils/identity/public-id.util.js';
 import { beforeAll, describe, expect, it } from 'vitest';
 import { cleanupDatabase } from '@/tests/helpers/test-database.js';
 import { createTestUser } from '@/tests/factories/user.factory.js';
@@ -102,6 +103,14 @@ const CONVERSIONS: readonly Conversion[] = [
     'app.channel_accounts',
     'restrict',
     'contact_tag_counts_channel_account_fk',
+  ),
+  // A4 R4 (routes-final § 2.A.3): a tag's row names its account, CASCADE.
+  link(
+    'app.contact_tags',
+    'channel_account_id',
+    'app.channel_accounts',
+    'cascade',
+    'contact_tags_channel_account_fk',
   ),
   // feat-instagram-dm-sending R21 (7.3): a segment names its account, CASCADE.
   link(
@@ -554,6 +563,11 @@ async function seedOrganizationWithLinks(): Promise<{ id: number }> {
     `INSERT INTO app.contact_tag_counts (organization_id, channel_account_id, tag, contact_count)
      VALUES ($1, $2, 'vip', 1)`,
     [organization.id, Number(channelAccount?.id)],
+  );
+  await operatorQuery.unsafe(
+    `INSERT INTO app.contact_tags (public_id, organization_id, channel_account_id, name)
+     VALUES ($1, $2, $3, 'vip')`,
+    [generatePublicId('contactTag'), organization.id, Number(channelAccount?.id)],
   );
   // One segment of the account (R21).
   await operatorQuery.unsafe(

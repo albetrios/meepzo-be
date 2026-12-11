@@ -39,6 +39,7 @@ export const EXPECTED_FORCE_RLS_TABLES: ForceRlsTableRef[] = [
   { schemaName: 'app', tableName: 'contact_tag_counts' },
   { schemaName: 'app', tableName: 'contact_tag_count_deltas' },
   { schemaName: 'app', tableName: 'contact_tag_events' },
+  { schemaName: 'app', tableName: 'contact_tags' },
   { schemaName: 'app', tableName: 'contacts' },
   { schemaName: 'app', tableName: 'health_problems' },
   { schemaName: 'app', tableName: 'instagram_account_settings' },

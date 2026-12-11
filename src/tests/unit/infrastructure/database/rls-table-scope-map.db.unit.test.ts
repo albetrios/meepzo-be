@@ -112,6 +112,8 @@ const RLS_TABLE_SCOPE_MAP: Record<string, readonly string[]> = {
   // The repair duties' cross-organization joins (WC-17, WC-18 — migration 20261125210000).
   'app.contact_activities': ['app.current_organization_public_id', 'app.global_retention_cleanup'],
   'app.contact_tag_counts': ['app.current_organization_public_id'],
+  // A4 R4 (routes-final § 2.A.3): a tag's row — organization-scoped only.
+  'app.contact_tags': ['app.current_organization_public_id'],
   // Tag-count deltas (fix-dm-engine-hardening R5): organization-scoped, plus the fold duty's arm
   // that lists the organizations with pending deltas.
   'app.contact_tag_count_deltas': [

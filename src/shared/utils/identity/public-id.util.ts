@@ -64,6 +64,8 @@ export const PUBLIC_ID_PREFIXES = {
   instagramComment: 'igco',
   /** One reusable reply text of the organization (`app.saved_replies`, feat-instagram-inbox SR1). */
   savedReply: 'svr',
+  /** One tag of one channel account, with its colour (`app.contact_tags`, A4 CG2). */
+  contactTag: 'ctag',
   /** One @mention of a connected account (`app.instagram_mentions`, feat-instagram-engage IM1). */
   instagramMention: 'igmn',
   /**
@@ -190,6 +192,7 @@ export const PARAM_NAME_TO_ENTITY = {
   channel_account_id: 'channelAccount',
   segment_id: 'segment',
   saved_reply_id: 'savedReply',
+  contact_tag_id: 'contactTag',
   broadcast_id: 'broadcast',
   instagram_conversation_id: 'instagramConversation',
   instagram_conversation_message_id: 'instagramConversationMessage',

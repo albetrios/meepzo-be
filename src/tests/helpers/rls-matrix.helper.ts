@@ -51,6 +51,7 @@ import { instagram_conversation_notes } from '@/domains/app/sub-domains/instagra
 import { instagram_comments } from '@/domains/app/sub-domains/instagram-account/instagram-comment/instagram-comment.schema.js';
 import { saved_replies } from '@/domains/app/sub-domains/saved-reply/saved-reply.schema.js';
 import { contact_tag_counts } from '@/domains/app/sub-domains/contact/contact-tag-count.schema.js';
+import { contact_tags } from '@/domains/app/sub-domains/contact/contact-tag/contact-tag.schema.js';
 import { contact_tag_count_deltas } from '@/domains/app/sub-domains/contact/contact-tag-count-delta.schema.js';
 import { contact_bulk_actions } from '@/domains/app/sub-domains/contact/contact-bulk-action/contact-bulk-action.schema.js';
 import { instagram_unmatched_echoes } from '@/domains/app/sub-domains/instagram-sending/instagram-outgoing-message/instagram-unmatched-echo.schema.js';
@@ -860,6 +861,7 @@ export async function seedRlsMatrixFixtures(): Promise<RlsTenantFixture> {
   const contactIds = { organizationA: 0, organizationB: 0 };
   const contactActivityIds = { organizationA: 0, organizationB: 0 };
   const contactTagCountIds = { organizationA: 0, organizationB: 0 };
+  const contactTagIds = { organizationA: 0, organizationB: 0 };
   const contactTagEventIds = { organizationA: 0, organizationB: 0 };
   const contactTagCountDeltaIds = { organizationA: 0, organizationB: 0 };
   const unmatchedEchoIds = { organizationA: 0, organizationB: 0 };
@@ -901,6 +903,16 @@ export async function seedRlsMatrixFixtures(): Promise<RlsTenantFixture> {
       })
       .returning();
     contactTagCountIds[side] = tagCount!.id;
+    const [contactTag] = await database
+      .insert(contact_tags)
+      .values({
+        public_id: generatePublicId('contactTag'),
+        organization_id: organization.id,
+        channel_account_id: channelAccountIds[side],
+        name: 'vip',
+      })
+      .returning();
+    contactTagIds[side] = contactTag!.id;
     const [tagEvent] = await database
       .insert(contact_tag_events)
       .values({
@@ -970,6 +982,7 @@ export async function seedRlsMatrixFixtures(): Promise<RlsTenantFixture> {
     tableKey({ schemaName: 'app', tableName: 'contact_tag_counts' }),
     contactTagCountIds,
   );
+  rowIdsByTable.set(tableKey({ schemaName: 'app', tableName: 'contact_tags' }), contactTagIds);
   rowIdsByTable.set(
     tableKey({ schemaName: 'app', tableName: 'contact_tag_events' }),
     contactTagEventIds,

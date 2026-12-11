@@ -54,7 +54,7 @@ erDiagram
     id organization_id FK
     id channel_account_id FK
     text public_id "ctag_…"
-    text name "trimmed, lowercase, ≤ 50"
+    text name "trimmed, no comma, case kept, ≤ 50"
     choice color "10 names, default gray"
     datetime created_at
     datetime updated_at

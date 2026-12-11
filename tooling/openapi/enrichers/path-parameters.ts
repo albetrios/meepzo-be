@@ -44,6 +44,7 @@ const ENTITY_LABELS: Record<PublicIdEntity, string> = {
   instagramConversationNote: 'Instagram conversation note',
   instagramComment: 'Instagram comment',
   savedReply: 'saved reply',
+  contactTag: 'contact tag',
   segment: 'segment',
   automationBackfill: 'past-comments read',
   trialAccount: 'trial account',

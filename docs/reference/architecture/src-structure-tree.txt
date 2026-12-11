@@ -420,11 +420,21 @@ src/
     │   │   │   │   ├── contact-bulk-action.schema.ts
     │   │   │   │   └── contact-bulk-action.types.ts
     │   │   │   ├── contact-tag/
+    │   │   │   │   ├── __tests__/
+    │   │   │   │   │   ├── integration/
+    │   │   │   │   │   │   └── contact-tag.integration.test.ts
+    │   │   │   │   │   └── unit/
+    │   │   │   │   │   │   └── contact-tag.validator.unit.test.ts
     │   │   │   │   ├── contact-tag.constants.ts
+    │   │   │   │   ├── contact-tag.controller.ts
+    │   │   │   │   ├── contact-tag.dto.ts
+    │   │   │   │   ├── contact-tag.overview.md
     │   │   │   │   ├── contact-tag.repository.ts
     │   │   │   │   ├── contact-tag.schema.ts
+    │   │   │   │   ├── contact-tag.serializer.ts
     │   │   │   │   ├── contact-tag.service.ts
-    │   │   │   │   └── contact-tag.types.ts
+    │   │   │   │   ├── contact-tag.types.ts
+    │   │   │   │   └── contact-tag.validator.ts
     │   │   │   ├── contact-tag-event/
     │   │   │   │   ├── __tests__/
     │   │   │   │   │   └── unit/

@@ -15,7 +15,7 @@ needs; **Idem** `req` = `X-Idempotency-Key` required; `*` = required. "Team" = t
 | # | Sub-domain | Folder (`src/domains/app/sub-domains/…`) | Paths | Routes | Builds on | Status |
 | --- | --- | --- | --- | --- | --- | --- |
 | 1 | Tracked links | `tracked-link/` (+ `tracked-link/tracked-link-click/`); the URL rewrite in `instagram-sending/` | `/l/{tracked_link_code}` | 1 new | outgoing messages, A3 versions | final (rev 1, confirmed 2026-12-10) |
-| 2 | Contact tags | `contact/contact-tag/` (+ one bulk action value in `contact/`) | `contact-tags` (+ `merge`) | 3 new, 1 changed | contacts, A1 tag rules | final (rev 1, confirmed 2026-12-10) |
+| 2 | Contact tags | `contact/contact-tag/` (+ one bulk action value in `contact/`) | `contact-tags` (+ `merge`) | 3 new, 1 changed | contacts, A1 tag rules | final (rev 2, confirmed 2026-12-11) |
 | 3 | Inbox and sent content | `instagram-conversation/instagram-conversation-message/`, `instagram-sending/` | `social/instagram/conversations/{…}/messages` (+ `retry`) | 1 new, 1 changed | 1 | final (rev 1, confirmed 2026-12-10) |
 | 4 | Notifications | `src/domains/notify/sub-domains/notification/`, `src/shared/constants/notification.constants.ts` | `/api/v1/users/me/notification-preferences` (behaviour only) | 2 changed | — | final (rev 1, confirmed 2026-12-10) |
 | 5 | Developer B tie-ins | `broadcast/broadcast-segment/`, `contact/` | `segments`, `segments/audience-count`, `contacts` | 4 changed | 1 | final (rev 1, confirmed 2026-12-10) |
@@ -262,7 +262,7 @@ TLC1, TLC6, TLC7.
 
 ---
 
-## 2. Contact tags — final (rev 1, confirmed 2026-12-10) — nested sub-domain 2.A
+## 2. Contact tags — final (rev 2, confirmed 2026-12-11; rev 1 2026-12-10) — nested sub-domain 2.A
 
 **What it is:** a tag gets a row of its own (public id, colour) so the tags screen can rename, recolour, merge and
 delete it; contacts keep holding tag **names** exactly as today.
@@ -273,7 +273,7 @@ delete it; contacts keep holding tag **names** exactly as today.
 | --- | --- | --- | --- | --- |
 | CG1 | **Rename / merge must not start `tag_added` automations** | Every tag change records `app.contact_tag_events` rows (`source` `owner` · `automation`) that the intake hands to automations; the `tag_added` trigger exists (`automation.constants.ts:36`). A rename recorded as "added B" would start every "tag B added" automation for every contact — a DM wave | **Rename and merge record no tag events**: the contact's tag name is swapped and the counts move (`applyTagCountDeltas`), but nothing starts. **Delete** records `removed` events exactly like today's bulk remove (removing starts nothing). Confidence 90% | Record "added" events (renaming = tagging; starts automations — surprising and costly) |
 | CG2 | **When a tag row exists** | Tags are only names on contacts plus a count row per (account, tag) in Developer B's `app.contact_tag_counts` | **Made on demand**: the deploy backfill (WC-3) makes one row per count row; after that, `GET /contact-tags` inserts a row for any listed tag that has none (`ON CONFLICT DO NOTHING`) before it answers — the screen can only act on ids it got from the list, so every acted-on tag has a row. **No change to Developer B's hot tag path** | Upsert a tag row inside `applyTagCountDeltas` (always in step, but edits B's hot path) |
-| CG3 | **Rename** (`PATCH`, `name`) | — | `name` follows A1's rules (trim, lowercase, 1–50). A new name nobody holds: the row is renamed now and a `rename_tag` job swaps the name on contacts. A name another tag row holds: **a merge into that tag** (L-D32 — the target keeps id and colour) | Refuse a clash (409) and make the user call merge |
+| CG3 | **Rename** (`PATCH`, `name`) | — | `name` follows A1's rules as built (`normalizeContactTag`: comma → space, trim, 1–50, **case kept** — rev 2, L-D42). A new name nobody holds: the row is renamed now and a `rename_tag` job swaps the name on contacts. A name another tag row holds: **a merge into that tag** (L-D32 — the target keeps id and colour) | Refuse a clash (409) and make the user call merge |
 | CG4 | **Merge** (`POST …/merge`) | — | `{ source_tag_ids[1–20], target_tag_id }`, all of one channel account; each source's contacts get the target (held once — a contact holding both just loses the source); sources' rows are deleted when the job ends. A contact at the 50-tag maximum never blocks: the swap replaces, it never adds | Merge into a new name (use rename on the first, then merge) |
 | CG5 | **Delete** | Bulk `remove_tag` exists | Removes the tag from every contact (bulk `remove_tag`, no 100k cap — L-D27), then deletes the row; a tag with 0 contacts is deleted at once | — |
 | CG6 | **The `rename_tag` bulk action** (L-D25, Developer B's code — additive) | Bulk actions: `add_tag`, `remove_tag`, `pause_automations`, `resume_automations` (`contact.constants.ts:44`); the row holds one `tag` | Add `rename_tag` with a second column `target_tag` on `app.contact_bulk_actions` (CHECK: set only for `rename_tag`), and a `rename_tag` branch in `applyBulkActionPiece` that swaps the name per contact and moves both counts. Started by the tag service (internal), **never** offered on `POST /contacts/bulk-actions` | — |
@@ -316,7 +316,7 @@ stays as an alias of `name` for backward compatibility).
 
 ### 2.8 Request details
 
-- `PATCH` — `name?` (1–50 after trim + lowercase), `color?` (CG9), at least one; `expected_updated_at?`.
+- `PATCH` — `name?` (1–50 after comma → space + trim, case kept — L-D42), `color?` (CG9), at least one; `expected_updated_at?`.
 - `POST /merge` — `source_tag_ids*` (1–20, distinct, not the target), `target_tag_id*`.
 - `DELETE` — no body.
 
@@ -355,7 +355,7 @@ stays as an alias of `name` for backward compatibility).
 | --- | --- | --- | --- |
 | 2.A | Contact tags | `contact/contact-tag/` | 3 new (+ the list, which stays in `contact/`) |
 
-### 2.A Contact tags — `contact/contact-tag/` — final (rev 1)
+### 2.A Contact tags — `contact/contact-tag/` — final (rev 2)
 
 #### 2.A.1 Decisions
 
@@ -375,7 +375,7 @@ CG1–CG10.
 | `public_id` | varchar(28) | `ctag_<21>`, unique |
 | `organization_id` | bigint FK → `tenancy.organizations` ON DELETE CASCADE | RLS key |
 | `channel_account_id` | bigint FK → `app.channel_accounts` ON DELETE CASCADE | |
-| `name` | varchar(50) | CHECK lowercase, trimmed, 1–50; **unique `(organization_id, channel_account_id, name)`** |
+| `name` | varchar(50) | CHECK trimmed, no comma, 1–50, case kept (L-D42); **unique `(organization_id, channel_account_id, name)`** |
 | `color` | varchar(8) | CHECK in the 10 names; default `gray` |
 | `created_at`, `updated_at` | timestamptz | |
 

@@ -10,7 +10,7 @@
 # below) already gives us "rebuild only when lockfile changes", which is the
 # dominant speed-up.
 
-ARG NODE_VERSION=24.21.0
+ARG NODE_VERSION=24.23.0
 
 FROM node:${NODE_VERSION}-bookworm-slim
 

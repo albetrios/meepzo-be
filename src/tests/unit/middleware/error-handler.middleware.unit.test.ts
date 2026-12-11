@@ -414,8 +414,8 @@ describe('error-handler.middleware', () => {
       expect(documentationUrl).toBe(`${env.API_DOCS_BASE_URL}/not_found`);
       expect(documentationUrl).not.toContain('docs.example.com');
     } else {
-      // Unset (e.g. CI, where API_DOCS_BASE_URL is not provided): the field is omitted
-      // entirely rather than emitting a fake `docs.example.com` link.
+      // Unset (the harness pins a value in `src/tests/setup.ts`, so only a run that clears it
+      // lands here): the field is omitted entirely rather than emitting a fake link.
       expect(documentationUrl).toBeUndefined();
     }
   });

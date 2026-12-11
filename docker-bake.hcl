@@ -6,7 +6,7 @@ target "_common" {
   context    = "."
   dockerfile = "Dockerfile"
   args = {
-    NODE_VERSION = "24.21.0"
+    NODE_VERSION = "24.23.0"
     PNPM_VERSION = "12.8.1"
   }
 }

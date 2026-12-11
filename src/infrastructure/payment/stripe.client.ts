@@ -6,8 +6,12 @@ import { buildOutboundCallOptions, outboundCall } from '@/infrastructure/outboun
 import { omitUndefined } from '@/shared/utils/validation/omit-undefined.util.js';
 import { isStripeResourceMissing } from '@/infrastructure/payment/stripe-error.util.js';
 
-/** Pinned Stripe API version — bump deliberately and verify against Stripe's changelog. */
-const STRIPE_API_VERSION = '2026-09-30.endive';
+/**
+ * Pinned Stripe API version — bump deliberately and verify against Stripe's changelog. It moves
+ * with the SDK's `LatestApiVersion`: a monthly version inside the same named release (`.endive`)
+ * ships in an SDK minor and is backward compatible; a new release name ships in an SDK major.
+ */
+const STRIPE_API_VERSION = '2026-11-18.endive';
 /** SDK-level network retries for Stripe calls (mutations additionally pass an idempotency key). */
 const STRIPE_MAX_NETWORK_RETRIES = 2;
 

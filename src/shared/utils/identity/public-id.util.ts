@@ -139,6 +139,7 @@ export const PUBLIC_ID_REGEX = /^[a-z]{2,5}_[a-z0-9]{21}$/;
 
 /** Builds the strict per-entity pattern (e.g. `^org_[a-z0-9]{21}$`) for validators and docs. */
 export function publicIdPatternFor(entity: PublicIdEntity): RegExp {
+  // nosemgrep: javascript.lang.security.audit.detect-non-literal-regexp.detect-non-literal-regexp — the prefix comes from the code constant PUBLIC_ID_PREFIXES, never input; linear pattern
   return new RegExp(`^${PUBLIC_ID_PREFIXES[entity]}_[a-z0-9]{21}$`);
 }
 

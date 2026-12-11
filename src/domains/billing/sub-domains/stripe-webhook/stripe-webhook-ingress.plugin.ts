@@ -74,8 +74,10 @@ export const stripeWebhookIngressPlugin: FastifyPluginAsync = async (application
         'stripe.webhook.verified',
       );
     } catch (error) {
+      // The name, never the message: since stripe 23.2.0 a mismatched-secret message names the
+      // configured signing secret's length and last four characters, and any caller can trigger it.
       logger.error(
-        { error: error instanceof Error ? error.message : String(error) },
+        { errorName: error instanceof Error ? error.name : undefined },
         'stripe.webhook.verification_failed',
       );
       throw new ValidationError('errors:webhookSignatureVerificationFailed');

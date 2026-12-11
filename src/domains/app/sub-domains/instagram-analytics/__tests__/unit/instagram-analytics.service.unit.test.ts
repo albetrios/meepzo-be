@@ -58,6 +58,8 @@ function buildService(overrides: Partial<InstagramAnalyticsServiceRepositories> 
     broadcasts: {
       findLiveByPublicId: vi.fn().mockResolvedValue({ id: 13 }),
     } as unknown as InstagramAnalyticsServiceRepositories['broadcasts'],
+    // The unit lane has no Postgres: without this the fill builds a real AutomationOutcomeRepository.
+    outcomes: { rebuildAccountDays: vi.fn().mockResolvedValue(0) },
     ...overrides,
   };
   const organizationService = { requireOrganizationByPublicId: vi.fn().mockResolvedValue(TEAM) };
@@ -157,7 +159,7 @@ describe('InstagramAnalyticsService.readAnalytics', () => {
 
 describe('InstagramAnalyticsService.fillOrganizationPastDays', () => {
   it('rebuilds every live Instagram account one month at a time, each in a unit of its own, and adds up the rows', async () => {
-    const { service, analytics } = buildService();
+    const { service, analytics, repositories } = buildService();
     let unitCount = 0;
     const runInUnit = <T>(callback: () => Promise<T>): Promise<T> => {
       unitCount += 1;
@@ -172,5 +174,9 @@ describe('InstagramAnalyticsService.fillOrganizationPastDays', () => {
       { organizationId: 41, channelAccountId: 8, fromDay: '2026-10-29', toDay: '2026-11-01' },
       { organizationId: 41, channelAccountId: 8, fromDay: '2026-11-01', toDay: '2026-11-29' },
     ]);
+    // The automation outcomes ride the same month units (feat-automation-health AO8).
+    expect(
+      vi.mocked(repositories.outcomes?.rebuildAccountDays)?.mock.calls.map(([call]) => call),
+    ).toEqual(analytics.rebuildAccountDays.mock.calls.map(([call]) => call));
   });
 });

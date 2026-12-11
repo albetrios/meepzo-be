@@ -48,48 +48,29 @@ overrides:
   # uuid <14.0.0 — GHSA-w5hq-g745-h8pq / GHSA-qmq6-f8pr-cx5x (buffer bounds in v3/v5/v6).
   # postman-collection pins 8.3.2; confined to it.
   'postman-collection>uuid': '^14.0.1'
-  # re2js <2.8.7 — GHSA-gg6h-894w-4m9c (high, quadratic-time lookbehind DoS). Dev tree only:
-  # markdownlint (via markdownlint-cli2) pins 2.8.6; confined to it, on the 2.8 patch line.
-  'markdownlint>re2js': '~2.8.7'
-  # smol-toml <1.9.0 — GHSA-r4xh-jqrq-34v2 (moderate, quadratic parse) and the older DoS fixes.
-  # markdownlint-cli2 pins 1.8.0.
-  'smol-toml@<1.9.0': '^1.9.0'
-  # undici <7.30.1 — GHSA-xjj6-f33q-929c (high, excessive content-encodings DoS),
-  # GHSA-4qv8-2p9j-2685 / GHSA-f72v-6w45-q472 (moderate) and the older 7.29.1 fixes.
-  # @scalar/json-magic pins 7.29.1; the 8.x consumers keep their major.
-  'undici@<7.30.1': '^7.30.1'
-  # undici 8.x <8.12.2 — the same three advisories on the 8 line. Dev tree only: @scalar/cli
-  # pins 8.10.2; confined to it (jsdom already resolves 8.12.2).
-  '@scalar/cli>undici': '^8.12.2'
-  # markdown-it <15.0.3 — GHSA-r7fv-28h4-cvq7 / GHSA-gfr2-rv44-r23c (high), GHSA-vfgh-jcmw-g37q
-  # (low). Dev tree only: markdownlint-cli2 pins 15.0.1.
-  'markdown-it@<15.0.3': '^15.0.3'
   # yaml 1.10.2 — stack overflow on deeply nested collections (moderate), fixed in 1.10.3.
   yaml@1.10.2: 1.10.3
-  # @hono/node-server <2.1.6 — GHSA-qv5m-9pm6-hqp3 and the backslash path advisory (moderate,
-  # fixed 2.1.6). Production tree: @modelcontextprotocol/sdk; also the @scalar/cli servers. Same
-  # major.
-  '@hono/node-server@<2.1.6': '^2.1.6'
-  # hono <4.13.16 — mount(), RegExpRouter, csrf() text/ping, validator('form') (moderate) and the
-  # css helper (low) advisories, fixed 4.13.16. Production tree via @hono/node-server. Same major.
-  'hono@<4.13.16': '^4.13.16'
   # esbuild <=0.24.2 — GHSA-67mh-4wv8-2f99 (moderate). @esbuild-kit/core-utils (via
   # drizzle-kit) pins ~0.18.20; confined to it, on the 0.25 line drizzle-kit itself declares.
   '@esbuild-kit/core-utils>esbuild': '^0.25.12'
-  # glob >=9.0.0 <=14.0.1 — GHSA-3g3m-2fjr-6pw4 (moderate, a walk keeps traversing after its
-  # AbortSignal fires). The production tree: @fastify/static (via @bull-board/fastify) and
-  # @sentry/bundler-plugins (via @sentry/node) declare glob 13 and no 13.x fix exists, so the
-  # jump is confined to those two. glob 14 brings minimatch 11, which clears minimatch <11.0.1 —
-  # GHSA-g3hv-75wg-m249 (moderate, globparts amplification DoS) — on the same paths. Raised to
-  # 14.0.6 for GHSA-qxr8-q827-836c (moderate, `ignore` patterns lack the braceExpandMax limit,
-  # 13.0.5–14.0.5 affected).
-  '@fastify/static>glob': '^14.0.6'
-  '@sentry/bundler-plugins>glob': '^14.0.6'
   # minimatch >=7.0.0 <11.0.1 — GHSA-g3hv-75wg-m249 (moderate, globparts amplification DoS). Dev
   # tree only: @stryker-mutator/core pins ~10.2.4 and no 10.x fix exists, so the jump is confined to
   # it; it imports only `minimatch` and `Minimatch`, both kept in 11. (@stoplight/spectral-core's
-  # minimatch 3 is outside the vulnerable range.)
-  '@stryker-mutator/core>minimatch': '^11.0.1'
+  # minimatch 3 is outside the vulnerable range.) Raised to 11.0.10 for GHSA-cf2h-pxjq-68xw (high),
+  # GHSA-c859-jr93-m5j4 / GHSA-hqmv-qgp3-jx75 (moderate) and GHSA-3924-r96c-gp9w (low) on the 11.0 line.
+  '@stryker-mutator/core>minimatch': '^11.0.10'
+  # tar <8.0.2 — 23 advisories on the 7 line (symlink and PAX-header extraction escapes, DoS;
+  # among them GHSA-mhqm-9wj8-w7r4, GHSA-7c32-79xj-j3jp, GHSA-ph3c-p786-j4rp), fixed only in 8.0.2.
+  # Dev tree only: @quobix/vacuum (via @scalar/cli) declares ^7.5.22 up to its newest 0.43.0, and
+  # uses tar only in its postinstall binary download, which `allowBuilds` above denies — so the
+  # jump is confined to it and never runs.
+  '@quobix/vacuum>tar': '^8.0.2'
+  # glob <=14.0.5 — GHSA-c6wh-w8c3-cv3g (moderate, an absolute `ignore` pattern is bypassed when
+  # root/cwd contains braces, fixed 14.0.6). Dev tree only: @stoplight/spectral-ruleset-bundler
+  # (via @scalar/cli) pins @rollup/plugin-commonjs ~22.0.2, which needs glob 7 (no fix on that
+  # line). plugin-commonjs 28+ walks with fdir instead of glob and still accepts rollup ^2.68, so
+  # the major jump is confined to the bundler.
+  '@stoplight/spectral-ruleset-bundler>@rollup/plugin-commonjs': '^29.1.0'
 
 # Vitest 5 joins suite + test names with " > "; @stryker-mutator/vitest-runner 10.0.0 joins its test ids
 # with spaces, so no test matched and every mutant ran zero tests. Drop once the runner ships the fix

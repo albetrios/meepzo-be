@@ -25,7 +25,7 @@ export const AES_GCM_ALGORITHM = 'aes-256-gcm';
 export const TURNSTILE_TEST_SECRET_PATTERN = /^[123]x0{31}AA$/;
 
 /** Cloudflare's always-pass Turnstile test secret — local CAPTCHA (`pnpm setup:local --with-captcha`). */
-export const TURNSTILE_ALWAYS_PASS_TEST_SECRET = '1x0000000000000000000000000000000AA';
+export const TURNSTILE_ALWAYS_PASS_TEST_SECRET = '1x0000000000000000000000000000000AA'; // nosemgrep: generic.secrets.security.detected-generic-secret.detected-generic-secret — Cloudflare's published always-pass test secret, not a credential; the production env refine refuses it
 
 /**
  * Maximum active (non-revoked) auth-method rows a single user may hold.

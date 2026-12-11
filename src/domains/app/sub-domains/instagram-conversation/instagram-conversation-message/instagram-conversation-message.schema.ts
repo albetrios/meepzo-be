@@ -25,6 +25,8 @@ import {
   INSTAGRAM_CONVERSATION_MESSAGE_FAILURE_REASON_MAX_LENGTH,
   INSTAGRAM_CONVERSATION_MESSAGE_KINDS,
   INSTAGRAM_CONVERSATION_MESSAGE_SEND_STATUSES,
+  INSTAGRAM_CONVERSATION_MESSAGE_SENT_CONTENT_MAX_BYTES,
+  INSTAGRAM_CONVERSATION_MESSAGE_TAP_PAYLOAD_MAX_LENGTH,
   INSTAGRAM_CONVERSATION_MESSAGE_TEXT_MAX_CHARACTERS,
 } from './instagram-conversation-message.constants.js';
 
@@ -42,6 +44,43 @@ export interface InstagramConversationMessageAttachment {
 export interface InstagramConversationMessageReaction {
   emoji: string;
   target_meta_message_id: string;
+}
+
+/** One button of what we sent (routes-final IX2): our owner-typed title; a `url` button keeps its original URL. */
+export interface InstagramConversationMessageSentButton {
+  title: string;
+  kind: 'url' | 'tap';
+  url?: string;
+}
+
+/** One quick reply of what we sent (routes-final IX2): its owner-typed title. */
+export interface InstagramConversationMessageSentQuickReply {
+  title: string;
+}
+
+/** One card of what we sent (routes-final IX2): title, subtitle, picture upload, link and buttons. */
+export interface InstagramConversationMessageSentCard {
+  title: string;
+  subtitle?: string;
+  image_upload_id?: string;
+  url?: string;
+  buttons?: InstagramConversationMessageSentButton[];
+}
+
+/**
+ * What we sent beyond the text (`sent_content`, feat-notifications-links-tags-and-inbox routes-final IX1–IX2):
+ * the drawn version, buttons, quick replies and cards, with the original URLs (never `/l/…`).
+ *
+ * @remarks
+ * Written only by the sender's result save for automation and broadcast sends; null for text- or file-only
+ * sends, team replies and every older message. At most
+ * {@link INSTAGRAM_CONVERSATION_MESSAGE_SENT_CONTENT_MAX_BYTES} bytes of JSON text.
+ */
+export interface InstagramConversationMessageSentContent {
+  version_number: number | null;
+  buttons?: InstagramConversationMessageSentButton[];
+  quick_replies?: InstagramConversationMessageSentQuickReply[];
+  cards?: InstagramConversationMessageSentCard[];
 }
 
 /** The columns of `app.instagram_conversation_messages` (routes-final § 2.B.3), as the table is built from them. */
@@ -87,6 +126,12 @@ const instagramConversationMessageColumns = {
   is_edited: boolean('is_edited').notNull().default(false),
   edited_at: timestamp('edited_at', { withTimezone: true }),
   is_unsent: boolean('is_unsent').notNull().default(false),
+  /** What we sent beyond the text (IX1–IX2) — our automation / broadcast sends only; null otherwise. */
+  sent_content: jsonb('sent_content').$type<InstagramConversationMessageSentContent>(),
+  /** The raw payload of a button, starter or quick-reply tap (IX5, L-D23) — internal, never returned as is. */
+  tap_payload: varchar('tap_payload', {
+    length: INSTAGRAM_CONVERSATION_MESSAGE_TAP_PAYLOAD_MAX_LENGTH,
+  }),
   /** Meta's read receipt reached this outbound message (CV9). */
   seen_at: timestamp('seen_at', { withTimezone: true }),
   /** The month split key. */
@@ -187,6 +232,11 @@ function instagramConversationMessageChecks(table: InstagramConversationMessageT
       'chk_instagram_conversation_messages_edited',
       sql`${table.is_edited} = (${table.edited_at} IS NOT NULL)`,
     ),
+    // What we sent: an object of at most 16 KB of JSON text (IX2).
+    check(
+      'chk_instagram_conversation_messages_sent_content',
+      sql`${table.sent_content} IS NULL OR (jsonb_typeof(${table.sent_content}) = 'object' AND octet_length(${table.sent_content}::text) <= ${sqlLiteral(INSTAGRAM_CONVERSATION_MESSAGE_SENT_CONTENT_MAX_BYTES)})`,
+    ),
   ];
 }
 
@@ -204,6 +254,9 @@ function instagramConversationMessageChecks(table: InstagramConversationMessageT
  *   broadcast and ledger ids are copies.
  * - **Writers (K1):** the webhook intake (inbound and echoes), the sender's one result save (automation /
  *   broadcast), the team-reply route — never a second writer. Text never reaches a log (K2).
+ * - **What we sent / taps** (feat-notifications-links-tags-and-inbox IX1, IX5): `sent_content` (the composed
+ *   buttons, quick replies and cards — kept here, not on the outgoing row, D53) and `tap_payload` (a tap's raw
+ *   payload, internal).
  * - **RLS:** the organization policy plus the retention sweep arm in `USING` only (K3).
  */
 export const instagram_conversation_messages = appSchema

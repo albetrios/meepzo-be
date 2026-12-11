@@ -17,8 +17,11 @@ account's Instagram-app echoes, the sender's result save writing what an automat
 
 - `instagram-conversation-message.schema.ts` — the table, split by month of `sent_at`: the conversation key
   (`CASCADE`) and the sending member; copies of the account, contact, automation, run, broadcast and ledger ids; the
-  thread keyset, once-per-Meta-id, stuck-`sending` and key indexes; the checks; RLS
-- `instagram-conversation-message.constants.ts` — kinds, send statuses, the text and file caps, the 365-day keep
+  thread keyset, once-per-Meta-id, stuck-`sending` and key indexes; the checks; RLS; what we sent (`sent_content`,
+  a JSON object of at most 16 KB) and a tap's raw payload (`tap_payload`) — feat-notifications-links-tags-and-inbox
+  ROUTE row R6 (IXC1)
+- `instagram-conversation-message.constants.ts` — kinds, send statuses, the text, file, `sent_content` and
+  `tap_payload` caps, the 365-day keep
 - `instagram-conversation-message.repository.ts` — the thread's keyset page, one message, the once-per-Meta-id
   look-up and insert, an in-flight team reply, a team reply's result
 - `instagram-conversation-message.service.ts` — routes 163–166 and mark seen on open through the guards (the window,

@@ -34,6 +34,8 @@ function rowOf(
     edited_at: null,
     is_unsent: false,
     seen_at: null,
+    sent_content: null,
+    tap_payload: null,
     sent_at: new Date('2026-11-27T09:59:00.000Z'),
     created_at: new Date('2026-11-27T09:59:00.000Z'),
     automation_public_id: null,

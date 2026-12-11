@@ -875,6 +875,8 @@ Table app.instagram_conversation_messages {
   sender_type varchar(20) [not null]
   sent_at timestamptz [not null]
   sent_by_membership_id bigint
+  sent_content jsonb
+  tap_payload varchar(1000)
   text varchar(2200)
   indexes {
     (id, sent_at) [pk]

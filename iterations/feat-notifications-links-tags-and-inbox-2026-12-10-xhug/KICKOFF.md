@@ -64,7 +64,7 @@ no push until the freeze (L-D6).
 | R3 | URL rewrite at send — `ensureTrackedLinks` upsert per (message, slot), compose util swap for automation + broadcast sends, every version — TLC3 | sub-domain | R2 | `/be-build-requirement` | A-1 | Claude | done |
 | R4 | Schema — `app.contact_tags` (+ RLS, backfill), `contact_bulk_actions.target_tag` + `rename_tag` CHECK — CGC1 | table | — | staged-build prompt (NEW table) | A-4, A-9 | Claude | done |
 | R5 | Contact tags — `contact/contact-tag/` routes 3–5, the list's new fields + on-demand rows, `rename_tag` piece (no tag events), 409 running, in-use warnings — CGC2–CGC4 | sub-domain | R4 | `/be-build-requirement` | A-4 | Claude | done |
-| R6 | Schema — `app.instagram_conversation_messages.sent_content`, `.tap_payload` — IXC1 | table | — | `/be-build-requirement` (CHANGE table) | A-9 | Claude | open |
+| R6 | Schema — `app.instagram_conversation_messages.sent_content`, `.tap_payload` — IXC1 | table | — | `/be-build-requirement` (CHANGE table) | A-9 | Claude | done |
 | R7 | Sent content and taps — the send core hands the composed content to the result save; the webhook keeps tap payloads; serializer `sent_content` + typed `tap` — IXC2–IXC4 | sub-domain | R3, R6 | `/be-build-requirement` | A-5 | Claude | open |
 | R8 | Team-reply retry — route 7, same-row re-send, window, `confirm_resend`, idempotency — IXC4, IXC5 | sub-domain | R6 | `/be-build-requirement` | A-6 | Claude | open |
 | R9 | Notifications — `offeredChannels`, defaults, once-check on the outbox, 15-minute slot key, preferences refusal + `is_offered` (Developer B's `user/`, additive), copy — NTC1–NTC6 | background | — | `/be-build-requirement` | A-7, A-8 | Claude | open |

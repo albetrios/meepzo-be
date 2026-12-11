@@ -5,7 +5,7 @@ import type {
   AutomationChannelAccount,
   ChannelFeatureCheckResult,
 } from '@/domains/app/sub-domains/channel-account/channel-account.types.js';
-import type { SegmentConditions } from '@/domains/app/sub-domains/broadcast/broadcast-segment/broadcast-segment.dto.js';
+import type { SegmentConditions } from '@/domains/app/sub-domains/broadcast/broadcast-segment/broadcast-segment-condition.dto.js';
 import type { BroadcastMode, BroadcastSortField } from './broadcast.constants.js';
 import type { BroadcastMessages } from './broadcast.dto.js';
 
@@ -46,6 +46,11 @@ export interface BroadcastWritableInput {
   messages?: BroadcastMessages | undefined;
   /** `aut_…`, or `null` to clear. */
   startAutomationPublicId?: string | null | undefined;
+  /**
+   * Whether people in an automation are skipped at a `now` or `scheduled` audience build
+   * (feat-audience BC1); left out on route 71 → `true`.
+   */
+  skipInAutomation?: boolean | undefined;
 }
 
 /** Route 71's body as the service reads it. */
@@ -91,6 +96,11 @@ export interface BroadcastOutput {
   messages: BroadcastMessages;
   /** `aut_…` of the automation its button starts, or `null` (BC8). */
   start_automation_id: string | null;
+  /**
+   * Whether a `now` or `scheduled` audience build skips people who hold an open automation run
+   * (feat-audience BC1); `when_chat_opens` waits for her runs to end whatever it says (BC3).
+   */
+  skip_in_automation: boolean;
   scheduled_at: string | null;
   ends_at: string | null;
   started_at: string | null;

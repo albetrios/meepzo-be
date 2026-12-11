@@ -11,6 +11,11 @@ import { INSTAGRAM_ECHO_HOLD_MINUTES } from '@/domains/app/sub-domains/instagram
 import { createRetentionInstagramUnmatchedEchoRepository } from '@/domains/app/sub-domains/instagram-sending/instagram-outgoing-message/instagram-unmatched-echo.repository.js';
 import { CONTACT_BULK_ACTION_KEEP_DAYS } from '@/domains/app/sub-domains/contact/contact.constants.js';
 import { createRetentionContactBulkActionRepository } from '@/domains/app/sub-domains/contact/contact-bulk-action/contact-bulk-action.repository.js';
+import { createRetentionContactExportRepository } from '@/domains/app/sub-domains/contact/contact-export/contact-export.repository.js';
+import type { ObjectStoragePort } from '@/infrastructure/storage/object-storage.port.js';
+import { getDefaultS3ObjectStorageAdapter } from '@/infrastructure/storage/s3-adapter.js';
+import { purgeRowsAfterTheirObjects } from '@/infrastructure/storage/stored-object-purge.util.js';
+import type { BatchDeleteResult } from '@/infrastructure/database/utils/batch-delete.util.js';
 import { CHANNEL_CONNECTION_CHECK_KEEP_DAYS } from '@/domains/app/sub-domains/channel-connection/channel-connection-check.constants.js';
 import { createRetentionChannelConnectionCheckRepository } from '@/domains/app/sub-domains/channel-connection/channel-connection-check.repository.js';
 import {
@@ -40,6 +45,7 @@ import {
 import { env } from '@/shared/config/env.config.js';
 import { DEFAULT_BATCH_DELETE_ROW_COUNT } from '@/shared/constants/limits.constants.js';
 import {
+  APP_TABLE_CLEAN_UP_CONTACT_EXPORT_PAGE_SIZE,
   APP_TABLE_CLEAN_UP_FILE_LINK_LEAD_DAYS,
   APP_TABLE_CLEAN_UP_MAX_ROWS_PER_RUN,
 } from './app-table-clean-up.constants.js';
@@ -146,6 +152,54 @@ function buildHardeningCleanUpTables(now: Date): TimeBudgetedCleanUpTable[] {
 }
 
 /**
+ * One unit of the expired contact exports' purge (feat-audience CE7, WC-7): up to `maxBatches` pages
+ * of {@link APP_TABLE_CLEAN_UP_CONTACT_EXPORT_PAGE_SIZE} rows past `expires_at` (any status), each
+ * row's file deleted first and the row only after — through {@link purgeRowsAfterTheirObjects}, each
+ * page's read and delete in its own `runGlobalRetentionWorkerJob`, the storage calls outside both.
+ * A failed file delete keeps its row for the next hour (counted as blocked); an open storage circuit
+ * ends the unit.
+ */
+async function purgeExpiredContactExports({
+  cutoff,
+  maxBatches,
+  objectStorage,
+}: {
+  cutoff: Date;
+  maxBatches: number;
+  objectStorage: ObjectStoragePort;
+}): Promise<BatchDeleteResult> {
+  let pagesRead = 0;
+  let isLastPageFull = false;
+  const result = await purgeRowsAfterTheirObjects({
+    objectStorage,
+    batchSize: APP_TABLE_CLEAN_UP_CONTACT_EXPORT_PAGE_SIZE,
+    readBatch: async ({ afterId, limit }) => {
+      if (pagesRead >= maxBatches) return [];
+      pagesRead += 1;
+      const rows = await runGlobalRetentionWorkerJob((handle) =>
+        createRetentionContactExportRepository(handle).listExpired({ cutoff, afterId, limit }),
+      );
+      isLastPageFull = rows.length === limit;
+      return rows.map((row) => ({ id: row.id, objectKey: row.s3_key, publicId: row.public_id }));
+    },
+    deleteRows: (ids) =>
+      runGlobalRetentionWorkerJob((handle) =>
+        createRetentionContactExportRepository(handle).deleteByIds(ids),
+      ),
+    onObjectKept: (row) =>
+      logger.warn(
+        { contactExportPublicId: row.publicId },
+        'app-table-clean-up.contact_export_file_kept',
+      ),
+  });
+  return {
+    deletedCount: result.deletedCount,
+    blockedCount: result.keptCount,
+    hasMore: !result.stoppedOnOpenCircuit && isLastPageFull && pagesRead >= maxBatches,
+  };
+}
+
+/**
  * The plain `app` tables the hourly clean-up empties, in its order, with each one's cutoff — the
  * broadcasts before the segments (a purged broadcast frees its segment) and before the recipients
  * (their cascade takes a purged broadcast's recipients first).
@@ -160,9 +214,16 @@ function buildHardeningCleanUpTables(now: Date): TimeBudgetedCleanUpTable[] {
  *   still expire after it is turned off, and a unit over an empty table does nothing.
  * - **Failure modes:** none of its own — it only builds the specs.
  * - **Side effects:** none until a spec's step runs.
- * - **Notes:** exported so a test or a one-off run can see the order and the caps.
+ * - **Notes:** exported so a test or a one-off run can see the order and the caps. `objectStorage`
+ *   is the contact export files' store (feat-audience WC-7).
  */
-export function buildAppTableCleanUpTables(now: Date): TimeBudgetedCleanUpTable[] {
+export function buildAppTableCleanUpTables({
+  now,
+  objectStorage,
+}: {
+  now: Date;
+  objectStorage: ObjectStoragePort;
+}): TimeBudgetedCleanUpTable[] {
   const broadcastCutoff = daysBefore({ now, days: BROADCAST_TOMBSTONE_RETENTION_DAYS });
   const recipientCutoff = daysBefore({ now, days: BROADCAST_RECIPIENT_KEEP_DAYS });
   const stopCutoff = daysBefore({ now, days: INSTAGRAM_SEND_STOP_KEEP_DAYS });
@@ -305,6 +366,17 @@ export function buildAppTableCleanUpTables(now: Date): TimeBudgetedCleanUpTable[
       readOldestOverdueSeconds: readInstagramWebhookPayloadOverdueSeconds,
     },
     ...buildHardeningCleanUpTables(now),
+    // feat-audience WC-7 (CE7): exports past `expires_at`, any status — the file first, then the row.
+    {
+      table: 'app.contact_exports',
+      maxRowsPerRun: APP_TABLE_CLEAN_UP_MAX_ROWS_PER_RUN.contactExports,
+      deleteUnit: ({ maxBatches }) =>
+        purgeExpiredContactExports({ cutoff: now, maxBatches, objectStorage }),
+      readOldestOverdueSeconds: () =>
+        runGlobalRetentionWorkerJob((handle) =>
+          createRetentionContactExportRepository(handle).readExpiredOverdueSeconds(now),
+        ),
+    },
   ];
 }
 
@@ -315,7 +387,8 @@ export function buildAppTableCleanUpTables(now: Date): TimeBudgetedCleanUpTable[
  * after 13 months; broadcast recipients after 90 days while `SCALED_SWEEPS_ENABLED` is off (on, the
  * partition upkeep drops their parts — fix-dm-engine-hardening WC-18); whatever the flags, the
  * masked webhook payloads 72 h after processing (WC-17), the held echoes after 15 minutes, finished
- * bulk actions and decided token checks after 90 days (WC-23).
+ * bulk actions and decided token checks after 90 days (WC-23); contact exports past `expires_at`,
+ * their file first (feat-audience WC-7).
  *
  * @remarks
  * - **Algorithm:** first one retention unit of work deletes the account file links
@@ -332,15 +405,19 @@ export function buildAppTableCleanUpTables(now: Date): TimeBudgetedCleanUpTable[
  *   BullMQ retries it (then the DLQ).
  * - **Side effects:** hard-deletes due rows and unused file links (one deleted early costs one
  *   upload again before the next send, SN20, never a send); a purged broadcast takes its recipients and messages by
- *   cascade, a purged segment sets a deleted broadcast's key null; the `retention_cleanup_*` gauges;
+ *   cascade, a purged segment sets a deleted broadcast's key null; an expired contact export's file
+ *   is deleted from storage before its row; the `retention_cleanup_*` gauges;
  *   counts-only logs; a warn log and Sentry message for a table over a day behind.
  * - **Notes:** contacts are never removed by age (AC-18.4) — no table here holds them. Idempotent
- *   and safe to skip — the next hour catches up. `now` is injectable for tests.
+ *   and safe to skip — the next hour catches up. `now` and `objectStorage` (the contact export
+ *   files' store, WC-7) are injectable for tests.
  */
 export async function runAppTableCleanUpJob({
   now = new Date(),
+  objectStorage = getDefaultS3ObjectStorageAdapter(),
 }: {
   now?: Date | undefined;
+  objectStorage?: ObjectStoragePort | undefined;
 } = {}): Promise<TimeBudgetedCleanUpReport[]> {
   const deletedFileLinks = await runGlobalRetentionWorkerJob((handle) =>
     createRetentionInstagramAttachmentRepository(handle).deleteUnusedByPurgedAutomations({
@@ -354,6 +431,6 @@ export async function runAppTableCleanUpJob({
 
   return runTimeBudgetedCleanUp({
     logLabel: 'app-table-clean-up',
-    tables: buildAppTableCleanUpTables(now),
+    tables: buildAppTableCleanUpTables({ now, objectStorage }),
   });
 }

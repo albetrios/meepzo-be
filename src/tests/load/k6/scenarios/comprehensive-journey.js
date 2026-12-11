@@ -218,6 +218,8 @@ const unexpectedFailures = new Rate('unexpected_failures');
 // ---- per-VU auth state ----
 let token = null;
 let cred = null;
+// When this VU's session last opened a strong re-sign-in window (0: none yet).
+let steppedUpAt = 0;
 
 function pick() {
   return pool[(__VU - 1) % pool.length];
@@ -271,6 +273,8 @@ function doLogin() {
     t = sr.json('data.access_token') || t;
   }
   token = t;
+  // A new sign-in is a new session, with no re-sign-in window yet.
+  steppedUpAt = 0;
   return t;
 }
 
@@ -362,7 +366,20 @@ function phaseRole(uniq) {
   return roleId;
 }
 
+// Minting an API key needs a strong re-sign-in on this session (change-sign-in AK1). Pool users have
+// no 2FA, so the email code opens one; the window lasts 10 minutes, so a VU steps up again only once
+// the last one is nine minutes old (the first may wait out the 60-second code spacing).
+const STEP_UP_REFRESH_MILLISECONDS = 9 * 60 * 1000;
+
+function ensureStrongStepUp() {
+  if (Date.now() - steppedUpAt < STEP_UP_REFRESH_MILLISECONDS) return;
+  const response = stepUpByEmailCode(token, cred.email);
+  record('step-up', response);
+  if (response.status === 200) steppedUpAt = Date.now();
+}
+
 function phaseApiKey(uniq) {
+  ensureStrongStepUp();
   const r = req(
     'create-api-key',
     'POST',

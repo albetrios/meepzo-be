@@ -4,6 +4,7 @@ import { broadcasts } from '@/domains/app/sub-domains/broadcast/broadcast.schema
 import { segments } from '@/domains/app/sub-domains/broadcast/broadcast-segment/broadcast-segment.schema.js';
 import { broadcast_recipients } from '@/domains/app/sub-domains/broadcast/broadcast-recipient/broadcast-recipient.schema.js';
 import { contacts } from '@/domains/app/sub-domains/contact/contact.schema.js';
+import { contact_exports } from '@/domains/app/sub-domains/contact/contact-export/contact-export.schema.js';
 import { instagram_attachments } from '@/domains/app/sub-domains/instagram-sending/instagram-attachment/instagram-attachment.schema.js';
 import { insertAutomation } from '@/domains/app/sub-domains/automation/__tests__/factories/automation.factory.js';
 import { contact_tag_events } from '@/domains/app/sub-domains/contact/contact-tag-event/contact-tag-event.schema.js';
@@ -24,6 +25,7 @@ import { createTestOrganization } from '@/tests/factories/organization.factory.j
 import { createTestUser } from '@/tests/factories/user.factory.js';
 import { env } from '@/shared/config/env.config.js';
 import { getOperatorDatabase, operatorQuery } from '@/tests/helpers/operator-database.js';
+import { createObjectStoragePortMock } from '@/tests/helpers/object-storage-mock.helper.js';
 import { cleanupDatabase } from '@/tests/helpers/test-database.js';
 
 vi.setConfig({ testTimeout: 60_000, hookTimeout: 60_000 });
@@ -317,13 +319,14 @@ describe('runAppTableCleanUpJob (database)', () => {
         stoppedBy: 'done',
         oldestOverdueSeconds: 0,
       },
-      // fix-dm-engine-hardening WC-23 and feat-automation-health HP11: none of these tables holds
-      // a row here.
+      // fix-dm-engine-hardening WC-23, feat-automation-health HP11 and feat-audience WC-7: none of
+      // these tables holds a row here.
       ...[
         'app.health_problems',
         'app.instagram_unmatched_echoes',
         'app.contact_bulk_actions',
         'app.channel_connection_checks',
+        'app.contact_exports',
       ].map((table) => ({ table, deletedCount: 0, stoppedBy: 'done', oldestOverdueSeconds: 0 })),
     ]);
     const database = getOperatorDatabase();
@@ -555,5 +558,77 @@ describe('runAppTableCleanUpJob (database)', () => {
     expect(await idsLeft('app.contact_bulk_actions')).toEqual([runningBulkAction]);
     // A pending check is still never removed, however old.
     expect(await idsLeft('app.channel_connection_checks')).toEqual([oldPendingCheck]);
+  });
+
+  it('deletes each contact export past expires_at — its file first, then its row, whatever its status; keeps an unexpired one, and a row whose file delete failed (feat-audience CE7, WC-7)', async () => {
+    const hour = 60 * 60 * 1000;
+    const insertExport = async ({
+      status,
+      expiresAt,
+    }: {
+      status: 'pending' | 'completed' | 'failed';
+      expiresAt: Date;
+    }): Promise<{ id: number; s3Key: string }> => {
+      const publicId = generatePublicId('contactExport');
+      const s3Key = `contact-export/org_test/${publicId}.csv`;
+      const [row] = await getOperatorDatabase()
+        .insert(contact_exports)
+        .values({
+          public_id: publicId,
+          organization_id: organizationId,
+          channel_account_id: channelAccountId,
+          selection: { contactPublicIds: null, filter: null },
+          status,
+          attempt_count: 1,
+          s3_key: s3Key,
+          expires_at: expiresAt,
+          created_at: new Date(expiresAt.getTime() - 24 * hour),
+          ...(status === 'completed'
+            ? { completed_at: now, file_name: 'contacts-x.csv', row_count: 1, byte_size: 10 }
+            : {}),
+          ...(status === 'failed' ? { failed_at: now, error_code: 'build_failed' as const } : {}),
+        })
+        .returning({ id: contact_exports.id });
+      return { id: row!.id, s3Key };
+    };
+    const expiredCompleted = await insertExport({
+      status: 'completed',
+      expiresAt: new Date(now.getTime() - hour),
+    });
+    const expiredFailed = await insertExport({
+      status: 'failed',
+      expiresAt: new Date(now.getTime() - 2 * hour),
+    });
+    const expiredFileKept = await insertExport({
+      status: 'pending',
+      expiresAt: new Date(now.getTime() - 3 * hour),
+    });
+    const unexpired = await insertExport({
+      status: 'completed',
+      expiresAt: new Date(now.getTime() + hour),
+    });
+    const objectStorage = createObjectStoragePortMock({
+      deleteObject: vi.fn(async (key: string) =>
+        key === expiredFileKept.s3Key
+          ? { kind: 'failed' as const, circuitOpen: false }
+          : { kind: 'deleted' as const },
+      ),
+    });
+
+    const reports = await runAppTableCleanUpJob({ now, objectStorage });
+
+    const exportReport = reports.find((report) => report.table === 'app.contact_exports');
+    expect(exportReport).toMatchObject({ deletedCount: 2, blockedCount: 1 });
+    expect(objectStorage.deleteObject.mock.calls.map(([key]) => key).sort()).toEqual(
+      [expiredCompleted.s3Key, expiredFailed.s3Key, expiredFileKept.s3Key].sort(),
+    );
+    const left = await getOperatorDatabase()
+      .select({ id: contact_exports.id })
+      .from(contact_exports)
+      .where(eq(contact_exports.organization_id, organizationId))
+      .orderBy(asc(contact_exports.id));
+    expect(left.map((row) => row.id)).toEqual([expiredFileKept.id, unexpired.id]);
+    // The kept row is still past its time: the gauge says how far behind the clean-up is.
+    expect(exportReport?.oldestOverdueSeconds).toBeGreaterThanOrEqual(3 * 60 * 60 - 5);
   });
 });

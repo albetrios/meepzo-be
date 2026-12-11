@@ -42,6 +42,26 @@ describe('serializeOrganizationApiKey — no secret leakage', () => {
     expect(serialized.key_prefix.length).toBeLessThan(64);
   });
 
+  it('returns the stored scopes (change-sign-in AK5) and still no secret', () => {
+    const serialized = serializeOrganizationApiKey({
+      row,
+      organization_public_id: 'org_public_abc',
+    });
+    expect(serialized.scopes).toEqual(['billing:read']);
+    expect(Object.keys(serialized).sort((left, right) => left.localeCompare(right))).toEqual([
+      'created_at',
+      'expires_at',
+      'id',
+      'key_prefix',
+      'last_used_at',
+      'name',
+      'organization_id',
+      'scopes',
+      'status',
+      'updated_at',
+    ]);
+  });
+
   it('maps public_id to id and organization public id', () => {
     const serialized = serializeOrganizationApiKey({
       row,

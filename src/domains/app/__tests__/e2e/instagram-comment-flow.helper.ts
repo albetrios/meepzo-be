@@ -302,6 +302,7 @@ export class FakeInstagram {
       profilePictureUrl: null,
       followerCount: 42,
       isUserFollowingBusiness: null,
+      isBusinessFollowingUser: null,
     };
   }
 }

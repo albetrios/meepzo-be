@@ -172,7 +172,7 @@ The active organization is a signed JWT claim (`org`), not a header or path para
 
 | Endpoint                                                            | Effect                                                                                                                            |
 | ------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------- |
-| `POST /auth/login` (and email verification-code / OAuth / WebAuthn) | mints the token with the default-organization `org` claim (the login default above)                                               |
+| Sign-in (email verification-code / OAuth / WebAuthn / MFA login)    | mints the token with the default-organization `org` claim (the login default above)                                               |
 | `POST /auth/refresh`                                                | re-mints with the resolved `org` claim                                                                                            |
 | `POST /auth/switch-to-personal`                                     | no body; self-heals (provisions the personal organization if missing when personal is enabled), then re-mints + re-binds the session to it |
 | `POST /auth/switch-to-organization { organization_id }`             | membership-validated (403 if not a member, 400 missing id); re-mints + re-binds; remembers it as the login default                |

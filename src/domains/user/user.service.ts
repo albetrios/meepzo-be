@@ -168,7 +168,7 @@ export type UserWebhookPayloadErasurePort = {
  * - **Side effects:** writes `auth.users`; deletes S3 avatar objects; revokes sessions /
  *   credentials via auth services; tombstones uploads; purges data-export rows + S3 objects.
  *   No domain events emitted (offboarding is synchronous; export completion uses direct mail).
- * - **Notes:** password / MFA / email-verification updates run inside `withAppDatabaseContext (user scope)`
+ * - **Notes:** MFA / email-verification updates run inside `withAppDatabaseContext (user scope)`
  *   so RLS policies on user-scoped child tables continue to work; `wireOffboardingServices` is
  *   the only seam for cross-domain dependencies — keep them off the constructor to avoid
  *   circular DI between user, auth, upload, and user-data-export.
@@ -447,64 +447,6 @@ export class UserService {
   }
 
   /**
-   * PASSWORD-ROUTES-DISABLED: stores a new password hash for the user under the owner's database
-   * context (the password reset and change routes, registered only when `PASSWORD_ROUTES_ENABLED`).
-   */
-  async updatePassword({
-    public_id,
-    password_hash,
-  }: {
-    public_id: string;
-    password_hash: string;
-  }): Promise<UserAuthRecord | null> {
-    return withAppDatabaseContext({
-      scope: PRINCIPAL_SCOPE.VERIFIED({ userPublicId: public_id }),
-      callback: () => this.repository.updatePassword(public_id, password_hash),
-    });
-  }
-
-  /**
-   * PASSWORD-ROUTES-DISABLED: sets the password-login failure counter and lock window.
-   *
-   * @remarks
-   * Login is pre-session, but the TARGET public_id is known after the email resolver, so it pins
-   * the owner context — the owner WITH CHECK authorizes the lockout-counter write under FORCE RLS.
-   */
-  async updateLoginAttempt({
-    public_id,
-    failed_login_count,
-    account_locked_until,
-  }: {
-    public_id: string;
-    failed_login_count: number;
-    account_locked_until: Date | null;
-  }): Promise<UserAuthRecord | null> {
-    return withAppDatabaseContext({
-      scope: PRINCIPAL_SCOPE.VERIFIED({ userPublicId: public_id }),
-      callback: () =>
-        this.repository.updateLoginAttempt(public_id, failed_login_count, account_locked_until),
-    });
-  }
-
-  /**
-   * PASSWORD-ROUTES-DISABLED: atomically records one failed password login (SQL `count + 1` plus a
-   * conditional lockout once the threshold is reached), so concurrent failures cannot lose
-   * increments; pins the owner database context like {@link UserService.updateLoginAttempt}.
-   */
-  async registerFailedLoginAttempt({
-    public_id,
-    options,
-  }: {
-    public_id: string;
-    options: { maxAttempts: number; lockoutMinutes: number };
-  }): Promise<UserAuthRecord | null> {
-    return withAppDatabaseContext({
-      scope: PRINCIPAL_SCOPE.VERIFIED({ userPublicId: public_id }),
-      callback: () => this.repository.incrementFailedLoginAttempt(public_id, options),
-    });
-  }
-
-  /**
    * Remembers the organization the user just switched to as their login default.
    *
    * @remarks
@@ -572,6 +514,36 @@ export class UserService {
       scope: PRINCIPAL_SCOPE.VERIFIED({ userPublicId: public_id }),
       callback: () => this.repository.updateEmailVerified(public_id),
     });
+  }
+
+  /**
+   * Moves the person's sign-in address and marks it verified (change-sign-in EM7).
+   *
+   * @remarks
+   * - **Algorithm:** one owner-scoped UPDATE of `email`, `email_hash` and `is_email_verified`. Called
+   *   inside the email-change confirm's unit of work, the context joins that transaction (the user
+   *   scope reuses a pinned handle), so the write commits or rolls back with the consumed code.
+   * - **Failure modes:** `NotFoundError('User')` when the row is gone; a live account already on
+   *   `email` raises the Postgres unique violation of `idx_users_email_unique` (the caller maps it
+   *   to `409`).
+   * - **Side effects:** writes the person's own `auth.users` row (the `users_self_or_admin_access`
+   *   WITH CHECK); the row's trigger refreshes the person's member display names.
+   * - **Notes:** the caller proved the new address (the emailed code) and checked it is free and
+   *   off the global-admin list; this method only writes.
+   */
+  async updateEmail({
+    public_id,
+    email,
+  }: {
+    public_id: string;
+    email: string;
+  }): Promise<UserAuthRecord> {
+    const user = await withAppDatabaseContext({
+      scope: PRINCIPAL_SCOPE.VERIFIED({ userPublicId: public_id }),
+      callback: () => this.repository.updateEmail(public_id, email),
+    });
+    if (!user) throw new NotFoundError('User');
+    return user;
   }
 
   /**

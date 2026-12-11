@@ -2,6 +2,7 @@ import { type BuildExtraConfigColumns, sql } from 'drizzle-orm';
 import {
   bigint,
   bigserial,
+  boolean,
   check,
   foreignKey,
   index,
@@ -20,7 +21,7 @@ import { channel_accounts } from '@/domains/app/sub-domains/channel-account/chan
 import { CHANNEL_ACCOUNT_CHANNELS } from '@/domains/app/sub-domains/channel-account/channel-account.constants.js';
 import { automations } from '@/domains/app/sub-domains/automation/automation.schema.js';
 import { segments } from '@/domains/app/sub-domains/broadcast/broadcast-segment/broadcast-segment.schema.js';
-import type { SegmentConditions } from '@/domains/app/sub-domains/broadcast/broadcast-segment/broadcast-segment.dto.js';
+import type { SegmentConditions } from '@/domains/app/sub-domains/broadcast/broadcast-segment/broadcast-segment-condition.dto.js';
 import type { AutomationMessage } from '@/domains/app/sub-domains/automation/automation-steps.dto.js';
 import {
   BROADCAST_CANCEL_REASONS,
@@ -62,6 +63,13 @@ const broadcastColumns = {
   messages: jsonb('messages').$type<AutomationMessage[]>().notNull().default(sql`'[]'::jsonb`),
   /** The live automation of the same account its button starts (BC8, 7.A.10), or none. */
   start_automation_id: bigint('start_automation_id', { mode: 'number' }),
+  /**
+   * Whether the audience build of a `now` or `scheduled` broadcast records a matched contact who
+   * holds an open automation run as skipped · `in_automation` instead of sending to her
+   * (feat-audience BC1, AU-D10); `when_chat_opens` keeps its wait whatever it says (BC3, AU-D11).
+   * `true` for a new broadcast; changed only while `draft`, so it is frozen at send (BC1).
+   */
+  skip_in_automation: boolean('skip_in_automation').notNull().default(true),
   scheduled_at: timestamp('scheduled_at', { withTimezone: true }),
   ends_at: timestamp('ends_at', { withTimezone: true }),
   started_at: timestamp('started_at', { withTimezone: true }),

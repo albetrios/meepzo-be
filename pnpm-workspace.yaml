@@ -9,7 +9,6 @@ allowBuilds:
   # strict install does not fail on an undecided build script (ERR_PNPM_IGNORED_BUILDS).
   '@scarf/scarf': false
   '@sentry/node-cpu-profiler': true
-  argon2: true
   cpu-features: true
   esbuild: true
   msgpackr-extract: true
@@ -49,10 +48,6 @@ overrides:
   # uuid <14.0.0 — GHSA-w5hq-g745-h8pq / GHSA-qmq6-f8pr-cx5x (buffer bounds in v3/v5/v6).
   # postman-collection pins 8.3.2; confined to it.
   'postman-collection>uuid': '^14.0.1'
-  # cross-spawn 7.0.x — GHSA-ghv9-86vm-4v8m (critical, command injection when spawning batch files
-  # on Windows, fixed 7.1.0). argon2 (the production tree) reaches it through cross-env, which
-  # resolved 7.0.6.
-  'cross-spawn@>=7.0.0 <7.1.0': '^7.1.0'
   # re2js <2.8.7 — GHSA-gg6h-894w-4m9c (high, quadratic-time lookbehind DoS). Dev tree only:
   # markdownlint (via markdownlint-cli2) pins 2.8.6; confined to it, on the 2.8 patch line.
   'markdownlint>re2js': '~2.8.7'

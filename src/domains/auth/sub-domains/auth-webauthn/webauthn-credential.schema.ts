@@ -3,6 +3,7 @@ import {
   bigint,
   bigserial,
   boolean,
+  check,
   jsonb,
   text,
   timestamp,
@@ -14,7 +15,7 @@ import {
 import { authSchema } from '@/infrastructure/database/pg-schemas.js';
 import { users } from '@/domains/user/user.schema.js';
 
-/** Drizzle table for `auth.webauthn_credentials` — registered passkeys (credential id, public key, signature counter, transports); revocation is soft via `revoked_at` and the unique index is partial on `revoked_at IS NULL`. RLS-gated by `app.current_user_public_id` (set via `withAppDatabaseContext (user scope)`) so passkeys are isolated per user. */
+/** Drizzle table for `auth.webauthn_credentials` — registered passkeys (credential id, public key, signature counter, transports); revocation is soft via `revoked_at` and the unique index is partial on `revoked_at IS NULL`. RLS-gated by `app.current_user_public_id` (set via `withAppDatabaseContext (user scope)`) so passkeys are isolated per user. Each passkey carries its owner's `name` and the two "not settled" marks (`provisional_until`, `enrolled_on_session_public_id`). */
 export const webauthn_credentials = authSchema
   .table(
     'webauthn_credentials',
@@ -36,6 +37,14 @@ export const webauthn_credentials = authSchema
       created_at: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
       last_used_at: timestamp('last_used_at', { withTimezone: true }),
       revoked_at: timestamp('revoked_at', { withTimezone: true }),
+      // change-sign-in R1 — migration 20261208183354: the name the owner sees and can change
+      // (1–100 characters after trimming); passkeys added before it carry the default 'Passkey'.
+      name: varchar('name', { length: 100 }).notNull().default('Passkey'),
+      // change-sign-in R1 — the "not settled" marks, as on auth.auth_methods: a passkey added under
+      // an email-code or not-settled re-sign-in window counts as a strong factor only from
+      // `provisional_until`, and never on the session that added it. Both NULL = settled.
+      provisional_until: timestamp('provisional_until', { withTimezone: true }),
+      enrolled_on_session_public_id: varchar('enrolled_on_session_public_id', { length: 28 }),
     },
     (table) => [
       uniqueIndex('webauthn_credentials_credential_id_unique')
@@ -46,6 +55,14 @@ export const webauthn_credentials = authSchema
       // too, and a partial index cannot serve it. Replaced webauthn_credentials_user_id_idx in
       // migration 20260923152433.
       index('idx_webauthn_credentials_user_id').on(table.user_id),
+      check(
+        'chk_webauthn_credentials_name',
+        sql`char_length(btrim(${table.name})) BETWEEN 1 AND 100`,
+      ),
+      check(
+        'chk_webauthn_credentials_provisional',
+        sql`(${table.provisional_until} IS NULL) = (${table.enrolled_on_session_public_id} IS NULL)`,
+      ),
       pgPolicy('webauthn_credentials_owner_access', {
         as: 'permissive',
         for: 'all',

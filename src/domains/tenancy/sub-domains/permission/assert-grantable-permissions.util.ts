@@ -14,6 +14,9 @@ import type { PermissionRepository } from './permission.repository.js';
  * does this composition (sec-T2): an empty-array PUT is a *removal* of every currently-held
  * code, and the guard must verify the caller holds them all. Passing only the new set lets
  * a `role:update` holder downgrade roles they themselves could not have created.
+ *
+ * The codes a caller may grant (catalog ∩ held, read fresh) come from
+ * {@link resolveGrantablePermissionCodes}.
  */
 export async function assertCallerCanGrantPermissionCodes(options: {
   authorizationService: AuthorizationService;
@@ -38,24 +41,53 @@ export async function assertCallerCanGrantPermissionCodes(options: {
     throw new ForbiddenError('errors:cannotGrantPermissionNotHeld');
   }
 
+  const grantablePermissionCodes = new Set(
+    await resolveGrantablePermissionCodes({
+      authorizationService: options.authorizationService,
+      permissionRepository: options.permissionRepository,
+      callerUserPublicId: options.callerUserPublicId,
+      organizationPublicId: options.organizationPublicId,
+    }),
+  );
+
+  for (const permissionCode of options.requestedPermissionCodes) {
+    if (!grantablePermissionCodes.has(permissionCode)) {
+      throw new ForbiddenError('errors:cannotGrantPermissionNotHeld');
+    }
+  }
+}
+
+/**
+ * The permission codes a user may grant in the organization right now: the permission catalog
+ * limited to the codes the user holds there, sorted.
+ *
+ * @remarks
+ * - **Algorithm:** reads the catalog (`PermissionRepository.findAll`, never the catalog memo), then
+ *   the user's held codes straight from the database — sec-r5-L3: never the 5-minute Redis cache,
+ *   so a code revoked from the user seconds ago is not still grantable during the stale window —
+ *   and keeps the held codes that are in the catalog, sorted and without repeats.
+ * - **Failure modes:** database errors surface to the caller.
+ * - **Notes:** the one source of "what this user may grant": {@link assertCallerCanGrantPermissionCodes}
+ *   checks a requested list against it, and an API key created without `scopes` gets exactly this
+ *   list (change-sign-in AK4). The list can be empty; a caller that must never grant nothing
+ *   refuses that itself.
+ */
+export async function resolveGrantablePermissionCodes(options: {
+  authorizationService: AuthorizationService;
+  permissionRepository: PermissionRepository;
+  callerUserPublicId: string;
+  organizationPublicId: string;
+}): Promise<string[]> {
   const catalogRows = await options.permissionRepository.findAll();
   const knownPermissionCodes = new Set(catalogRows.map((row) => row.code));
-
-  // sec-r5-L3: resolve the caller's held permissions straight from the database, not the
-  // 5-minute Redis cache. This is a privilege-escalation backstop — a code revoked from the
-  // caller seconds ago must not still be grantable to a role/API key during the stale window.
   const callerPermissionCodes =
     await options.authorizationService.resolveUserOrganizationPermissionsFromDatabase({
       userPublicId: options.callerUserPublicId,
       organizationPublicId: options.organizationPublicId,
     });
-  const callerPermissionSet = new Set(callerPermissionCodes);
-
-  for (const permissionCode of options.requestedPermissionCodes) {
-    if (!(knownPermissionCodes.has(permissionCode) && callerPermissionSet.has(permissionCode))) {
-      throw new ForbiddenError('errors:cannotGrantPermissionNotHeld');
-    }
-  }
+  return [...new Set(callerPermissionCodes)]
+    .filter((permissionCode) => knownPermissionCodes.has(permissionCode))
+    .sort((left, right) => left.localeCompare(right));
 }
 
 /**

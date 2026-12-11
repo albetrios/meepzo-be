@@ -11,6 +11,10 @@ import {
   insertContact,
   insertInstagramAccount,
 } from '@/domains/app/sub-domains/contact/__tests__/factories/contact.factory.js';
+import { contacts } from '@/domains/app/sub-domains/contact/contact.schema.js';
+import { automation_run_open_keys } from '@/domains/app/sub-domains/automation/automation-run/automation-run-open-key.schema.js';
+import { insertAutomation } from '@/domains/app/sub-domains/automation/__tests__/factories/automation.factory.js';
+import { insertAutomationRun } from '@/domains/app/sub-domains/automation/automation-run/__tests__/factories/automation-run.factory.js';
 import { generatePublicId } from '@/shared/utils/identity/public-id.util.js';
 import { createTestOrganization } from '@/tests/factories/organization.factory.js';
 import { createTestUser } from '@/tests/factories/user.factory.js';
@@ -26,7 +30,9 @@ const HOUR = 60 * 60 * 1000;
  * person and broadcast (a second insert is left out), each status move a guarded update a repeat
  * misses (`waiting` → result, `owner_chat` → `waiting`, her erasure, a cancel's piece by `limit`),
  * her reply set once on rows sent before it, and the broadcast's numbers added in the caller's
- * commit. Every statement runs in the organization's job scope (`pnpm test:rls-role` safe).
+ * commit; the `in_automation` skip's pieces (feat-audience BRC2): `insertSkipped` once per person,
+ * the audience piece's open-run mark and `hasOpenRun` on the one open-run fragment. Every statement
+ * runs in the organization's job scope (`pnpm test:rls-role` safe).
  */
 describe('BroadcastRecipientRepository (database)', () => {
   let organizationId: number;
@@ -247,6 +253,105 @@ describe('BroadcastRecipientRepository (database)', () => {
         repository.recordReply({ organizationId, contactId, repliedAt }),
       ),
     ).toEqual([]);
+  });
+
+  /** Starts an open run of a new automation for her (its open key written by the factory). */
+  async function startOpenRun(contactId: number): Promise<void> {
+    const automation = await insertAutomation({ organizationId, instagramAccountId });
+    await insertAutomationRun({ organizationId, automationId: automation.id, contactId });
+  }
+
+  it('makes one skipped · in_automation row per person, with no sent time; a re-run piece adds nothing (feat-audience BR1, BR3)', async () => {
+    const first = await newContact();
+    const second = await newContact();
+    const made = await inUnit((repository) =>
+      repository.insertSkipped({
+        organizationId,
+        channelAccountId,
+        broadcastId,
+        contactIds: [first, second],
+        reason: 'in_automation',
+      }),
+    );
+    expect(made.map((row) => [row.status, row.reason, row.sent_at])).toEqual([
+      ['skipped', 'in_automation', null],
+      ['skipped', 'in_automation', null],
+    ]);
+    const again = await inUnit((repository) =>
+      repository.insertSkipped({
+        organizationId,
+        channelAccountId,
+        broadcastId,
+        contactIds: [first],
+        reason: 'in_automation',
+      }),
+    );
+    expect(again).toEqual([]);
+    // Her place is taken: a waiting insert for her is left out too.
+    expect(
+      await inUnit((repository) =>
+        repository.insertWaiting({
+          organizationId,
+          channelAccountId,
+          broadcastId,
+          contactIds: [first],
+        }),
+      ),
+    ).toEqual([]);
+    expect(
+      await inUnit((repository) =>
+        repository.insertSkipped({
+          organizationId,
+          channelAccountId,
+          broadcastId,
+          contactIds: [],
+          reason: 'in_automation',
+        }),
+      ),
+    ).toEqual([]);
+  });
+
+  it('marks each audience contact in_automation or not, with no change to who the piece reads (feat-audience BR1)', async () => {
+    const lead = () =>
+      insertContact({
+        organizationId,
+        instagramAccountId,
+        tags: ['lead'],
+        last_direct_message_received_at: new Date(Date.now() - HOUR),
+      });
+    const inRun = (await lead()).id;
+    const free = (await lead()).id;
+    await startOpenRun(inRun);
+    const piece = await inUnit((repository) =>
+      repository.listAudiencePiece({
+        where: eq(contacts.organization_id, organizationId),
+        afterContactId: 0,
+        limit: 10,
+      }),
+    );
+    expect(piece.map((row) => [row.id, row.is_in_automation])).toEqual([
+      [inRun, true],
+      [free, false],
+    ]);
+  });
+
+  it('hasOpenRun reads the one open-run fragment: none, an open run, the run ended (feat-audience BR4)', async () => {
+    const contactId = await newContact();
+    const hasOpenRun = () =>
+      inUnit((repository) => repository.hasOpenRun({ organizationId, contactId }));
+    expect(await hasOpenRun()).toBe(false);
+    await startOpenRun(contactId);
+    expect(await hasOpenRun()).toBe(true);
+    // Another contact's open run is not hers.
+    expect(
+      await inUnit((repository) =>
+        repository.hasOpenRun({ organizationId, contactId: contactId + 1_000_000 }),
+      ),
+    ).toBe(false);
+    await getOperatorDatabase()
+      .delete(automation_run_open_keys)
+      .where(eq(automation_run_open_keys.contact_id, contactId));
+    expect(await hasOpenRun()).toBe(false);
   });
 
   it("adds to the broadcast's numbers, leaving zero changes out", async () => {

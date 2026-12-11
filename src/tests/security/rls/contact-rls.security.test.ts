@@ -12,11 +12,19 @@ import {
   insertContact,
   insertInstagramAccount,
 } from '@/domains/app/sub-domains/contact/__tests__/factories/contact.factory.js';
+import {
+  type ContactPropertyFixtureRow,
+  insertContactProperty,
+  insertContactPropertyValue,
+  readValuesOfContact,
+} from '@/domains/app/sub-domains/contact/contact-property/__tests__/factories/contact-property.factory.js';
 
 /**
  * `app.contacts` under FORCE RLS as the RLS-subject `meepzo_be_app` role (routes-final § 2.3,
  * K5): an organization reads, changes and creates only its own contacts — another organization's
- * are invisible, and `WITH CHECK` refuses a row planted into it. The local and CI superuser is
+ * are invisible, and `WITH CHECK` refuses a row planted into it. The same holds for a contact's
+ * custom property values `app.contact_property_values` (feat-audience R7) — a table without an
+ * `id`, so the generic RLS matrix leaves it to this suite. The local and CI superuser is
  * RLS-exempt, so only this role proves the policy.
  */
 
@@ -105,6 +113,105 @@ describe('Security: app.contacts tenant isolation (meepzo_be_app)', () => {
             '17841400000000999', now())`),
       ),
     ).rejects.toThrow();
+  });
+
+  describe('app.contact_property_values (feat-audience R7)', () => {
+    let propertyA: ContactPropertyFixtureRow;
+    let propertyB: ContactPropertyFixtureRow;
+
+    beforeEach(async () => {
+      propertyA = await insertContactProperty({
+        organizationId: organizationA.id,
+        channelAccountId: accountA.channel_account_id,
+        propertyType: 'text',
+      });
+      propertyB = await insertContactProperty({
+        organizationId: organizationB.id,
+        channelAccountId: accountB.channel_account_id,
+        propertyType: 'text',
+      });
+      await insertContactPropertyValue({
+        organizationId: organizationA.id,
+        contactId: contactA.id,
+        property: propertyA,
+        value: 'value a',
+      });
+      await insertContactPropertyValue({
+        organizationId: organizationB.id,
+        contactId: contactB.id,
+        property: propertyB,
+        value: 'value b',
+      });
+    });
+
+    it("reads only the active organization's values; none without an organization", async () => {
+      const visibleToA = await executeAsMeepzoBeAppTenant(
+        organizationA.public_id,
+        async (transaction) =>
+          rowsOf<{ value_text: string }>(
+            await transaction.execute(
+              drizzleSql`SELECT value_text FROM app.contact_property_values ORDER BY contact_id`,
+            ),
+          ),
+      );
+      const visibleWithout = await executeAsMeepzoBeAppTenant(null, async (transaction) =>
+        rowsOf<{ value_text: string }>(
+          await transaction.execute(drizzleSql`SELECT value_text FROM app.contact_property_values`),
+        ),
+      );
+
+      expect(visibleToA).toEqual([{ value_text: 'value a' }]);
+      expect(visibleWithout).toEqual([]);
+    });
+
+    it("cannot change or delete another organization's value", async () => {
+      const changed = await executeAsMeepzoBeAppTenant(
+        organizationA.public_id,
+        async (transaction) =>
+          rowsOf<{ contact_id: number }>(
+            await transaction.execute(drizzleSql`
+              UPDATE app.contact_property_values SET value_text = 'changed'
+              WHERE contact_id = ${contactB.id} RETURNING contact_id`),
+          ),
+      );
+      const deleted = await executeAsMeepzoBeAppTenant(
+        organizationA.public_id,
+        async (transaction) =>
+          rowsOf<{ contact_id: number }>(
+            await transaction.execute(drizzleSql`
+              DELETE FROM app.contact_property_values WHERE contact_id = ${contactB.id}
+              RETURNING contact_id`),
+          ),
+      );
+
+      expect(changed).toEqual([]);
+      expect(deleted).toEqual([]);
+      expect(
+        (
+          await readValuesOfContact({ organizationId: organizationB.id, contactId: contactB.id })
+        ).map((row) => row.value_text),
+      ).toEqual(['value b']);
+    });
+
+    it('refuses a value planted into another organization (WITH CHECK)', async () => {
+      // A property of B's that holds no value yet, so only the policy can refuse the row.
+      const emptyPropertyB = await insertContactProperty({
+        organizationId: organizationB.id,
+        channelAccountId: accountB.channel_account_id,
+        propertyType: 'text',
+      });
+      await expect(
+        executeAsMeepzoBeAppTenant(organizationA.public_id, (transaction) =>
+          transaction.execute(drizzleSql`
+            INSERT INTO app.contact_property_values
+              (organization_id, contact_id, contact_property_id, property_type, value_text)
+            VALUES (${organizationB.id}, ${contactB.id}, ${emptyPropertyB.id}, 'text', 'planted')`),
+        ),
+      ).rejects.toThrow();
+      expect(
+        await readValuesOfContact({ organizationId: organizationB.id, contactId: contactB.id }),
+      ).toHaveLength(1);
+    });
   });
 
   it('lets the active organization erase its own contact', async () => {

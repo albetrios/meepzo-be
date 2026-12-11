@@ -10,11 +10,10 @@ import { verifyAccessToken } from '@/shared/utils/security/jwt.util.js';
  * can filter by method (e.g. "every super_admin login via OAuth in the last
  * 24 h"). Provider-bound sources (OAuth) embed the provider id —
  * `oauth_google`, `oauth_apple` — to preserve that information without
- * adding a separate column. `password` (PASSWORD-ROUTES-DISABLED) is the password login and the
- * reset auto-login, reached only while `PASSWORD_ROUTES_ENABLED` is true.
+ * adding a separate column. Rows written before the password code was removed may still carry
+ * `password` (history, read only).
  */
 export type LoginAuditSource =
-  | 'password'
   | 'email_code'
   | 'webauthn'
   | 'mfa_totp'
@@ -130,8 +129,7 @@ function extractLoginFailureErrorCode(error: unknown): unknown {
  * {@link recordLoginAuditEvent} covered success; this helper closes the
  * failure side so a brute-force / credential-stuffing attempt is visible
  * in `audit.events` as `auth.login_failure` with the originating `source`
- * and an `error_code` that maps to the thrown class (e.g.
- * `invalid_email_or_password`, `mfa_required`, `account_locked`).
+ * and an `error_code` that maps to the thrown class (e.g. `mfa_required`).
  *
  * No `actorUserPublicId` is recorded — we deliberately do NOT know who they
  * tried to log in as — so the row is declared `anonymousActor` (stored with
@@ -178,8 +176,18 @@ export async function recordLoginFailureAuditEvent({
   }
 }
 
-/** Why trusted devices ended (`metadata.reason` of `auth.trusted_device.revoke`, AT4, AT17). */
-export type TrustedDeviceRevokeReason = 'over_limit' | 'mfa_off' | 'sign_out_everywhere_else';
+/**
+ * Why trusted devices ended (`metadata.reason` of `auth.trusted_device.revoke`, AT4, AT17;
+ * `revoked_by_user` — the person ended one on `DELETE /auth/me/trusted-devices/{trusted_device_id}`,
+ * change-sign-in TD4; `email_changed` — the person moved their sign-in address and every device
+ * but this browser's ended, change-sign-in EM11).
+ */
+export type TrustedDeviceRevokeReason =
+  | 'over_limit'
+  | 'mfa_off'
+  | 'sign_out_everywhere_else'
+  | 'revoked_by_user'
+  | 'email_changed';
 
 /**
  * Records one `auth.trusted_device.create` or `auth.trusted_device.revoke` audit row (INFO, AT4)

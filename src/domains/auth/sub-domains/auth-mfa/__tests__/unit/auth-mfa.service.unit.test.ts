@@ -1,6 +1,7 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { RateLimitedError, UnauthorizedError } from '@/shared/errors/index.js';
 import { TOTP_ISSUER } from '@/shared/constants/project-identity.constants.js';
+import { PROVISIONAL_FACTOR_PERIOD_SECONDS } from '@/shared/constants/security.constants.js';
 import { MfaService } from '@/domains/auth/sub-domains/auth-mfa/auth-mfa.service.js';
 import type { UserService } from '@/domains/user/user.service.js';
 import type { AuthMethodService } from '@/domains/auth/sub-domains/auth-method/auth-method.service.js';
@@ -419,6 +420,7 @@ describe('MfaService', () => {
 
     const result = await service.enrollConfirm({
       userPublicId: 'user_public',
+      sessionPublicId: 'ses_this',
       body: { code: '123456' },
     });
 
@@ -447,7 +449,11 @@ describe('MfaService', () => {
   it('enrollConfirm rejects when no staged secret is present (expired or never started)', async () => {
     redis.getdel.mockResolvedValueOnce(null);
     await expect(
-      service.enrollConfirm({ userPublicId: 'user_public', body: { code: '123456' } }),
+      service.enrollConfirm({
+        userPublicId: 'user_public',
+        sessionPublicId: 'ses_this',
+        body: { code: '123456' },
+      }),
     ).rejects.toBeInstanceOf(UnauthorizedError);
     expect(authMethodService.createAuthMethodRecord).not.toHaveBeenCalled();
     expect(userService.updateMfaEnabled).not.toHaveBeenCalled();
@@ -458,7 +464,11 @@ describe('MfaService', () => {
     vi.mocked(otp.verify).mockResolvedValueOnce({ valid: false });
     redis.getdel.mockResolvedValueOnce('TESTSECRET');
     await expect(
-      service.enrollConfirm({ userPublicId: 'user_public', body: { code: '000000' } }),
+      service.enrollConfirm({
+        userPublicId: 'user_public',
+        sessionPublicId: 'ses_this',
+        body: { code: '000000' },
+      }),
     ).rejects.toBeInstanceOf(UnauthorizedError);
     expect(authMethodService.createAuthMethodRecord).not.toHaveBeenCalled();
     expect(userService.updateMfaEnabled).not.toHaveBeenCalled();
@@ -501,7 +511,11 @@ describe('MfaService', () => {
     });
     redis.getdel.mockResolvedValueOnce('TESTSECRET');
 
-    await service.enrollConfirm({ userPublicId: 'user_public', body: { code: '123456' } });
+    await service.enrollConfirm({
+      userPublicId: 'user_public',
+      sessionPublicId: 'ses_this',
+      body: { code: '123456' },
+    });
 
     // Both existing TOTP rows are revoked.
     expect(authMethodService.revokeAuthMethod).toHaveBeenCalledWith({
@@ -548,7 +562,11 @@ describe('MfaService', () => {
     vi.mocked(authMethodService.listMfaMethodsByUserId).mockResolvedValueOnce([] as never);
     redis.getdel.mockResolvedValueOnce('TESTSECRET');
 
-    await service.enrollConfirm({ userPublicId: 'user_public', body: { code: '123456' } });
+    await service.enrollConfirm({
+      userPublicId: 'user_public',
+      sessionPublicId: 'ses_this',
+      body: { code: '123456' },
+    });
 
     expect(authMethodService.revokeAuthMethod).not.toHaveBeenCalled();
     expect(invalidateAllUnusedRecoveryCodesForUser).toHaveBeenCalledWith(user.id);
@@ -887,6 +905,178 @@ describe('MfaService', () => {
       await expect(
         trustingService.hasSettledSecondFactor({ owner, sessionPublicId: 'ses_this' }),
       ).resolves.toBe(true);
+    });
+  });
+
+  describe('change-sign-in R5 — replace the recovery codes (route 12, MF1–MF3)', () => {
+    it('without a live authenticator app answers 409 mfa_not_enabled and writes nothing', async () => {
+      const { insertMfaRecoveryCodes, invalidateAllUnusedRecoveryCodesForUser } = await import(
+        '@/domains/auth/sub-domains/auth-mfa/auth-mfa-recovery-code.repository.js'
+      );
+      vi.mocked(authMethodService.findTotpByUserId).mockResolvedValueOnce(undefined as never);
+
+      await expect(
+        service.regenerateRecoveryCodes({ userPublicId: 'user_public' }),
+      ).rejects.toMatchObject({
+        statusCode: 409,
+        reason: 'mfa_not_enabled',
+        message: 'errors:mfaNotEnabled',
+      });
+      // The app is read under the lock (MF3); nothing is invalidated or inserted.
+      expect(authMethodService.acquireCredentialMutationLock).toHaveBeenCalledWith(user.id);
+      expect(invalidateAllUnusedRecoveryCodesForUser).not.toHaveBeenCalled();
+      expect(insertMfaRecoveryCodes).not.toHaveBeenCalled();
+      expect(userService.updateMfaEnabled).not.toHaveBeenCalled();
+    });
+
+    it('with an app: under the lock, invalidates the unused codes, then stores 10 new hashes and returns them once', async () => {
+      const { insertMfaRecoveryCodes, invalidateAllUnusedRecoveryCodesForUser } = await import(
+        '@/domains/auth/sub-domains/auth-mfa/auth-mfa-recovery-code.repository.js'
+      );
+      const { withAppDatabaseContext } = await import(
+        '@/infrastructure/database/contexts/database-context.js'
+      );
+      const callOrder: string[] = [];
+      vi.mocked(authMethodService.acquireCredentialMutationLock).mockImplementationOnce(
+        async () => {
+          callOrder.push('lock');
+        },
+      );
+      vi.mocked(authMethodService.findTotpByUserId).mockImplementationOnce(async () => {
+        callOrder.push('findTotp');
+        return { id: 5, public_id: 'am_totpmethod000000000000', encrypted_secret: 'X' } as never;
+      });
+      vi.mocked(invalidateAllUnusedRecoveryCodesForUser).mockImplementationOnce(async () => {
+        callOrder.push('invalidate');
+      });
+      vi.mocked(insertMfaRecoveryCodes).mockImplementationOnce(async () => {
+        callOrder.push('insert');
+      });
+
+      const result = await service.regenerateRecoveryCodes({ userPublicId: 'user_public' });
+
+      expect(callOrder).toEqual(['lock', 'findTotp', 'invalidate', 'insert']);
+      expect(result.recovery_codes).toHaveLength(10);
+      expect(result.method_public_id).toBe('am_totpmethod000000000000');
+      expect(invalidateAllUnusedRecoveryCodesForUser).toHaveBeenCalledWith(user.id);
+      // Only hashes reach the repository — never the plaintext.
+      expect(insertMfaRecoveryCodes).toHaveBeenCalledWith(
+        user.id,
+        result.recovery_codes.map((code) => `HASHED:${code}`),
+      );
+      // One unit of work in the person's own scope.
+      expect(withAppDatabaseContext).toHaveBeenCalledTimes(1);
+      // The app, is_mfa_enabled and the methods are untouched.
+      expect(authMethodService.createAuthMethodRecord).not.toHaveBeenCalled();
+      expect(authMethodService.revokeAuthMethod).not.toHaveBeenCalled();
+      expect(userService.updateMfaEnabled).not.toHaveBeenCalled();
+    });
+
+    it('rejects an unknown person before any write', async () => {
+      vi.mocked(userService.requireUserRecordByPublicId).mockResolvedValueOnce(null as never);
+      await expect(
+        service.regenerateRecoveryCodes({ userPublicId: 'missing' }),
+      ).rejects.toBeInstanceOf(UnauthorizedError);
+      expect(authMethodService.acquireCredentialMutationLock).not.toHaveBeenCalled();
+    });
+
+    it('enroll confirm replaces the codes through the same step (no second copy)', async () => {
+      const { insertMfaRecoveryCodes, invalidateAllUnusedRecoveryCodesForUser } = await import(
+        '@/domains/auth/sub-domains/auth-mfa/auth-mfa-recovery-code.repository.js'
+      );
+      redis.getdel.mockResolvedValueOnce('TESTSECRET');
+      const result = await service.enrollConfirm({
+        userPublicId: 'user_public',
+        sessionPublicId: 'ses_this',
+        body: { code: '123456' },
+      });
+      expect(invalidateAllUnusedRecoveryCodesForUser).toHaveBeenCalledOnce();
+      expect(insertMfaRecoveryCodes).toHaveBeenCalledWith(
+        user.id,
+        result.recovery_codes.map((code) => `HASHED:${code}`),
+      );
+    });
+  });
+
+  /**
+   * D-F1 (K2, AC-20, authenticator-app half): an app added under an email-code or not-settled
+   * window — or with no readable window (fail closed) — is not settled for 72 hours and always on
+   * this session; under `mfa` or `passkey` it is settled. The helper's own factor matrix is
+   * `provisional-factor.util.unit.test.ts`; this pins that enroll confirm uses it.
+   */
+  describe('change-sign-in R5 — the settle rule for authenticator apps (D-F1, MF6)', () => {
+    it.each([['email_code'], ['provisional_mfa'], ['provisional_passkey'], [null]])(
+      'an app enrolled under a %s window is provisional on this session',
+      async (window) => {
+        redis.get.mockResolvedValueOnce(window);
+        redis.getdel.mockResolvedValueOnce('TESTSECRET');
+        const before = Date.now();
+
+        await service.enrollConfirm({
+          userPublicId: 'user_public',
+          sessionPublicId: 'ses_this',
+          body: { code: '123456' },
+        });
+
+        expect(redis.get).toHaveBeenCalledWith('step-up:user_public:ses_this');
+        const created = vi.mocked(authMethodService.createAuthMethodRecord).mock.calls[0]![0] as {
+          provisional_until?: Date;
+          enrolled_on_session_public_id?: string;
+        };
+        expect(created.enrolled_on_session_public_id).toBe('ses_this');
+        const provisionalForMilliseconds = (created.provisional_until?.getTime() ?? 0) - before;
+        expect(provisionalForMilliseconds).toBeGreaterThanOrEqual(
+          PROVISIONAL_FACTOR_PERIOD_SECONDS * 1000 - 1000,
+        );
+        expect(provisionalForMilliseconds).toBeLessThanOrEqual(
+          PROVISIONAL_FACTOR_PERIOD_SECONDS * 1000 + 1000,
+        );
+      },
+    );
+
+    it.each([['mfa'], ['passkey']])(
+      'an app enrolled under a %s window is settled at once',
+      async (window) => {
+        redis.get.mockResolvedValueOnce(window);
+        redis.getdel.mockResolvedValueOnce('TESTSECRET');
+
+        await service.enrollConfirm({
+          userPublicId: 'user_public',
+          sessionPublicId: 'ses_this',
+          body: { code: '123456' },
+        });
+
+        const created = vi.mocked(authMethodService.createAuthMethodRecord).mock.calls[0]![0];
+        expect(created).not.toHaveProperty('provisional_until');
+        expect(created).not.toHaveProperty('enrolled_on_session_public_id');
+      },
+    );
+
+    it('a token without a session is refused 403 before the staged secret is spent', async () => {
+      // The private copy returned `{}` here (a settled app); the shared helper fails closed. The
+      // route's step-up gate already refuses such a token, so this is defence in depth.
+      await expect(
+        service.enrollConfirm({ userPublicId: 'user_public', body: { code: '123456' } }),
+      ).rejects.toMatchObject({ statusCode: 403, message: 'errors:recentStepUpRequired' });
+      expect(redis.getdel).not.toHaveBeenCalled();
+      expect(authMethodService.createAuthMethodRecord).not.toHaveBeenCalled();
+    });
+
+    it('MF7: hasSettledSecondFactor counts authenticator apps only — a passkey-only person has none', async () => {
+      const owner = { id: 1, public_id: 'user_public' };
+      // Passkeys live in auth.webauthn_credentials and are never read here: a person with only
+      // passkeys has no MFA method rows.
+      vi.mocked(authMethodService.listMfaMethodsByUserId).mockResolvedValueOnce([] as never);
+      await expect(
+        service.hasSettledSecondFactor({ owner, sessionPublicId: 'ses_this' }),
+      ).resolves.toBe(false);
+      // A settled row of another type does not count either.
+      vi.mocked(authMethodService.listMfaMethodsByUserId).mockResolvedValueOnce([
+        { method_type: 'OAUTH', provisional_until: null, enrolled_on_session_public_id: null },
+      ] as never);
+      await expect(
+        service.hasSettledSecondFactor({ owner, sessionPublicId: 'ses_this' }),
+      ).resolves.toBe(false);
     });
   });
 });

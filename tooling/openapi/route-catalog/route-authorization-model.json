@@ -150,11 +150,19 @@
     "model": "user",
     "verifyNoMutation": true
   },
+  "DELETE /api/v1/auth/me/trusted-devices/:trusted_device_id": {
+    "model": "user",
+    "verifyNoMutation": true
+  },
   "DELETE /api/v1/auth/me/mfa/:mfa_method_id": {
     "model": "user",
     "verifyNoMutation": true
   },
   "DELETE /api/v1/auth/me/webauthn/credentials/:credential_id": {
+    "model": "user",
+    "verifyNoMutation": true
+  },
+  "PATCH /api/v1/auth/me/webauthn/credentials/:credential_id": {
     "model": "user",
     "verifyNoMutation": true
   },
@@ -364,6 +372,20 @@
   "DELETE /api/v1/app/saved-replies/:saved_reply_id": {
     "model": "organization",
     "verifyNoMutation": true
+  },
+  "GET /api/v1/app/contact-properties/:contact_property_id": {
+    "model": "organization"
+  },
+  "PATCH /api/v1/app/contact-properties/:contact_property_id": {
+    "model": "organization",
+    "verifyNoMutation": true
+  },
+  "DELETE /api/v1/app/contact-properties/:contact_property_id": {
+    "model": "organization",
+    "verifyNoMutation": true
+  },
+  "GET /api/v1/app/contact-exports/:contact_export_id": {
+    "model": "organization"
   },
   "GET /api/v1/app/contacts/:contact_id/activity": {
     "model": "organization"

@@ -513,7 +513,9 @@ same replay id, reads back updates and exact permissions, then deletes (with the
 `helpers/config.js`; without it the API answers 400) and checks absence.
 `organization-api-key-lifecycle.js` checks persisted renaming, secret omission
 from detail responses, fresh rotation secrets, new-key authentication,
-old/deleted-key rejection, read-only scope enforcement, and deletion.
+old/deleted-key rejection, read-only scope enforcement, and deletion. Creating and
+rotating a key needs a strong re-sign-in, so its setup first opens one on `TEST_TOKEN`'s session
+with an email code for `DEMO_EMAIL` (the `TEST_MODE` send-code echo).
 Both enforce 100% checks, a completed-journey minimum (`MIN_COMPLETED`, default 1),
 and zero dropped iterations. `DURATION` overrides the default two-minute run.
 These scenarios share one actor; their VUs are concurrent clients, not distinct users.

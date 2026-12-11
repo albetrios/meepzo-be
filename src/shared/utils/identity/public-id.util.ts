@@ -111,6 +111,16 @@ export const PUBLIC_ID_PREFIXES = {
   organizationEntitlementOverride: 'ovr',
   /** One health problem episode (`app.health_problems`, feat-automation-health HP1). */
   healthProblem: 'hlpr',
+  /**
+   * One custom property a channel account defines for its contacts (`app.contact_properties`,
+   * feat-audience CP1, AU-D22).
+   */
+  contactProperty: 'cprop',
+  /**
+   * One contact CSV export a member asked for (`app.contact_exports`, feat-audience CE1–CE7,
+   * AU-D22).
+   */
+  contactExport: 'cexp',
 } as const;
 
 /** Entity keys of {@link PUBLIC_ID_PREFIXES}. */
@@ -182,6 +192,7 @@ export const PARAM_NAME_TO_ENTITY = {
   session_id: 'authSession',
   mfa_method_id: 'authMethod',
   credential_id: 'webauthnCredential',
+  trusted_device_id: 'trustedDevice',
   notification_id: 'notification',
   webhook_id: 'webhook',
   plan_id: 'plan',
@@ -196,6 +207,8 @@ export const PARAM_NAME_TO_ENTITY = {
   channel_account_id: 'channelAccount',
   segment_id: 'segment',
   saved_reply_id: 'savedReply',
+  contact_property_id: 'contactProperty',
+  contact_export_id: 'contactExport',
   broadcast_id: 'broadcast',
   instagram_conversation_id: 'instagramConversation',
   instagram_conversation_message_id: 'instagramConversationMessage',

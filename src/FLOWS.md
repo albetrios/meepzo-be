@@ -76,8 +76,8 @@ sequenceDiagram
 
 ## login-flow
 
-Passwords are off everywhere (feat-instagram-dm-sending P84; since P251 the four password routes are kept disabled behind `PASSWORD_ROUTES_ENABLED`, default off → 404): with the flag off there is no `POST /auth/login`,
-forgot, reset or change (on, login is one more first factor into `completeFirstFactorAuth`). A returning person signs in exactly as in the `signup-flow` above — the
+There are no passwords (feat-instagram-dm-sending P84): `POST /auth/login` and the password forgot, reset and
+change routes are removed and answer 404. A returning person signs in exactly as in the `signup-flow` above — the
 email code (`POST /auth/email/send-code` then `POST /auth/email/login`) — or with Google/Apple OAuth
 or a passkey. Every first factor ends in `completeFirstFactorAuth`: a session, or an
 `mfa_required` challenge completed with `POST /auth/mfa/login`.
@@ -93,9 +93,27 @@ no email), then by email. A signed-in person with a recent step-up links Google 
 The 2FA step (feat-instagram-dm-sending § 10.C): `POST /auth/mfa/login` with the TOTP or recovery
 code; `trust_device: true` on a right code also stores an `auth.trusted_devices` row (SHA-256 of the
 cookie, 30 days, at most 10 live) and sets the `trusted_device` cookie, so the next first factor on
-this browser skips the step. Step-up before a sensitive action: `POST /auth/step-up` with an email
+this browser skips the step. The person sees their live devices with `GET /auth/me/trusted-devices`
+(newest first, this browser's `is_current` by its cookie's hash) and ends one with
+`DELETE /auth/me/trusted-devices/{trusted_device_id}` behind a strong step-up (change-sign-in § 3):
+`revoked_at` is set, the cookie is cleared when it was this browser's, the sessions stay, and that
+browser's next sign-in asks for the code again. Step-up before a sensitive action: `POST /auth/step-up` with an email
 code (strong for a person without settled 2FA — AT15), or `POST /auth/me/mfa/verify` with the 2FA
-code.
+code, or — for anyone with a live passkey, 2FA or not (change-sign-in § 2) — a passkey:
+`POST /auth/me/webauthn/step-up/options` (a `step_up` challenge bound to this session, 300 seconds,
+single use; `allowCredentials` = the person's live passkeys, user verification required) →
+`navigator.credentials.get()` → `POST /auth/me/webauthn/step-up/verify`, which consumes the challenge,
+verifies the assertion against the person's own passkey, moves its counter and records a `passkey`
+window — or `provisional_passkey` when that passkey was added in the last 72 hours under an email-code
+or weak window (and always on the session that added it) — and answers `{ stepped_up: true, factor }`.
+A passkey step-up is not 2FA: it sets no `mfa_verified_at` and no `amr`. Each step-up replaces the
+session's one window (10 minutes); `email_code`, `mfa` and `passkey` are strong, the two
+`provisional_*` factors weak. A person with an authenticator app replaces their recovery codes with
+`POST /auth/me/mfa/recovery-codes` after a strong step-up (change-sign-in § 4): one unit of work
+under the credential-mutation lock marks every unused code used and stores 10 new hashes (`409
+mfa_not_enabled` without a live app, nothing written); the plaintext codes leave once in the answer
+(never replayed, `no-store`), then the audit row (`auth.mfa.recovery_codes_regenerate`) and the
+"recovery codes changed" email through the mail outbox.
 
 ### Failure modes
 
@@ -104,6 +122,7 @@ code.
 - **Trusted-device cookie of another person, expired or revoked** → ignored; the 2FA step shows as without it.
 - **Suspended, locked or deleted account** → 401 `account_not_active`; **the sign-in way turned off by the owner** → 403 `login_method_turned_off`.
 - **OAuth state spent, expired or not this browser's** → 401 `oauth_expired`; **the provider refused or its answer did not verify** → 401 `oauth_failed`; **link mode, the account is someone else's** → 409 `provider_account_in_use`.
+- **Passkey step-up without a live passkey** → 409 `no_passkey`; **its challenge unknown, spent, expired, a sign-in challenge, or another person's or session's** → 401 `passkey_challenge_invalid`; **the assertion not from one of the person's live passkeys, a bad signature, no user verification or a counter going back** → 401 `passkey_failed` (audited `auth.webauthn.step_up_failure`); **a token without a session** → 403 `recentStepUpRequired`.
 
 ## email-confirmation-flow
 
@@ -119,6 +138,24 @@ by a code) confirms the address with an emailed link (feat-instagram-dm-sending 
 
 - **Unknown, spent or expired token**, or one sent to an address the person no longer has → 400 `email_confirm_token_invalid`.
 - **Mail not configured** → 503 `errors:mailNotConfigured`; the new link rolls back.
+
+## email-change-flow
+
+A signed-in person moves their sign-in address (change-sign-in § 5). The routes live under `/auth/me` because the
+`trusted_device` cookie is path-scoped to `/api/v1/auth`: the confirm must see this browser's device to keep it.
+
+### Sequence
+
+1. `POST /auth/me/email-change { email }` (AUTH + strong step-up within 10 minutes, then the per-address send limit on `email` — 5 per 15 minutes, one bucket with `POST /auth/email/send-code`) → `EmailChangeService.request`: `400 email_unchanged` for the current address, `400 disposable_email`, `403 email_change_not_allowed` when the current address is a global-admin one; then, in one transaction, `429 email_change_resend_too_soon` when the person's newest change is under 60 s old (before any lookup), the earlier change ends, one `EMAIL_CHANGE` token stores the new address and the HMAC of the code (15 minutes) — or, for an address held by a live account or on the global-admin list, of a random value no code matches — and one `mail_outbox` row is recorded: the code (`EMAIL_VERIFICATION_CODE_REQUESTED`, `purpose: email_change`) or "this address already has an account" (`EMAIL_CHANGE_ADDRESS_TAKEN`; none for an admin address without an account). The same `200 { email_change_requested, new_email, expires_at, resend_after_seconds }` after a 300 ms floor; audit `user.email.change_request`.
+2. `POST /auth/me/email-change/confirm { code }` (AUTH, any of the person's sessions) → `EmailChangeService.confirm`, one transaction: read the pending change; at its address's sign-in day limit `429 code_day_limit` (20 wrong tries a day, shared with `POST /auth/email/login`); count a try (5 per person, 15 minutes); consume the code (`consumeOtpForUser(user, EMAIL_CHANGE, hash)`) — a wrong one also counts on the pending address's day counter, which a new request does not clear; re-check the new address against the global-admin list and live accounts; set `email`, `email_hash` and `is_email_verified` (`UserService.updateEmail`); end every open token of the person; and `endOtherSessionsAndTrustedDevices` with this bearer token and this browser's `trusted_device` cookie — every other session and trusted device ends. A failure anywhere rolls the move back, so the same code works on a retry.
+3. After the commit: the ended sessions' cached bearer checks are purged and the try and day counters cleared (best effort); audit `user.email.change` (`WARNING`); `ACCOUNT_SECURITY_NOTICE.EMAIL_CHANGED` to the **old** address (never naming the new one, best effort); audit `auth.trusted_device.revoke` (reason `email_changed`). `200 { email, is_email_verified: true }`.
+4. `DELETE /auth/me/email-change` → `EmailChangeService.cancel` ends a pending change and clears the try counter; `204` always (audit `user.email.change_cancel` only when one ended).
+
+### Failure modes
+
+- **Wrong code, no pending change, or a taken or admin new address** → 401 `code_wrong` + `tries_left`; **the pending change over 15 minutes old** → 401 `code_expired`; **the 5th wrong try and after** → 401 `code_used_up`.
+- **The right code, but the address got an account since the request** (or a same-instant unique-index race) → 409 `email_change_address_taken`; the change ends.
+- **Mail not configured** → 503 `errors:mailNotConfigured` on the request, free or taken alike; nothing is kept.
 
 ## organization-switch-and-capability-discovery-flow
 
@@ -151,7 +188,7 @@ sequenceDiagram
 ### Side effects
 
 - A new access token is minted with the target organization in the `org` claim (the prior token's organization is replaced). No DB write to the organization itself.
-- `switch-to-organization` then remembers the organization as the caller's login default (`auth.users.last_active_organization_id`, written only when it changes). It is best-effort — the session is already re-bound to the new token, so a failed write is logged, never returned. Every later login (password, email code, OAuth, passkey, MFA) mints its token for that organization while the membership is active, else the most recently joined team organization, else the personal organization — so the frontend lands on the organization, not the organization picker. `switch-to-personal` does not change it.
+- `switch-to-organization` then remembers the organization as the caller's login default (`auth.users.last_active_organization_id`, written only when it changes). It is best-effort — the session is already re-bound to the new token, so a failed write is logged, never returned. Every later login (email code, OAuth, passkey, MFA) mints its token for that organization while the membership is active, else the most recently joined team organization, else the personal organization — so the frontend lands on the organization, not the organization picker. `switch-to-personal` does not change it.
 - The organization **chooser** the switch starts from is `GET /users/me/organizations` (feat-instagram-dm-sending UN5): team organizations only — the personal one is never listed — with a `q` name search, the caller's main role, and per organization `members_count`, `channel_accounts_count` and `live_automations_count`. Tenancy reads the page and the roles (the SECURITY DEFINER `tenancy.resolve_main_roles_for_user`) and asks the app for the counts once per page through `OrganizationCountsPort` (UN1, the SECURITY DEFINER `app.list_organization_counts_for_user`, which answers only organizations where the caller is an active member); Postgres stays the only truth.
 - An organization the person **pinned** (`PATCH /users/me/settings { default_organization_id }`, `auth.user_settings.default_organization_id`) comes before the remembered one at every login, while that membership and the organization are active; `null` returns to the automatic choice; their personal organization is refused (`422 team_organization_required`, UN4). The remembered organization keeps updating underneath, ready for when the pin is cleared.
 - Both switch endpoints (`switch-to-organization` / `switch-to-personal`) return the **active-organization delta inline** — `{ access_token, active_organization, my_permissions, global_role }`, the organization carrying its `plan_access` as on `GET /auth/me/context` ([unpaid-organization-read-only-flow](#unpaid-organization-read-only-flow)) (`AuthMeContextService.getActiveOrganizationContext` post-gate read) — so the client repaints the dashboard for the new organization **without** a follow-up `GET /auth/me/context`. The omitted `user` / `organizations[]` are stable across a switch and reused from the client's initial context.
@@ -619,7 +656,7 @@ No Meta call: the app is already removed, so the disconnect skips the unsubscrib
 
 ### Trigger
 
-How Instagram, contact, automation and webhook-event data leaves (`iterations/launch-2026-11-20-ujai/plans/routes-final.md` § 2 CT7–CT9, § 3.B AU25–AU26, § 4.B WH18–WH19; proved end to end by ROUTE row R18, `src/domains/app/__tests__/e2e/instagram-retention-erasure.e2e.test.ts`). Four triggers: **the timers** (`scheduler.ts`, UTC); **a contact delete** — `DELETE /api/v1/app/contacts/{contact_id}` (route 10), the team honouring the person's own request (D22); **Meta's data deletion** (route 17, [instagram-meta-callback-flow](#instagram-meta-callback-flow)) — the account owner's data, never a contact's; **an organization delete** — `DELETE /api/v1/tenancy/organization`, which erases its Instagram account at once (D54), then its purge after `TOMBSTONE_RETENTION_DAYS`.
+How Instagram, contact, automation and webhook-event data leaves (`iterations/launch-2026-11-20-ujai/plans/routes-final.md` § 2 CT7–CT9, § 3.B AU25–AU26, § 4.B WH18–WH19; proved end to end by ROUTE row R18, `src/domains/app/__tests__/e2e/instagram-retention-erasure.e2e.test.ts`). Four triggers: **the timers** (`scheduler.ts`, UTC); **a contact delete** — `DELETE /api/v1/app/contacts/{contact_id}` (route 10), the team honouring the person's own request (D22) — or many at once, `POST /api/v1/app/contacts/bulk-deletions` (feat-audience RC-6, CB3–CB9: up to 500 named or a filter's matches, the same erase per contact, in background pieces of 100); **Meta's data deletion** (route 17, [instagram-meta-callback-flow](#instagram-meta-callback-flow)) — the account owner's data, never a contact's; **an organization delete** — `DELETE /api/v1/tenancy/organization`, which erases its Instagram account at once (D54), then its purge after `TOMBSTONE_RETENTION_DAYS`.
 
 ### Sequence
 
@@ -630,6 +667,7 @@ sequenceDiagram
   participant Engine as AutomationRunService
   participant Team as a team member (contact:delete)
   participant Contact as ContactService
+  participant Bulk as contact-bulk-action job
   participant Organization as OrganizationService (tenancy)
   participant Erasure as InstagramAccountErasureService
   participant Instagram as meta-graph.client (Meta Graph API)
@@ -660,6 +698,15 @@ sequenceDiagram
   Engine->>DB: open runs cancelled · contact_deleted (open keys deleted, one event each, logs cancelled), the comment-log copies cleared (a run keeps no text, D46)
   Contact->>DB: every personal column cleared, deleted_at stamped, COMMIT — all or nothing
 
+  Team->>Contact: POST /app/contacts/bulk-deletions (contact:delete) — ids or a filter
+  Contact->>DB: count the selection (more than 100,000 → 422 contact_bulk_too_many), the bulk action row (action delete) with the matched ids kept as its snapshot (selected_contact_ids, ascending — feat-audience AU-D34), COMMIT; the first piece queued; audit app.contact.bulk_delete
+  loop each contact-bulk-action piece (the organization's PRINCIPAL_SCOPE.JOB) until a short piece
+    Bulk->>Contact: applyBulkActionPiece — the filter is never re-run; a row with no snapshot → the row failed, nobody erased
+    Contact->>DB: the snapshot's next 100 ids after the row's cursor; lock those still live (FOR UPDATE)
+    Contact->>Engine: per contact eraseLockedContact — the same erasure steps as the single delete
+    Contact->>DB: per contact the anonymising update; the tag counts lowered once by the summed tags; the row's cursor, COMMIT
+  end
+
   Team->>Organization: DELETE /tenancy/organization (the owner, with a recent step-up)
   Organization->>Erasure: eraseForOrganizationOffboarding — after the subscription cancel, in the organization's own scope
   Erasure->>Instagram: unsubscribe the live account (best effort, outside any transaction)
@@ -673,7 +720,7 @@ A contact erase and a running automation meet on the contact's row: both lock it
 ### Side effects
 
 - **Timers** — rows removed or runs cancelled as above, across organizations under the retention sweep arm (deletes) or each organization's own scope (changes); contacts, stored posts and the account have no timer (D8). Log lines carry counts and public ids only.
-- **Contact delete** — the contact row stays without personal data (its runs point at it); runs and comment logs stay without the person's text, username, Instagram id, email and phone; the Instagram ids of posts, stories and comments stay (reply safety's duplicate rule). Audit `app.contact.delete` (the contact's public id only), after commit. The person's webhook events stay, their payload masked in route 18, until the 30-day clean-up (CQ1); one still waiting is processed like any new interaction and starts a fresh contact (CT9).
+- **Contact delete** (single or bulk) — the contact row stays without personal data (its runs point at it); runs and comment logs stay without the person's text, username, Instagram id, email and phone; the Instagram ids of posts, stories and comments stay (reply safety's duplicate rule). Audit `app.contact.delete` (the contact's public id only), after commit; a bulk erase writes one `app.contact.bulk_delete` (the account, `matched_count`, `selection` `ids` or `filter`) after it is queued, none per contact. The person's webhook events stay, their payload masked in route 18, until the 30-day clean-up (CQ1); one still waiting is processed like any new interaction and starts a fresh contact (CT9).
 - **Meta's data deletion** — the account's token, profile and stored posts; contacts, runs, logs, events and settings stay, and no run is cancelled (D22, D24).
 - **Organization delete** — every Instagram account it ever held unsubscribed (best effort), revoked and erased (token, profile, stored posts) and every connection still live revoked with its token, just before it is hidden (D54, IAC5), so each Instagram account connects elsewhere at once; the accounts are named on the `tenancy.organization.delete` audit entry. Automations, runs, logs, contacts, settings and events stay hidden until the purge removes every `app` row with the organization (`ON DELETE CASCADE`), whatever the `RESTRICT` links between them.
 - No log line carries a contact's email, phone, name, username or picture, or a message's text — request logs name the route or the path, never the query; a database failure is reduced to its code; and the personal keys are redacted (`sensitive-redaction.util.ts`).
@@ -681,6 +728,7 @@ A contact erase and a running automation meet on the contact's row: both lock it
 ### Failure modes
 
 - **Any part of a contact delete fails** → the whole erase rolls back: no run cancelled, no copy cleared, no audit entry; the team tries again. A repeat after success is `404 contact_not_found`.
+- **A bulk erase piece fails** → that piece rolls back, its cursor included; the resume duty re-adds the action within about 2 minutes and the piece runs again — a contact it already erased is skipped (live only), one who arrived after the click is never picked, and the tag counts move once per committed piece. A stored filter that no longer reads ends the action `failed`; what earlier pieces erased stays erased. A delete that never started (its first piece was never queued) is failed by the resume duty once it is 15 minutes old (`CONTACT_BULK_DELETE_START_DEADLINE_SECONDS`), erasing nobody; a finished or failed delete drops its snapshot (feat-audience AU-D37).
 - **The answer arrives just before the 7-day check** → the cancel re-checks the wait in its update, so the run goes on. With `SCALED_SWEEPS_ENABLED`, an answer that happened before the deadline but still waits in intake holds the run, and intake taking in her event ends a stale run first (the expiry on read), so the event starts afresh (R13, AU3–AU4). **One organization's cancel fails** → counted, logged and sent to Sentry; its runs stay due for the next hour.
 - **A deleted automation is still pointed at** → skipped (`blockedCount`) and tried again the next day.
 - **A night is skipped, or a clean-up runs twice** → the next one catches up; a repeat removes nothing. A run stopped at its batch cap leaves the rest to the next day.

@@ -47,8 +47,9 @@ import {
  *   own choices (note, pause, opt-out), so an inbound event no longer rewrites it.
  * - **Writers:** the contact service only (CT1) — the owner's routes and event processing call it.
  * - **Erase (CT11):** route 23 sets `deleted_at`, clears every personal column (now with the note,
- *   the opt-out, the pause and the came-in ref) and deletes the activity row; `chk_contacts_erased`
- *   holds it. `first_automation_id`, `came_in_via` and `channel` stay.
+ *   the opt-out, the pause, the came-in ref and, since feat-audience R8, `is_followed_by_account`)
+ *   and deletes the activity row; `chk_contacts_erased` holds it. `first_automation_id`,
+ *   `came_in_via` and `channel` stay.
  * - **`first_automation_id`:** its key into `app.automations` (`ON DELETE SET NULL
  *   (first_automation_id)`) is the automations migration's (sub-domain 4 builds after contacts).
  * - **RLS:** the organization policy, plus the retention sweep arm in `USING` only.
@@ -77,6 +78,11 @@ export const contacts = appSchema
       /** The last follow check; `null` = never checked. */
       is_following_account: boolean('is_following_account'),
       follow_checked_at: timestamp('follow_checked_at', { withTimezone: true }),
+      /**
+       * The account follows her — Meta's `is_business_follow_user` (feat-audience CT11, AU-A24);
+       * `null` = never read. Written only by the profile read, never blanked when Meta says nothing.
+       */
+      is_followed_by_account: boolean('is_followed_by_account'),
       email: varchar('email', { length: 254 }),
       email_collected_at: timestamp('email_collected_at', { withTimezone: true }),
       /** Normalised: an optional `+`, then 10–15 digits. */
@@ -206,7 +212,7 @@ export const contacts = appSchema
           AND (
             ${table.deleted_at} IS NULL
             OR (
-              num_nonnulls(${table.username}, ${table.full_name}, ${table.profile_picture_url}, ${table.followers_count}, ${table.is_following_account}, ${table.follow_checked_at}, ${table.email}, ${table.email_collected_at}, ${table.phone}, ${table.phone_collected_at}, ${table.note}, ${table.opted_out_at}, ${table.automations_off_at}, ${table.automations_off_by_user_id}, ${table.came_in_ref}) = 0
+              num_nonnulls(${table.username}, ${table.full_name}, ${table.profile_picture_url}, ${table.followers_count}, ${table.is_following_account}, ${table.follow_checked_at}, ${table.is_followed_by_account}, ${table.email}, ${table.email_collected_at}, ${table.phone}, ${table.phone_collected_at}, ${table.note}, ${table.opted_out_at}, ${table.automations_off_at}, ${table.automations_off_by_user_id}, ${table.came_in_ref}) = 0
               AND cardinality(${table.tags}) = 0
             )
           )`,

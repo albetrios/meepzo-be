@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { OrganizationService } from '@/domains/tenancy/sub-domains/organization/organization.service.js';
 import type { BroadcastSegmentRepository } from '@/domains/app/sub-domains/broadcast/broadcast-segment/broadcast-segment.repository.js';
+import { BroadcastSegmentConditionService } from '@/domains/app/sub-domains/broadcast/broadcast-segment/broadcast-segment-condition.service.js';
 import type { BroadcastRepository } from '@/domains/app/sub-domains/broadcast/broadcast.repository.js';
 import type { BroadcastCaller } from '@/domains/app/sub-domains/broadcast/broadcast.types.js';
 import { PRINCIPAL_SCOPE } from '@/infrastructure/database/contexts/database-context.js';
@@ -103,7 +104,7 @@ describe('BroadcastService', () => {
       updateDraft: vi.fn(async () => true),
       clearDraftSegment: vi.fn(async () => {}),
     };
-    segmentRepository = { findLiveByPublicId: vi.fn(), findAccountAutomationIds: vi.fn() };
+    segmentRepository = { findLiveByPublicId: vi.fn() };
     featureCheck = vi.fn(async () => ({ isAllowed: true }));
     sendQueue = {
       enqueueBroadcastAudience: vi.fn(async () => {}),
@@ -112,6 +113,8 @@ describe('BroadcastService', () => {
     service = new BroadcastService(
       broadcastRepository as unknown as BroadcastRepository,
       segmentRepository as unknown as BroadcastSegmentRepository,
+      // The conditions name no automation, so the real condition service reads nothing.
+      new BroadcastSegmentConditionService(),
       {
         requireOrganizationByPublicId: vi.fn(async () => organization),
         resolveUserInternalIdByPublicId: vi.fn(async () => 99),

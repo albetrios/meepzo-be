@@ -97,6 +97,12 @@ import {
 } from './sub-domains/instagram-webhook/workers/instagram-past-comment-read.processor.js';
 import { ContactTagEventRepository } from './sub-domains/contact/contact-tag-event/contact-tag-event.repository.js';
 import { ContactTagEventService } from './sub-domains/contact/contact-tag-event/contact-tag-event.service.js';
+import { ContactPropertyRepository } from './sub-domains/contact/contact-property/contact-property.repository.js';
+import { ContactPropertyService } from './sub-domains/contact/contact-property/contact-property.service.js';
+import { ContactExportRepository } from './sub-domains/contact/contact-export/contact-export.repository.js';
+import { ContactExportService } from './sub-domains/contact/contact-export/contact-export.service.js';
+import type { ObjectStoragePort } from '@/infrastructure/storage/object-storage.port.js';
+import { getDefaultS3ObjectStorageAdapter } from '@/infrastructure/storage/s3-adapter.js';
 import { ContactRepository } from './sub-domains/contact/contact.repository.js';
 import { ContactService } from './sub-domains/contact/contact.service.js';
 import type {
@@ -121,6 +127,7 @@ import { AutomationBackfillService } from './sub-domains/automation/automation-b
 import { AutomationRunService } from './sub-domains/automation/automation-run/automation-run.service.js';
 import { BroadcastSegmentRepository } from './sub-domains/broadcast/broadcast-segment/broadcast-segment.repository.js';
 import { BroadcastSegmentService } from './sub-domains/broadcast/broadcast-segment/broadcast-segment.service.js';
+import { BroadcastSegmentConditionService } from './sub-domains/broadcast/broadcast-segment/broadcast-segment-condition.service.js';
 import { InstagramConversationRepository } from './sub-domains/instagram-conversation/instagram-conversation.repository.js';
 import { InstagramConversationService } from './sub-domains/instagram-conversation/instagram-conversation.service.js';
 import { SavedReplyRepository } from './sub-domains/saved-reply/saved-reply.repository.js';
@@ -136,6 +143,10 @@ import { BroadcastService } from './sub-domains/broadcast/broadcast.service.js';
 import { BroadcastRecipientService } from './sub-domains/broadcast/broadcast-recipient/broadcast-recipient.service.js';
 import type { BroadcastFeatureCheck } from './sub-domains/broadcast/broadcast.types.js';
 import type { ChannelCommentHidePorts, ChannelSendingPorts } from './app.channel-ports.js';
+import {
+  appContactInboxConditions,
+  countContactMessagesSent,
+} from './app-contact-inbox.repository.js';
 import { InstagramSendLaneRepository } from './sub-domains/instagram-sending/instagram-send-lane.repository.js';
 import { InstagramSendLaneService } from './sub-domains/instagram-sending/instagram-send-lane.service.js';
 import { InstagramSendStopRepository } from './sub-domains/instagram-sending/instagram-send-stop.repository.js';
@@ -164,6 +175,7 @@ import { InstagramSendGateService } from './sub-domains/instagram-sending/instag
 import {
   broadcastSendQueue,
   contactBulkActionQueue,
+  contactExportQueue,
   createAppTaskHandlers,
   instagramAttachmentUploadQueue,
   instagramOutgoingMessageRetryQueue,
@@ -242,6 +254,16 @@ export type AppContainer = {
   contactService: ContactService;
   /** The contact tag events (3.B): the tag-event recorder and the erase step; intake reads at R38. */
   contactTagEventService: ContactTagEventService;
+  /**
+   * The contacts' custom properties (feat-audience § 1.B, ROUTE row R7): routes RC-1 … RC-5 and the
+   * contact's `properties` (list, detail, PATCH).
+   */
+  contactPropertyService: ContactPropertyService;
+  /**
+   * The contact CSV export (feat-audience § 1.D, ROUTE row R11): routes RC-7 and RC-8 and the
+   * `contact-export` build.
+   */
+  contactExportService: ContactExportService;
   instagramWebhookEventService: InstagramWebhookEventService;
   instagramWebhookService: InstagramWebhookService;
   automationService: AutomationService;
@@ -401,6 +423,16 @@ function createInstagramAccountServices({
   };
 }
 
+/**
+ * The one condition language's service (feat-audience BS2, BSC4) — no state but its `inbox` port
+ * (the app-level inbox reader's `has_unread` and `assignee` fragments, AU-A9), so one instance is
+ * shared: the segment, broadcast and recipient services take it, and the contact service as its
+ * audience filter port (`ContactServicePorts.audienceFilter`, AU-A1).
+ */
+const segmentConditionService = new BroadcastSegmentConditionService({
+  inbox: appContactInboxConditions,
+});
+
 /** No ticket work is built yet (ROUTE row R37): every ticket is logged and finished. */
 const NO_INSTAGRAM_SEND_WORK: InstagramSendWork = {
   laneTurn: null,
@@ -433,6 +465,7 @@ function createBroadcastServices({
   const broadcastService = new BroadcastService(
     new BroadcastRepository(),
     segmentRepository,
+    segmentConditionService,
     organizationService,
     (input) => channelAccountService.readAutomationAccount(input),
     featureCheck,
@@ -441,6 +474,7 @@ function createBroadcastServices({
   );
   const broadcastSegmentService = new BroadcastSegmentService(
     segmentRepository,
+    segmentConditionService,
     organizationService,
     featureCheck,
     {
@@ -704,6 +738,7 @@ function createContactServices({
 }): {
   contactService: ContactService;
   contactTagEventService: ContactTagEventService;
+  contactPropertyService: ContactPropertyService;
   contactErasureSteps: ContactErasureStep[];
 } {
   // Tag events hand over to Instagram intake's `intake-tag-events` jobs after the tag commit (WC-4,
@@ -711,6 +746,13 @@ function createContactServices({
   const contactTagEventService = new ContactTagEventService(new ContactTagEventRepository(), {
     intakeQueue: { enqueueContactTagEventIntake: enqueueInstagramTagEventIntake },
   });
+  // The custom properties (feat-audience § 1.B, R7): their delete and option removal ask the one
+  // condition language which saved segments and live broadcasts name them (CP8, CP9, AU-A16).
+  const contactPropertyService = new ContactPropertyService(
+    new ContactPropertyRepository(),
+    organizationService,
+    { usageReader: segmentConditionService },
+  );
   const contactErasureSteps: ContactErasureStep[] = [
     (input) => contactTagEventService.deleteContactTagEvents(input),
     // Her team-inbox conversation, its messages, notes and copied files (feat-instagram-inbox CV11).
@@ -776,6 +818,14 @@ function createContactServices({
       bulkActionQueue: contactBulkActionQueue,
       sendingPorts: channelSendingPorts,
       runEventReader,
+      // The list's, the bulk count's and the bulk pieces' filter SQL (feat-audience CTC4, AU-A1).
+      audienceFilter: segmentConditionService,
+      // `assignee=me`: the caller's active membership — the inbox's lookup (feat-audience CT4, CB2).
+      callerMembershipResolver: (input) =>
+        new InstagramConversationRepository().findActiveMembershipIdOfUser(input),
+      // The detail's `counts.messages_sent`: the inbox reader's count of the stored messages sent
+      // to her (feat-audience CT10, AU-A9).
+      messagesSentCounter: countContactMessagesSent,
       // Route 19's conversation summary (feat-instagram-inbox R7) — the inbox's reader (CTC12).
       conversationSummaryReader: (input) =>
         new InstagramConversationService(
@@ -792,9 +842,11 @@ function createContactServices({
         }),
       // Route 2 of feat-never-silent: her recent traces (TR5).
       automationTraceReader: (input) => new AutomationTraceService().traceContact(input),
+      // Her custom property values on the list, the detail and the PATCH (feat-audience CTC15).
+      propertyValues: contactPropertyService,
     },
   );
-  return { contactService, contactTagEventService, contactErasureSteps };
+  return { contactService, contactTagEventService, contactPropertyService, contactErasureSteps };
 }
 
 /**
@@ -878,15 +930,16 @@ function createAutomationServices({
       },
     },
   );
-  const { contactService, contactTagEventService, contactErasureSteps } = createContactServices({
-    organizationService,
-    automationService,
-    cancelContactOpenRuns: (input) => automationRunService.cancelContactOpenRuns(input),
-    channelSendingPorts,
-    runEventReader: (input) => automationRunService.listContactRunEvents(input),
-    broadcastRecipientService,
-    conversationErasureService,
-  });
+  const { contactService, contactTagEventService, contactPropertyService, contactErasureSteps } =
+    createContactServices({
+      organizationService,
+      automationService,
+      cancelContactOpenRuns: (input) => automationRunService.cancelContactOpenRuns(input),
+      channelSendingPorts,
+      runEventReader: (input) => automationRunService.listContactRunEvents(input),
+      broadcastRecipientService,
+      conversationErasureService,
+    });
   // The run engine (sub-domain 4.B, R14): the intake calls its entry points; it saves every step
   // as a waiting message through the channel's sending port (AU35 — the shared record, filled per
   // channel by its sending sub-domain, Instagram's at R19–R20) and writes contacts through 3.
@@ -929,6 +982,7 @@ function createAutomationServices({
     automationReplyStateService,
     contactService,
     contactTagEventService,
+    contactPropertyService,
     automationRunService,
   };
 }
@@ -1010,6 +1064,7 @@ function createChannelSendingServices(late: {
   const channelSendingPorts: ChannelSendingPorts = { instagram: instagramOutgoingMessageService };
   const broadcastRecipientService = new BroadcastRecipientService({
     sendingPorts: channelSendingPorts,
+    conditionService: segmentConditionService,
   });
   return { instagramOutgoingMessageService, channelSendingPorts, broadcastRecipientService };
 }
@@ -1319,6 +1374,40 @@ export interface AppContainerDependencies {
    * a unit test (files stay on Meta's link).
    */
   inboundFilePort?: InstagramInboundFilePort | undefined;
+  /**
+   * The file store of the contact exports (feat-audience CE7 — ROUTE row R11); absent: the default
+   * S3 adapter.
+   */
+  objectStorage?: ObjectStoragePort | undefined;
+}
+
+/**
+ * The contact CSV export (feat-audience § 1.D, ROUTE row R11): its rows, the contacts' pages and
+ * property values, the file store and the `contact-export` build on the shared database-task queue
+ * (AU-A20).
+ *
+ * @remarks
+ * Notes: wiring only, no side effects.
+ */
+function createContactExportServices({
+  organizationService,
+  automation,
+  objectStorage,
+}: {
+  organizationService: OrganizationService;
+  automation: Pick<AppContainer, 'contactService' | 'contactPropertyService'>;
+  objectStorage: ObjectStoragePort | undefined;
+}): Pick<AppContainer, 'contactExportService'> {
+  return {
+    contactExportService: new ContactExportService({
+      contactExportRepository: new ContactExportRepository(),
+      organizationService,
+      contactService: automation.contactService,
+      contactPropertyService: automation.contactPropertyService,
+      objectStorage: objectStorage ?? getDefaultS3ObjectStorageAdapter(),
+      exportQueue: contactExportQueue,
+    }),
+  };
 }
 
 /**
@@ -1624,6 +1713,7 @@ export function createAppContainer({
   messageFilePort,
   inboundFilePort,
   quotaPeriodReader,
+  objectStorage,
 }: AppContainerDependencies): AppContainer {
   const conversationErasureService = createConversationErasureService(messageFilePort);
   const { instagramOutgoingMessageService, channelSendingPorts, broadcastRecipientService } =
@@ -1709,6 +1799,7 @@ export function createAppContainer({
     ...mediaAndErasure,
     instagramAccountMessageAccessService,
     ...automation,
+    ...createContactExportServices({ organizationService, automation, objectStorage }),
     instagramWebhookEventService,
     instagramWebhookService,
     channelSendingPorts,
@@ -1751,6 +1842,7 @@ export function registerAppContainer(application: FastifyInstance): void {
       trialPort: application.billingDomain.subscriptionTrialService,
       messageFilePort: application.uploadDomain.uploadService,
       inboundFilePort: application.uploadDomain.uploadService,
+      objectStorage: getDefaultS3ObjectStorageAdapter(),
     }),
   );
 }

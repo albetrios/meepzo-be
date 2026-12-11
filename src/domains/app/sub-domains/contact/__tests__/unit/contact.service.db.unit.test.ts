@@ -1,6 +1,7 @@
-import { sql } from 'drizzle-orm';
+import { and, eq, sql } from 'drizzle-orm';
 import { foldPendingTagCountDeltas } from '@/domains/app/sub-domains/contact/__tests__/factories/contact.factory.js';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { env } from '@/shared/config/env.config.js';
 import {
   PRINCIPAL_SCOPE,
   withAppDatabaseContext,
@@ -9,21 +10,36 @@ import type { WorkerDatabaseHandle } from '@/infrastructure/queue/worker-runtime
 import type { OrganizationService } from '@/domains/tenancy/sub-domains/organization/organization.service.js';
 import { ContactRepository } from '@/domains/app/sub-domains/contact/contact.repository.js';
 import { ContactService } from '@/domains/app/sub-domains/contact/contact.service.js';
+import { BroadcastSegmentConditionService } from '@/domains/app/sub-domains/broadcast/broadcast-segment/broadcast-segment-condition.service.js';
+import { contacts } from '@/domains/app/sub-domains/contact/contact.schema.js';
+import { contact_tag_counts } from '@/domains/app/sub-domains/contact/contact-tag-count.schema.js';
+import { contact_tag_count_deltas } from '@/domains/app/sub-domains/contact/contact-tag-count-delta.schema.js';
+import { contact_bulk_actions } from '@/domains/app/sub-domains/contact/contact-bulk-action/contact-bulk-action.schema.js';
 import { addAnalyticsDayCounts } from '@/domains/app/sub-domains/instagram-analytics/instagram-analytics.service.js';
 import { CONTACT_INTERACTION_KIND } from '@/domains/app/sub-domains/contact/contact.constants.js';
 import type {
+  ContactBulkActionInput,
+  ContactBulkActionJobInput,
+  ContactBulkActionPieceResult,
   ContactErasureStep,
+  ContactProfileInput,
   ContactTagEventRecorder,
 } from '@/domains/app/sub-domains/contact/contact.types.js';
 import {
+  eraseContactRow,
   insertContact,
   insertInstagramAccount,
   readAccountContactRows,
   readContactRow,
 } from '@/domains/app/sub-domains/contact/__tests__/factories/contact.factory.js';
+import {
+  getPostgresConstraintName,
+  getPostgresErrorCode,
+} from '@/shared/utils/infrastructure/postgres-error.util.js';
 import { createTestOrganization } from '@/tests/factories/organization.factory.js';
 import { createTestUser } from '@/tests/factories/user.factory.js';
 import { getOperatorDatabase, waitForLockWait } from '@/tests/helpers/operator-database.js';
+import { withHardeningFlags } from '@/tests/helpers/hardening-flags.helper.js';
 import { cleanupDatabase } from '@/tests/helpers/test-database.js';
 
 /**
@@ -41,6 +57,7 @@ describe('ContactService (database)', () => {
   let organization: TestOrganization;
   let account: { id: number; public_id: string; channel_account_id: number };
   let erasureSteps: ContactErasureStep[];
+  let queued: ContactBulkActionJobInput[];
   let service: ContactService;
 
   beforeEach(async () => {
@@ -49,6 +66,7 @@ describe('ContactService (database)', () => {
     organization = await createTestOrganization({ ownerUserId: owner.id });
     account = await insertInstagramAccount({ organizationId: organization.id });
     erasureSteps = [];
+    queued = [];
     const organizationService = {
       requireOrganizationByPublicId: async () => organization,
       resolveUserInternalIdByPublicId: async () => null,
@@ -59,6 +77,15 @@ describe('ContactService (database)', () => {
       organizationService,
       erasureSteps,
       async () => null,
+      {
+        bulkActionQueue: {
+          enqueueContactBulkAction: async (input) => {
+            queued.push(input);
+          },
+          resumeContactBulkAction: async () => undefined,
+        },
+        audienceFilter: new BroadcastSegmentConditionService(),
+      },
     );
   });
 
@@ -270,6 +297,69 @@ describe('ContactService (database)', () => {
         is_following_account: false,
       });
       expect(updated?.follow_checked_at?.getTime()).toBe(checkedAt.getTime());
+    });
+
+    it('recordContactProfile saves whether the account follows her, and never blanks it when Meta says nothing (feat-audience CT11)', async () => {
+      const contact = await liveContact();
+      const save = (profile: ContactProfileInput) =>
+        inJob((databaseHandle) =>
+          service.recordContactProfile({
+            databaseHandle,
+            organizationId: organization.id,
+            contactId: contact.id,
+            profile,
+            checkedAt: minutesAgo(1),
+          }),
+        );
+
+      // Never read: null, as every contact from before the field.
+      expect((await readContactRow(contact.id))?.is_followed_by_account).toBeNull();
+      expect((await save({ isFollowedByAccount: true }))?.is_followed_by_account).toBe(true);
+      // A later read where Meta said nothing about it — absent, or not a boolean — keeps the answer.
+      expect(await save({ followersCount: 90 })).toMatchObject({
+        followers_count: 90,
+        is_followed_by_account: true,
+      });
+      expect(
+        (await save({ isFollowedByAccount: null as unknown as boolean }))?.is_followed_by_account,
+      ).toBe(true);
+      expect(
+        (await save({ isFollowedByAccount: 'false' as unknown as boolean }))
+          ?.is_followed_by_account,
+      ).toBe(true);
+      // `false` is an answer: it replaces `true`.
+      expect((await save({ isFollowedByAccount: false }))?.is_followed_by_account).toBe(false);
+      expect((await readContactRow(contact.id))?.is_followed_by_account).toBe(false);
+    });
+
+    it('the erase clears is_followed_by_account, and the rebuilt chk_contacts_erased refuses an erased contact that keeps it (feat-audience CT12)', async () => {
+      const contact = await liveContact();
+      await inJob((databaseHandle) =>
+        service.recordContactProfile({
+          databaseHandle,
+          organizationId: organization.id,
+          contactId: contact.id,
+          profile: { isFollowedByAccount: true },
+          checkedAt: minutesAgo(1),
+        }),
+      );
+
+      await service.deleteContact({ scope: scope(), contactPublicId: contact.public_id });
+
+      const erased = await readContactRow(contact.id);
+      expect(erased?.deleted_at).toBeInstanceOf(Date);
+      expect(erased?.is_followed_by_account).toBeNull();
+      let error: unknown;
+      try {
+        await getOperatorDatabase()
+          .update(contacts)
+          .set({ is_followed_by_account: true })
+          .where(eq(contacts.id, contact.id));
+      } catch (caught) {
+        error = caught;
+      }
+      expect(getPostgresErrorCode(error)).toBe('23514');
+      expect(getPostgresConstraintName(error)).toBe('chk_contacts_erased');
     });
 
     it('recordContactEmail saves a valid email lower-cased and answers invalid otherwise', async () => {
@@ -509,6 +599,22 @@ describe('ContactService (database)', () => {
         username: 'jordan.lee',
       });
     });
+
+    it('erases through the one erase body the bulk delete shares (feat-audience CTC16, CB3)', async () => {
+      const contact = (await interact()).contact;
+      const eraseSpy = vi.spyOn(
+        service as unknown as { eraseLockedContact: (input: unknown) => Promise<unknown> },
+        'eraseLockedContact',
+      );
+
+      await service.deleteContact({ scope: scope(), contactPublicId: contact.public_id });
+
+      expect(eraseSpy).toHaveBeenCalledTimes(1);
+      expect(eraseSpy).toHaveBeenCalledWith({
+        organizationId: organization.id,
+        contact: expect.objectContaining({ id: contact.id }),
+      });
+    });
   });
 
   describe("the owner's routes and the activity row (R10, S5, S7)", () => {
@@ -646,6 +752,348 @@ describe('ContactService (database)', () => {
 
       expect(again.contact.updated_at.getTime()).toBe(contact.updated_at.getTime());
     });
+  });
+
+  describe('the bulk delete (feat-audience CB3, CB5, CB6; AU-A20, AU-A21)', () => {
+    const countingPeriods = env.BILLING_PERIOD_COUNTERS_ENABLED;
+    afterEach(() => {
+      env.BILLING_PERIOD_COUNTERS_ENABLED = countingPeriods;
+    });
+
+    /** The anonymised fields: an erased contact keeps none of them, whichever delete erased her. */
+    const ERASED_FIELDS = [
+      'instagram_user_id',
+      'username',
+      'full_name',
+      'profile_picture_url',
+      'email',
+      'phone',
+      'tags',
+      'note',
+      'opted_out_at',
+      'automations_off_at',
+      'came_in_ref',
+      'last_message_received_at',
+    ] as const;
+
+    async function readErasedFields(contactId: number) {
+      const row = await readContactRow(contactId);
+      return Object.fromEntries(ERASED_FIELDS.map((field) => [field, row?.[field]]));
+    }
+
+    /** One contact of the account, made by the fixture (her activity row with her). */
+    function insertAccountContact(
+      overrides: Omit<
+        Parameters<typeof insertContact>[0],
+        'organizationId' | 'instagramAccountId'
+      > = {},
+    ) {
+      return insertContact({
+        organizationId: organization.id,
+        instagramAccountId: account.id,
+        ...overrides,
+      });
+    }
+
+    /** The delete as the route starts it: one queued job carrying the click time. */
+    async function startDeletion(
+      selection: Pick<ContactBulkActionInput, 'contactPublicIds' | 'filter'>,
+    ): Promise<ContactBulkActionJobInput> {
+      await service.startBulkAction({
+        caller: { scope: scope(), userPublicId: '' },
+        input: {
+          channelAccountPublicId: account.public_id,
+          action: 'delete',
+          tag: null,
+          ...selection,
+        },
+      });
+      expect(queued).toHaveLength(1);
+      return queued[0]!;
+    }
+
+    /** Runs the job's pieces from the first to the last, as the chained task would. */
+    async function runDeletion(
+      job: ContactBulkActionJobInput,
+    ): Promise<ContactBulkActionPieceResult[]> {
+      const results: ContactBulkActionPieceResult[] = [];
+      let afterContactPublicId: string | null = null;
+      for (;;) {
+        const result = await service.applyBulkActionPiece({
+          scope: PRINCIPAL_SCOPE.JOB({ organizationPublicId: organization.public_id }),
+          input: {
+            channelAccountPublicId: job.channelAccountPublicId,
+            action: job.action,
+            tag: job.tag,
+            contactPublicIds: job.contactPublicIds,
+            filter: job.filter,
+            actorUserPublicId: job.actorUserPublicId,
+            afterContactPublicId,
+            ...(job.bulkActionToken === undefined ? {} : { bulkActionToken: job.bulkActionToken }),
+          },
+        });
+        results.push(result);
+        if (result.isLastPiece) return results;
+        afterContactPublicId = result.lastContactPublicId;
+      }
+    }
+
+    async function readTagCounts(): Promise<Record<string, number>> {
+      await foldPendingTagCountDeltas(organization.id);
+      const rows = await getOperatorDatabase()
+        .select({ tag: contact_tag_counts.tag, count: contact_tag_counts.contact_count })
+        .from(contact_tag_counts)
+        .where(eq(contact_tag_counts.organization_id, organization.id));
+      return Object.fromEntries(rows.map((row) => [row.tag, row.count]));
+    }
+
+    it('erases each contact of a piece as the single delete erases one: the steps, the anonymising, the activity row', async () => {
+      const single = await insertAccountContact({ username: 'single.one', tags: ['vip'] });
+      const bulk = await insertAccountContact({ username: 'bulk.one', tags: ['vip'] });
+      const stepInputs: Parameters<ContactErasureStep>[0][] = [];
+      erasureSteps.push(async (input) => {
+        stepInputs.push(input);
+      });
+      const eraseSpy = vi.spyOn(
+        service as unknown as { eraseLockedContact: (input: unknown) => Promise<unknown> },
+        'eraseLockedContact',
+      );
+
+      await service.deleteContact({ scope: scope(), contactPublicId: single.public_id });
+      const results = await runDeletion(
+        await startDeletion({
+          contactPublicIds: [bulk.public_id],
+          filter: null,
+        }),
+      );
+
+      expect(results).toEqual([
+        { changedCount: 1, lastContactPublicId: bulk.public_id, isLastPiece: true },
+      ]);
+      expect(eraseSpy).toHaveBeenCalledTimes(2);
+      expect(stepInputs).toEqual([
+        {
+          organizationId: organization.id,
+          contactId: single.id,
+          instagramUserId: single.instagram_user_id,
+        },
+        {
+          organizationId: organization.id,
+          contactId: bulk.id,
+          instagramUserId: bulk.instagram_user_id,
+        },
+      ]);
+      expect(await readErasedFields(bulk.id)).toEqual(await readErasedFields(single.id));
+      expect(await readErasedFields(bulk.id)).toMatchObject({
+        instagram_user_id: null,
+        username: null,
+        tags: [],
+        last_message_received_at: null,
+      });
+      expect((await readContactRow(bulk.id))?.deleted_at).toBeInstanceOf(Date);
+    });
+
+    it.each([
+      ['on', true],
+      ['off', false],
+    ])(
+      'lowers the tag counts once per piece by the summed deltas (BILLING_PERIOD_COUNTERS_ENABLED %s)',
+      async (_label, isCounting) => {
+        env.BILLING_PERIOD_COUNTERS_ENABLED = isCounting;
+        const first = await insertAccountContact({ tags: ['vip', 'lead'] });
+        const second = await insertAccountContact({ tags: ['vip'] });
+        const kept = await insertAccountContact({ tags: ['vip', 'other'] });
+        await getOperatorDatabase()
+          .insert(contact_tag_counts)
+          .values(
+            [
+              ['vip', 3],
+              ['lead', 1],
+              ['other', 1],
+            ].map(([tag, count]) => ({
+              organization_id: organization.id,
+              channel_account_id: account.channel_account_id,
+              tag: tag as string,
+              contact_count: count as number,
+            })),
+          );
+
+        await runDeletion(
+          await startDeletion({
+            contactPublicIds: [first.public_id, second.public_id],
+            filter: null,
+          }),
+        );
+
+        if (isCounting) {
+          // One delta row per tag for the piece — the held tags summed, never one row per contact.
+          const deltas = await getOperatorDatabase()
+            .select({ tag: contact_tag_count_deltas.tag, change: contact_tag_count_deltas.change })
+            .from(contact_tag_count_deltas)
+            .where(
+              and(
+                eq(contact_tag_count_deltas.organization_id, organization.id),
+                eq(contact_tag_count_deltas.channel_account_id, account.channel_account_id),
+              ),
+            );
+          expect(deltas.sort((left, right) => left.tag.localeCompare(right.tag))).toEqual([
+            { tag: 'lead', change: -1 },
+            { tag: 'vip', change: -2 },
+          ]);
+        }
+        expect(await readTagCounts()).toEqual({ vip: 1, other: 1 });
+        expect((await readContactRow(kept.id))?.tags).toEqual(['vip', 'other']);
+      },
+    );
+
+    it('chains 101 named ids into two pieces of at most 100', async () => {
+      const contacts = [];
+      for (let index = 0; index < 101; index += 1) contacts.push(await insertAccountContact());
+
+      const results = await runDeletion(
+        await startDeletion({
+          contactPublicIds: contacts.map((contact) => contact.public_id),
+          filter: null,
+        }),
+      );
+
+      expect(results.map((result) => [result.changedCount, result.isLastPiece])).toEqual([
+        [100, false],
+        [1, true],
+      ]);
+      expect(results[0]?.lastContactPublicId).toBe(contacts[99]!.public_id);
+      const live = (
+        await readAccountContactRows({
+          organizationId: organization.id,
+          instagramAccountId: account.id,
+        })
+      ).filter((row) => row.deleted_at === null);
+      expect(live).toEqual([]);
+    });
+
+    it('keeps a contact created after the click, though the filter matches her (AU-A21)', async () => {
+      const before = await insertAccountContact({ tags: ['lead'] });
+      const job = await startDeletion({ contactPublicIds: null, filter: { tags: 'lead' } });
+      expect(job.selectedAt).toMatch(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{6}Z$/);
+      const after = await insertAccountContact({ tags: ['lead'] });
+
+      const results = await runDeletion(job);
+
+      expect(results.reduce((sum, result) => sum + result.changedCount, 0)).toBe(1);
+      expect((await readContactRow(before.id))?.deleted_at).toBeInstanceOf(Date);
+      expect(await readContactRow(after.id)).toMatchObject({ deleted_at: null, tags: ['lead'] });
+    });
+
+    it('passes over a contact erased since the click: no step runs for her, nothing counted twice', async () => {
+      const erasedMeanwhile = await insertAccountContact({ tags: ['vip'] });
+      const live = await insertAccountContact({ tags: ['vip'] });
+      const job = await startDeletion({
+        contactPublicIds: [erasedMeanwhile.public_id, live.public_id],
+        filter: null,
+      });
+      await eraseContactRow({
+        organizationPublicId: organization.public_id,
+        organizationId: organization.id,
+        contactId: erasedMeanwhile.id,
+      });
+      const erasedBefore = await readContactRow(erasedMeanwhile.id);
+      const stepContactIds: number[] = [];
+      erasureSteps.push(async (input) => {
+        stepContactIds.push(input.contactId);
+      });
+
+      const results = await runDeletion(job);
+      // A repeated run (a replayed piece) erases nobody again.
+      const repeated = await runDeletion(job);
+
+      expect(results.map((result) => result.changedCount)).toEqual([1]);
+      expect(repeated.map((result) => result.changedCount)).toEqual([0]);
+      expect(stepContactIds).toEqual([live.id]);
+      expect(await readContactRow(erasedMeanwhile.id)).toEqual(erasedBefore);
+      expect((await readContactRow(live.id))?.deleted_at).toBeInstanceOf(Date);
+    });
+
+    /** The delete's row as the operator reads it, its snapshot as numbers. */
+    async function readDeletionRow() {
+      const [row] = await getOperatorDatabase()
+        .select()
+        .from(contact_bulk_actions)
+        .where(eq(contact_bulk_actions.organization_id, organization.id));
+      return row === undefined
+        ? undefined
+        : { ...row, selected_contact_ids: row.selected_contact_ids?.map(Number) ?? null };
+    }
+
+    it('keeps the matched ids at the click as its snapshot, ascending, and answers their count (AU-D34)', async () => {
+      const first = await insertAccountContact({ tags: ['lead'] });
+      await insertAccountContact({ tags: ['other'] });
+      const second = await insertAccountContact({ tags: ['lead'] });
+
+      const output = await service.startBulkAction({
+        caller: { scope: scope(), userPublicId: '' },
+        input: {
+          channelAccountPublicId: account.public_id,
+          action: 'delete',
+          tag: null,
+          contactPublicIds: null,
+          filter: { tags: 'lead' },
+        },
+      });
+
+      expect(output).toEqual({ action: 'delete', matched_count: 2, is_queued: true });
+      expect(await readDeletionRow()).toMatchObject({
+        action: 'delete',
+        status: 'running',
+        token: queued[0]?.bulkActionToken,
+        selected_contact_ids: [first.id, second.id],
+      });
+      // Nobody is erased by the request itself.
+      expect((await readContactRow(first.id))?.deleted_at).toBeNull();
+    });
+
+    it.each([
+      ['on', true],
+      ['off', false],
+    ])(
+      'fails a delete whose row has no snapshot — one in flight before it — and erases nobody (flags %s, AU-D34)',
+      async (_label, isOn) => {
+        await withHardeningFlags({
+          isOn,
+          run: async () => {
+            const contact = await insertAccountContact({ tags: ['lead'] });
+            const job = await startDeletion({ contactPublicIds: null, filter: { tags: 'lead' } });
+            // A row written before migration 20261209170000 holds no snapshot.
+            await getOperatorDatabase()
+              .update(contact_bulk_actions)
+              .set({ selected_contact_ids: null })
+              .where(eq(contact_bulk_actions.organization_id, organization.id));
+            const stepContactIds: number[] = [];
+            erasureSteps.push(async (input) => {
+              stepContactIds.push(input.contactId);
+            });
+
+            const results = await runDeletion(job);
+
+            expect(results).toEqual([
+              {
+                changedCount: 0,
+                lastContactPublicId: null,
+                isLastPiece: true,
+                isSnapshotMissing: true,
+              },
+            ]);
+            expect(stepContactIds).toEqual([]);
+            expect(await readContactRow(contact.id)).toMatchObject({
+              deleted_at: null,
+              tags: ['lead'],
+            });
+            const row = await readDeletionRow();
+            expect(row).toMatchObject({ status: 'failed', done_count: 0 });
+            expect(row?.finished_at).toBeInstanceOf(Date);
+          },
+        });
+      },
+    );
   });
 
   describe('the organization purge', () => {

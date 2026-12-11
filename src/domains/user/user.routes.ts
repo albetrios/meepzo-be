@@ -97,7 +97,7 @@ export const userRoutesPlugin: FastifyPluginAsync = async (app) => {
       schema: {
         summary: 'Update user (admin)',
         description:
-          "Updates a user's profile or status. Requires the SUPER_ADMIN role on an MFA-verified session; a `status` change also requires a recent password or MFA step-up on this session.",
+          "Updates a user's profile or status. Requires the SUPER_ADMIN role on an MFA-verified session; a `status` change also requires a strong recent step-up on this session: the 2FA code (POST /auth/me/mfa/verify), a settled passkey (POST /auth/me/webauthn/step-up/verify), or the email code (POST /auth/step-up) for a person without settled 2FA.",
         tags: ['User Management'],
         params: userIdParamsDto,
         body: AdminUpdateUserDto,
@@ -118,7 +118,7 @@ export const userRoutesPlugin: FastifyPluginAsync = async (app) => {
       schema: {
         summary: 'Delete user (admin)',
         description:
-          'Deletes a user account: sessions are revoked and the account disappears at once; the rows are hard-deleted after TOMBSTONE_RETENTION_DAYS (default 90). Requires the SUPER_ADMIN role on an MFA-verified session and a recent password or MFA step-up on this session.',
+          'Deletes a user account: sessions are revoked and the account disappears at once; the rows are hard-deleted after TOMBSTONE_RETENTION_DAYS (default 90). Requires the SUPER_ADMIN role on an MFA-verified session and a strong recent step-up on this session: the 2FA code (POST /auth/me/mfa/verify), a settled passkey (POST /auth/me/webauthn/step-up/verify), or the email code (POST /auth/step-up) for a person without settled 2FA.',
         tags: ['User Management'],
         params: userIdParamsDto,
       },
@@ -137,7 +137,7 @@ export const userRoutesPlugin: FastifyPluginAsync = async (app) => {
       schema: {
         summary: 'Suspend user (admin)',
         description:
-          'Suspends a user account, preventing login. Requires the SUPER_ADMIN role on an MFA-verified session and a recent password or MFA step-up on this session.',
+          'Suspends a user account, preventing login. Requires the SUPER_ADMIN role on an MFA-verified session and a strong recent step-up on this session: the 2FA code (POST /auth/me/mfa/verify), a settled passkey (POST /auth/me/webauthn/step-up/verify), or the email code (POST /auth/step-up) for a person without settled 2FA.',
         tags: ['User Management'],
         params: userIdParamsDto,
       },

@@ -144,6 +144,55 @@ describe('AuthSessionService', () => {
     expect(invalidateCachedSessionToken).toHaveBeenCalledTimes(2);
   });
 
+  it('endOtherSessionsAndTrustedDevices ends sessions and devices in ONE unit of work and purges no cache (change-sign-in D-CL2)', async () => {
+    vi.mocked(sessionRepository.revokeAllByUserIdExcept).mockResolvedValue([
+      { token_hash: 'revoked-hash-a' },
+      { token_hash: null },
+    ] as never);
+    const trustedDeviceService = {
+      revokeAllForUser: vi.fn().mockResolvedValue(['td_otherbrowser00000000000']),
+    };
+    const withDevices = new AuthSessionService(
+      userService,
+      sessionRepository,
+      trustedDeviceService as never,
+    );
+    const { invalidateCachedSessionToken } = await import(
+      '@/domains/auth/sub-domains/auth-session/session-token-cache.service.js'
+    );
+    const { withAppDatabaseContext } = await import(
+      '@/infrastructure/database/contexts/database-context.js'
+    );
+
+    const ended = await withDevices.endOtherSessionsAndTrustedDevices({
+      owner: { id: user.id, public_id: user.public_id },
+      currentAccessToken: 'current-bearer-token',
+      keepTrustedDeviceToken: 'this-browser',
+    });
+
+    expect(ended).toEqual({
+      revoked_session_token_hashes: ['revoked-hash-a'],
+      revoked_trusted_device_ids: ['td_otherbrowser00000000000'],
+    });
+    const [userId, exceptHash] = vi.mocked(sessionRepository.revokeAllByUserIdExcept).mock
+      .calls[0]!;
+    expect(userId).toBe(user.id);
+    expect(exceptHash).toBe(createHash('sha256').update('current-bearer-token').digest('hex'));
+    expect(trustedDeviceService.revokeAllForUser).toHaveBeenCalledWith({
+      owner: { id: user.id, public_id: user.public_id },
+      keepToken: 'this-browser',
+    });
+    // One unit of work for both — inside a caller's open one it joins that transaction.
+    expect(withAppDatabaseContext).toHaveBeenCalledOnce();
+    // The caller purges after its commit (purgeSessionTokenCaches); a purge here could be undone.
+    expect(invalidateCachedSessionToken).not.toHaveBeenCalled();
+    expect(userService.requireUserRecordByPublicId).not.toHaveBeenCalled();
+
+    await withDevices.purgeSessionTokenCaches(ended.revoked_session_token_hashes);
+    expect(invalidateCachedSessionToken).toHaveBeenCalledWith('revoked-hash-a');
+    expect(invalidateCachedSessionToken).toHaveBeenCalledOnce();
+  });
+
   it('revokeAllSessionsExceptCurrent throws when user is not found', async () => {
     vi.mocked(userService.requireUserRecordByPublicId).mockResolvedValue(null as never);
     await expect(

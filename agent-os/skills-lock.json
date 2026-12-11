@@ -5,7 +5,7 @@
       "source": "local",
       "sourceType": "local",
       "skillPath": "agent-os/skills/be-api-contract-guard/SKILL.md",
-      "computedHash": "4a42d2d75ba5f1a47a839ecd1339625fe1f223d4698c41347ca3ea7f6079abfa"
+      "computedHash": "49a0c3f770ad977e7fa24f9208c6b95152ed3f691552f98d07a7d92addc7daa0"
     },
     "be-auto-implement": {
       "source": "local",
@@ -191,7 +191,7 @@
       "source": "local",
       "sourceType": "local",
       "skillPath": "agent-os/skills/be-route-catalog/SKILL.md",
-      "computedHash": "75acacda389c6e65dd8137d739cc29d3c921cf0f84a4e6808a1f2af623c00c1f"
+      "computedHash": "92d0f3a553a167678823c471147374096dfa7e0932723d941f5984a9c65475f2"
     },
     "be-route-schema-doc-guard": {
       "source": "local",

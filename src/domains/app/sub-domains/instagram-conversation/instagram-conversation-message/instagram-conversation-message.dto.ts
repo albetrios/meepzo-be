@@ -88,7 +88,8 @@ export const reactToInstagramMessageBodyDto = z
 
 /**
  * Body of `POST …/messages/{instagram_conversation_message_id}/retry` (A4 routes-final § 3 route 7,
- * § 3.8): `confirm_resend` (default `false`; only meaningful for a `no_answer` failure — IX4). An
+ * § 3.8): `confirm_resend` (default `false`; only meaningful for a `no_answer` or `worker_lost`
+ * failure — IX4, PM-6). An
  * empty or absent body is a plain retry. Needs `X-Idempotency-Key`. Strict.
  */
 export const retryInstagramTeamReplyBodyDto = z

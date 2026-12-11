@@ -32,7 +32,7 @@ export interface InstagramTeamReplyInput {
 
 /** Route 7's parsed body (A4 routes-final § 3.8): re-send a reply that may have arrived. */
 export interface InstagramTeamReplyRetryInput {
-  /** `confirm_resend` — default `false`; only a `no_answer` failure needs it (IX4). */
+  /** `confirm_resend` — default `false`; only a `no_answer` or `worker_lost` failure needs it (IX4, PM-6). */
   confirmResend: boolean;
 }
 

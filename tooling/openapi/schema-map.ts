@@ -34,8 +34,13 @@ import {
 import {
   emptyInstagramTypingBodyDto,
   reactToInstagramMessageBodyDto,
+  retryInstagramTeamReplyBodyDto,
   sendInstagramTeamReplyBodyDto,
 } from '@/domains/app/sub-domains/instagram-conversation/instagram-conversation-message/instagram-conversation-message.dto.js';
+import {
+  mergeContactTagsBodyDto,
+  updateContactTagBodyDto,
+} from '@/domains/app/sub-domains/contact/contact-tag/contact-tag.dto.js';
 import { addInstagramConversationNoteBodyDto } from '@/domains/app/sub-domains/instagram-conversation/instagram-conversation-note/instagram-conversation-note.dto.js';
 import {
   emptyInstagramCommentActionBodyDto,
@@ -294,6 +299,9 @@ export const routeSchemaMap: Record<string, ZodTypeAny> = {
   'POST /api/v1/app/segments': createSegmentBodyDto,
   'PATCH /api/v1/app/segments/{segment_id}': updateSegmentBodyDto,
   'POST /api/v1/app/segments/audience-count': segmentAudienceCountBodyDto,
+  // App: contact tags (feat-notifications-links-tags-and-inbox routes 3–4).
+  'PATCH /api/v1/app/contact-tags/{contact_tag_id}': updateContactTagBodyDto,
+  'POST /api/v1/app/contact-tags/merge': mergeContactTagsBodyDto,
   // App: saved replies (feat-instagram-inbox routes-final § 3.8, routes 171 and 173).
   'POST /api/v1/app/saved-replies': createSavedReplyBodyDto,
   'PATCH /api/v1/app/saved-replies/{saved_reply_id}': updateSavedReplyBodyDto,
@@ -302,6 +310,8 @@ export const routeSchemaMap: Record<string, ZodTypeAny> = {
     updateInstagramConversationBodyDto,
   'POST /api/v1/app/social/instagram/conversations/{instagram_conversation_id}/messages':
     sendInstagramTeamReplyBodyDto,
+  'POST /api/v1/app/social/instagram/conversations/{instagram_conversation_id}/messages/{instagram_conversation_message_id}/retry':
+    retryInstagramTeamReplyBodyDto,
   'POST /api/v1/app/social/instagram/conversations/{instagram_conversation_id}/messages/{instagram_conversation_message_id}/reactions':
     reactToInstagramMessageBodyDto,
   'POST /api/v1/app/social/instagram/conversations/{instagram_conversation_id}/typing':

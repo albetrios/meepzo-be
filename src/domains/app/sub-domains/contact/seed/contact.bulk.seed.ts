@@ -149,7 +149,9 @@ async function seedContactsForOrganization({
     DO UPDATE SET contact_count = excluded.contact_count`);
   // One tag row per held tag (feat-notifications-links-tags-and-inbox CG2), a few coloured so the
   // tag screen shows colours; a re-run keeps the rows it made.
-  const heldTags = [...new Set(rows.flatMap((row) => row.contact.tags))].sort();
+  const heldTags = [...new Set(rows.flatMap((row) => row.contact.tags))].sort((left, right) =>
+    left.localeCompare(right),
+  );
   if (heldTags.length > 0) {
     await database
       .insert(contact_tags)

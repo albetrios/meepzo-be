@@ -117,25 +117,39 @@ function ownerLink({
 }
 
 /**
- * The owner-typed URLs a message would send that can be tracked (A4 TL5): `http(s)` and at most
- * 2,048 characters — text buttons, the hello's link buttons, the cards' links — by slot.
+ * The redirect target stored for an owner-typed URL, or `null` when it is not tracked: it must parse
+ * as an `http(s)` URL, and the stored form is the parsed `href` — percent-encoded ASCII, so the
+ * redirect's `Location` header always accepts it (a raw non-ASCII or CR/LF URL would make every
+ * open fail) — at most 2,048 characters and matching the table's CHECK.
+ */
+function trackableTargetUrl(url: string): string | null {
+  if (!URL.canParse(url)) return null;
+  const parsed = new URL(url);
+  if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return null;
+  const targetUrl = parsed.href;
+  return targetUrl.length <= TRACKED_LINK_TARGET_URL_MAX_LENGTH &&
+    TRACKABLE_URL_REGULAR_EXPRESSION.test(targetUrl)
+    ? targetUrl
+    : null;
+}
+
+/**
+ * The owner-typed URLs a message would send that can be tracked (A4 TL5): `http(s)` URLs that parse,
+ * stored in their encoded form, at most 2,048 characters — text buttons, the hello's link buttons,
+ * the cards' links — by slot.
  *
  * @remarks
  * Pure: composes the message once with a recording `linkFor` (the URLs unchanged). A skipped message
- * or one with no such URL → `[]`. Any other URL (`mailto:`, `tel:`, an Instagram deep link) is left
- * out, so it is sent untouched.
+ * or one with no such URL → `[]`. Any other URL (`mailto:`, `tel:`, an Instagram deep link, one
+ * that does not parse) is left out, so it is sent untouched.
  */
 export function listTrackableInstagramLinks(input: InstagramComposeInput): InstagramComposedLink[] {
   const found: InstagramComposedLink[] = [];
   composeInstagramMessage({
     ...input,
     linkFor: (link) => {
-      if (
-        link.url.length <= TRACKED_LINK_TARGET_URL_MAX_LENGTH &&
-        TRACKABLE_URL_REGULAR_EXPRESSION.test(link.url)
-      ) {
-        found.push(link);
-      }
+      const targetUrl = trackableTargetUrl(link.url);
+      if (targetUrl !== null) found.push({ ...link, url: targetUrl });
       return link.url;
     },
   });

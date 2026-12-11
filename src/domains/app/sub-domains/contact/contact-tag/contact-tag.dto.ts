@@ -19,7 +19,9 @@ const contactTagNameSchema = z
   .string()
   .max(200)
   .transform((value) => normalizeContactTag(value) ?? '')
-  .refine((value) => value.length > 0, { message: 'errors:validation.contactTagName' })
+  .pipe(
+    z.string().min(1, { message: 'errors:validation.contactTagName' }).max(CONTACT_TAG_MAX_LENGTH),
+  )
   .meta({
     description: `1–${CONTACT_TAG_MAX_LENGTH} characters after a comma becomes a space and the ends are trimmed; case is kept.`,
   });

@@ -92,6 +92,35 @@ describe('compose — owner links (A4 TL5)', () => {
     ]);
   });
 
+  it('stores the encoded form of a non-ASCII or CR/LF URL, so the redirect header always accepts it, and skips one that does not parse', () => {
+    const input = inputOf({});
+    const hello = steps.hello;
+    const withOddUrls: InstagramComposeInput = {
+      ...input,
+      steps: {
+        ...steps,
+        hello: {
+          ...hello,
+          on: true,
+          versions: [
+            {
+              text: 'Hi',
+              buttons: [
+                { title: 'Sale', action: 'link', url: 'https://shop.example/セール' },
+                { title: 'Broken', action: 'link', url: 'https://shop.example/a\r\nb c' },
+                { title: 'Bare', action: 'link', url: 'https://' },
+              ],
+            },
+          ],
+        },
+      },
+    };
+    expect(listTrackableInstagramLinks(withOddUrls)).toEqual([
+      { slot: 'button_1', url: 'https://shop.example/%E3%82%BB%E3%83%BC%E3%83%AB' },
+      { slot: 'button_2', url: 'https://shop.example/ab%20c' },
+    ]);
+  });
+
   it('swaps only the tracked slots; a mailto stays as typed', () => {
     expect(
       urlsOf(

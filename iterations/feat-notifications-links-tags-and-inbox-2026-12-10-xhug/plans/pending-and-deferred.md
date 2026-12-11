@@ -5,12 +5,17 @@ later, what the owner still decides, what a deploy needs, and the work in the si
 
 ## Deferred work
 
-- None of the KICKOFF rows is deferred (draft — final at Close).
+- None of the KICKOFF rows is deferred.
 - Follow-up, not A4 scope: `createAppContainer` (`src/domains/app/app.container.ts`) is past Biome's
   100-line function limit (warning, 102 lines) after the A4 wiring — split its sub-domain wiring in a
   later change.
 - Test harness: two whole-set Vitest runs during R7/R8 hung with no failing test (killed by the
   timeout); the same files pass when run in groups. Worth a look before the next large iteration.
+- Pre-merge follow-ups (minor / nit, reported only — [pre-merge-review.md](pre-merge-review.md)):
+  PM-1 composite key from `tracked_link_clicks` to `tracked_links`; PM-2 trim / no-comma check on
+  `chk_contact_bulk_actions_target_tag`; PM-3 `updated_at` on `tracked_links`; PM-4 measure, then
+  maybe drop `idx_tracked_links_contact_clicked`; PM-5 drop the unused retention arm from the two link
+  tables' `USING`; PM-8 a replay test for a retry that ends `no_answer`; PM-10 a test for the `contact_tag_in_use` warning on rename / merge.
 
 ## Open owner questions
 

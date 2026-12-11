@@ -28,8 +28,9 @@ export const METHOD_STATUS_POLICY_EXCEPTIONS: ReadonlyMap<string, number> = new 
  * | PATCH   | 200            |
  * | DELETE  | 204            |
  *
- * There are deliberately **no exemptions except one**: success is 200 for every method except
- * DELETE (204), and the single named exception is Apple's form callback, which answers 303
+ * There are deliberately **no exemptions except two**: success is 200 for every method except
+ * DELETE (204), and the two named exceptions are Apple's form callback, which answers 303, and the
+ * tracked-link redirect `GET /l/:tracked_link_code` (and its `HEAD`), which answers 302
  * ({@link METHOD_STATUS_POLICY_EXCEPTIONS}, P85).
  * This is the Stripe-shaped uniform model: `200 OK` is true for a create, true for an idempotent
  * replay of that create, and true for a future upsert — where `201 Created` lies on the replay

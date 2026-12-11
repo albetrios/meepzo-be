@@ -13,8 +13,7 @@ import { tenancyRoutesPlugin } from '@/domains/tenancy/tenancy.routes.js';
 import { billingRoutesPlugin } from '@/domains/billing/billing.routes.js';
 import { notifyRoutesPlugin } from '@/domains/notify/notify.routes.js';
 import { uploadRoutesPlugin } from '@/domains/upload/upload.routes.js';
-import { appRoutesPlugin } from '@/domains/app/app.routes.js';
-import { appRootRoutesPlugin } from '@/domains/app/app.routes.js';
+import { appRootRoutesPlugin, appRoutesPlugin } from '@/domains/app/app.routes.js';
 import {
   createPlanGuardRouteHook,
   createPlanReadOnlyGuard,

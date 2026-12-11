@@ -32,7 +32,7 @@ function tapOutput({
   if (!isButtonTap && row.tap_payload === null) return null;
   const reading = row.tap_payload === null ? null : readInstagramTapPayload(row.tap_payload);
   let source: InstagramConversationMessageTapOutput['source'] = 'quick_reply';
-  if (reading !== null && reading.starterQuestion !== null) source = 'starter';
+  if ((reading?.starterQuestion ?? null) !== null) source = 'starter';
   else if (isButtonTap) source = 'button';
   const automationPublicId = reading?.automationButton?.automationPublicId ?? null;
   const automationName =

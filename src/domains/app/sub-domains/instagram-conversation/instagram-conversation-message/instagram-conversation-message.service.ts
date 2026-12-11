@@ -121,6 +121,16 @@ const UNAVAILABLE_GROUPS: ReadonlySet<string> = new Set([
  */
 const MAYBE_DELIVERED_GROUPS: ReadonlySet<string> = new Set(['no_answer']);
 
+/**
+ * The failure reasons a retry (A4 IX4) re-sends only with `confirm_resend`: Meta's "maybe sent"
+ * answer, and `worker_lost` — the inbox upkeep (WC-12) settled a reply left `sending`, so the call
+ * may have reached Meta before the request ended (the paced sender never resends it either).
+ */
+const RETRY_CONFIRM_REASONS: ReadonlySet<string> = new Set([
+  ...MAYBE_DELIVERED_GROUPS,
+  'worker_lost',
+]);
+
 /** A team reply whose file reached Meta but whose text did not: `sent`, with this reason. */
 const TEXT_NOT_SENT_REASON = 'text_not_sent';
 
@@ -137,6 +147,9 @@ function isCopyPending(attachment: InstagramConversationMessageAttachment): bool
 const TEAM_REPLY_SETTLE_ATTEMPTS = 2;
 
 /** What a team reply's Meta outcome saves on its row (CV5). */
+/** The kinds of file a team reply sends to Meta. */
+type TeamReplyFileKind = 'image' | 'audio' | 'file';
+
 interface TeamReplySettlement {
   sendStatus: 'sent' | 'failed';
   metaMessageId: string | null;
@@ -229,8 +242,8 @@ function messageNotRetryableError(): ConflictError {
 }
 
 /**
- * `409 instagram_message_maybe_delivered` (A4 IX4): the reply failed with `no_answer` — Meta may have
- * delivered it — and the body did not say `confirm_resend: true`.
+ * `409 instagram_message_maybe_delivered` (A4 IX4): the reply failed with `no_answer` or
+ * `worker_lost` — Meta may have delivered it — and the body did not say `confirm_resend: true`.
  */
 function messageMaybeDeliveredError(): ConflictError {
   return new ConflictError('errors:instagramMessageMaybeDelivered').withReason(
@@ -662,7 +675,8 @@ export class InstagramConversationMessageService implements InstagramConversatio
    * @remarks
    * - **Algorithm:** a read unit — the write check (`422` personal organization), the conversation
    *   and the message (`404`), a failed team reply (`409 instagram_message_not_retryable`), a
-   *   `no_answer` failure only with `confirm_resend` (`409 instagram_message_maybe_delivered`), her
+   *   `no_answer` or `worker_lost` failure only with `confirm_resend`
+   *   (`409 instagram_message_maybe_delivered`), her
    *   24-hour window (`409 instagram_conversation_window_closed`); the account guards and the file's
    *   Meta id as for a reply; one guarded update takes the row (`sending`, `sent_at` = the retry
    *   time — of two retries at once only one takes it, the other `409`); Meta's send after the
@@ -703,7 +717,7 @@ export class InstagramConversationMessageService implements InstagramConversatio
         }
         if (
           message.failure_reason !== null &&
-          MAYBE_DELIVERED_GROUPS.has(message.failure_reason) &&
+          RETRY_CONFIRM_REASONS.has(message.failure_reason) &&
           !input.confirmResend
         ) {
           throw messageMaybeDeliveredError();
@@ -795,7 +809,7 @@ export class InstagramConversationMessageService implements InstagramConversatio
     scope: OrganizationPrincipalDatabaseScope;
     access: InstagramSendAccess;
     message: InstagramConversationMessageViewRow;
-  }): Promise<{ attachmentId: string; kind: 'image' | 'audio' | 'file' } | null> {
+  }): Promise<{ attachmentId: string; kind: TeamReplyFileKind } | null> {
     if (message.kind === 'text') return null;
     const uploadPublicId = message.attachments[0]?.upload_id ?? null;
     if (uploadPublicId === null) throw messageNotRetryableError();
@@ -1692,7 +1706,7 @@ export class InstagramConversationMessageService implements InstagramConversatio
     uploadPublicId: string;
     /** The error for a file no longer usable; default the reply's `400` on `upload_id`. */
     unusableError?: (() => Error) | undefined;
-  }): Promise<{ attachmentId: string; kind: 'image' | 'audio' | 'file' }> {
+  }): Promise<{ attachmentId: string; kind: TeamReplyFileKind }> {
     const unusable =
       unusableError ??
       (() =>
@@ -1735,7 +1749,7 @@ export class InstagramConversationMessageService implements InstagramConversatio
     access: InstagramSendAccess;
     recipientInstagramUserId: string;
     text: string | null;
-    file: { attachmentId: string; kind: 'image' | 'audio' | 'file' } | null;
+    file: { attachmentId: string; kind: TeamReplyFileKind } | null;
     replyToMetaMessageId: string | null;
     recordUsage: ReturnType<InstagramSendAccessService['buildUsageRecorder']>;
   }): Promise<{ metaMessageId: string | null; textFailure: unknown }> {

@@ -407,6 +407,9 @@ describe('Contact tag routes (list rows, rename, merge, delete)', () => {
       expect((await readContactRow(two.id))?.tags).toEqual(['target']);
       expect(await tagRowNames()).toEqual(['target']);
       expect(await tagNamed('target')).toMatchObject({ id: target.id, contact_count: 2 });
+      // A merge records no tag events, so no `tag_added` automation starts (CG1, L-D34).
+      expect(await tagEventsOf(one.id)).toEqual([]);
+      expect(await tagEventsOf(two.id)).toEqual([]);
     });
 
     it('needs X-Idempotency-Key (422 idempotency_key_required), refuses the target among the sources with 400, and tags of two accounts with 422', async () => {

@@ -241,16 +241,18 @@ function clickedLinkCondition({
   } else if (condition.broadcast_id !== undefined) {
     source = eq(tracked_links.broadcast_id, broadcastIdOf(automationIds, condition.broadcast_id));
   }
+  const sourceFilter = source === undefined ? sql`` : sql`AND ${source}`;
   const linkOfHers = (extra: SQL): SQL => sql`EXISTS (
     SELECT 1 FROM ${tracked_links}
     WHERE ${tracked_links.organization_id} = ${contacts.organization_id}
       AND ${tracked_links.contact_id} = ${contacts.id}
-      ${source === undefined ? sql`` : sql`AND ${source}`}
+      ${sourceFilter}
       AND ${extra}
   )`;
   const clicked = linkOfHers(sql`${tracked_links.first_clicked_at} >= ${since}`);
   if (condition.state === 'clicked') return clicked;
-  return sql`(${linkOfHers(sql`${tracked_links.created_at} >= ${since}`)} AND NOT ${clicked})`;
+  const sent = linkOfHers(sql`${tracked_links.created_at} >= ${since}`);
+  return sql`(${sent} AND NOT ${clicked})`;
 }
 
 /** The `came_in` condition over her first run's columns (BC12, CT3). */

@@ -38,6 +38,7 @@ import type {
   TrackedLinkEnsurePort,
 } from '@/domains/app/sub-domains/tracked-link/tracked-link.types.js';
 import { fingerprintInstagramPayload } from './instagram-outgoing-message/instagram-outgoing-message.util.js';
+import { withoutTrailingSlashes } from '@/shared/utils/text/trailing-slash.util.js';
 import type { InstagramOutgoingMessageRow } from './instagram-outgoing-message/instagram-outgoing-message.repository.js';
 import type { InstagramOutgoingMessageReason } from './instagram-outgoing-message/instagram-outgoing-message.constants.js';
 import type {
@@ -250,7 +251,7 @@ export class InstagramSendComposeService {
         links: links.map((link) => ({ slot: link.slot, targetUrl: link.url })),
       },
     });
-    const baseUrl = tracking.baseUrl.replace(/\/+$/, '');
+    const baseUrl = withoutTrailingSlashes(tracking.baseUrl);
     return ({ slot, url }) => {
       const code = codes.get(slot);
       return code === undefined ? url : `${baseUrl}/l/${code}`;

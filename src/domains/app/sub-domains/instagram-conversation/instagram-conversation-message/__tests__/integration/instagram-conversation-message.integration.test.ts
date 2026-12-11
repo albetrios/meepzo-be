@@ -660,31 +660,36 @@ describe('Instagram conversation message routes (thread, reply, reaction, typing
     expect((await readReply(inFlight))?.send_status).toBe('sending');
   });
 
-  it('answers 409 instagram_message_maybe_delivered for a no_answer failure unless confirm_resend (A4 IX4)', async () => {
-    const replyId = await insertFailedReply({ failureReason: 'no_answer' });
-    const refused = await request({
-      method: 'POST',
-      url: retryPath(replyId),
-      payload: {},
-      idempotencyKey: randomUUID(),
-    });
-    expect(refused.statusCode).toBe(409);
-    expect(errorOf(refused).reason).toBe('instagram_message_maybe_delivered');
-    expect(await readReply(replyId)).toMatchObject({
-      send_status: 'failed',
-      failure_reason: 'no_answer',
-    });
-    const sent = metaSend().once().reply(200, { recipient_id: 'r', message_id: 'mid.retry.3' });
-    const confirmed = await request({
-      method: 'POST',
-      url: retryPath(replyId),
-      payload: { confirm_resend: true },
-      idempotencyKey: randomUUID(),
-    });
-    expect(confirmed.statusCode, confirmed.body).toBe(200);
-    expect(sent.isDone()).toBe(true);
-    expect(dataOf<MessageAnswer>(confirmed)).toMatchObject({ id: replyId, send_status: 'sent' });
-  });
+  it.each(['no_answer', 'worker_lost'])(
+    'answers 409 instagram_message_maybe_delivered for a %s failure unless confirm_resend (A4 IX4)',
+    async (failureReason) => {
+      const replyId = await insertFailedReply({ failureReason });
+      const refused = await request({
+        method: 'POST',
+        url: retryPath(replyId),
+        payload: {},
+        idempotencyKey: randomUUID(),
+      });
+      expect(refused.statusCode).toBe(409);
+      expect(errorOf(refused).reason).toBe('instagram_message_maybe_delivered');
+      expect(await readReply(replyId)).toMatchObject({
+        send_status: 'failed',
+        failure_reason: failureReason,
+      });
+      const sent = metaSend()
+        .once()
+        .reply(200, { recipient_id: 'r', message_id: `mid.retry.${failureReason}` });
+      const confirmed = await request({
+        method: 'POST',
+        url: retryPath(replyId),
+        payload: { confirm_resend: true },
+        idempotencyKey: randomUUID(),
+      });
+      expect(confirmed.statusCode, confirmed.body).toBe(200);
+      expect(sent.isDone()).toBe(true);
+      expect(dataOf<MessageAnswer>(confirmed)).toMatchObject({ id: replyId, send_status: 'sent' });
+    },
+  );
 
   it('answers 409 instagram_conversation_window_closed and leaves the reply failed (A4 route 7)', async () => {
     const replyId = await insertFailedReply();

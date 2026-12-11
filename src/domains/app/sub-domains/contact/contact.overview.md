@@ -58,6 +58,9 @@ skips them (`contact_excluded` · `opted_out`) in the same commit. Every tag cha
   channel
 - `contact-tag-event/` — nested: `app.contact_tag_events`, one row per tag change written in its
   commit, handed to intake after it; no routes
+- [`contact-tag/`](contact-tag/contact-tag.overview.md) — nested: `app.contact_tags`, the tag screen's rows and
+  routes 3–5 (rename / recolour, merge, delete) of feat-notifications-links-tags-and-inbox § 2; its jobs are this
+  folder's bulk action (`rename_tag`, `remove_tag`)
 - `contact-bulk-action/` — nested persistence part (fix-dm-engine-hardening R11, CT1–CT2, D16):
   `app.contact_bulk_actions` (schema, repository, types), the row a bulk action resumes from; no
   routes and no service — the contact service writes it, the resume duty reads it

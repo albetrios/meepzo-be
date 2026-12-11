@@ -141,7 +141,9 @@
     "entitlementOverrideExpiresAtPast": "The end must be in the future",
     "insightRangeOrder": "Choose a from date on or before the to date",
     "insightRangeTooOld": "Choose dates within the last {{months}} months",
-    "insightRangeFuture": "Choose dates up to today"
+    "insightRangeFuture": "Choose dates up to today",
+    "contactTagName": "Write a tag name of 1 to 50 characters",
+    "contactTagMergeSources": "Pick 1 to 20 different tags to merge, not the target tag"
   },
   "missingSessionCookie": "Missing session cookie",
   "disposableEmail": "This email domain is not allowed.",
@@ -344,6 +346,9 @@
   "mfaCodeWrong": "That code is not right. Check your authenticator app and try again.",
   "mfaLocked": "Too many wrong codes. Wait a few minutes, then try again or use a recovery code.",
   "contactTagLimit": "A contact can hold at most {{max}} tags.",
+  "contactTagChangeRunning": "Another change to this tag is still running. Try again when it ends.",
+  "contactTagChanged": "This tag changed since it was opened. Reload and try again.",
+  "contactTagAccountMismatch": "Tags of different accounts cannot be merged.",
   "savedReplyTitleTaken": "Another saved reply already has this title.",
   "savedReplyLimitReached": "Your organization can keep at most {{max}} saved replies. Delete one before adding another.",
   "contactBulkTooMany": "This action reaches more than {{max}} contacts. Narrow the filter.",

@@ -375,6 +375,11 @@ export interface ContactBulkActionJobInput {
   action: ContactBulkAction;
   /** The tag of `add_tag` / `remove_tag`; `null` for the pause actions. */
   tag: string | null;
+  /**
+   * `rename_tag`'s new name (feat-notifications-links-tags-and-inbox CG6); absent or `null` for every
+   * other action.
+   */
+  targetTag?: string | null;
   /** Exactly one of the two selections. */
   contactPublicIds: readonly string[] | null;
   /** The list filters (route 18's, without sort and paging), as validated. */
@@ -408,6 +413,8 @@ export interface ContactBulkActionPieceInput {
   channelAccountPublicId: string;
   action: ContactBulkAction;
   tag: string | null;
+  /** `rename_tag`'s new name (CG6); absent or `null` for every other action. */
+  targetTag?: string | null;
   contactPublicIds: readonly string[] | null;
   filter: ContactBulkActionFilter | null;
   /** The acting user's public id — the pause's `automations_off_by_user_id`. */

@@ -254,5 +254,8 @@
   "GET /api/v1/app/contacts/:contact_id/trace": 200,
   "GET /api/v1/app/social/instagram/accounts/:channel_account_id/comments/:instagram_comment_id/trace": 200,
   "GET /api/v1/app/social/instagram/accounts/:channel_account_id/diagnostics": 200,
-  "GET /l/:tracked_link_code": 302
+  "GET /l/:tracked_link_code": 302,
+  "DELETE /api/v1/app/contact-tags/:contact_tag_id": 204,
+  "PATCH /api/v1/app/contact-tags/:contact_tag_id": 200,
+  "POST /api/v1/app/contact-tags/merge": 200
 }

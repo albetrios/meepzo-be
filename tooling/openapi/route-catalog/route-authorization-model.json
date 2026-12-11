@@ -373,6 +373,14 @@
     "model": "organization",
     "verifyNoMutation": true
   },
+  "PATCH /api/v1/app/contact-tags/:contact_tag_id": {
+    "model": "organization",
+    "verifyNoMutation": true
+  },
+  "DELETE /api/v1/app/contact-tags/:contact_tag_id": {
+    "model": "organization",
+    "verifyNoMutation": true
+  },
   "GET /api/v1/app/contacts/:contact_id/activity": {
     "model": "organization"
   },

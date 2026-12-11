@@ -97,6 +97,8 @@ import {
   INSTAGRAM_PAST_COMMENT_READ_QUEUE,
 } from './sub-domains/instagram-webhook/workers/instagram-past-comment-read.processor.js';
 import { ContactTagEventRepository } from './sub-domains/contact/contact-tag-event/contact-tag-event.repository.js';
+import { ContactTagRepository } from './sub-domains/contact/contact-tag/contact-tag.repository.js';
+import { ContactTagService } from './sub-domains/contact/contact-tag/contact-tag.service.js';
 import { ContactTagEventService } from './sub-domains/contact/contact-tag-event/contact-tag-event.service.js';
 import { ContactRepository } from './sub-domains/contact/contact.repository.js';
 import { ContactService } from './sub-domains/contact/contact.service.js';
@@ -248,6 +250,8 @@ export type AppContainer = {
   contactService: ContactService;
   /** The contact tag events (3.B): the tag-event recorder and the erase step; intake reads at R38. */
   contactTagEventService: ContactTagEventService;
+  /** Routes 3–5 of feat-notifications-links-tags-and-inbox § 2 and the tag list's rows — the tag screen. */
+  contactTagService: ContactTagService;
   instagramWebhookEventService: InstagramWebhookEventService;
   instagramWebhookService: InstagramWebhookService;
   automationService: AutomationService;
@@ -736,6 +740,7 @@ function createContactServices({
 }): {
   contactService: ContactService;
   contactTagEventService: ContactTagEventService;
+  contactTagService: ContactTagService;
   contactErasureSteps: ContactErasureStep[];
 } {
   // Tag events hand over to Instagram intake's `intake-tag-events` jobs after the tag commit (WC-4,
@@ -790,6 +795,13 @@ function createContactServices({
       });
     }
   };
+  // The tag screen (feat-notifications-links-tags-and-inbox § 2): its jobs go through the contact
+  // service (the port is read at call time, once both exist); the list reads its rows back.
+  const contactTagService = new ContactTagService({
+    repository: new ContactTagRepository(),
+    organizationService,
+    jobPort: () => contactService,
+  });
   const contactService = new ContactService(
     new ContactRepository(),
     organizationService,
@@ -804,6 +816,7 @@ function createContactServices({
           broadcastRecipientService.skipContactWaitingRecipients(input).then(() => undefined),
       ],
       tagEventRecorder: contactTagEventService,
+      tagCatalog: contactTagService,
       // Route 21's job (WC-36, S19 — R46).
       bulkActionQueue: contactBulkActionQueue,
       sendingPorts: channelSendingPorts,
@@ -826,7 +839,7 @@ function createContactServices({
       automationTraceReader: (input) => new AutomationTraceService().traceContact(input),
     },
   );
-  return { contactService, contactTagEventService, contactErasureSteps };
+  return { contactService, contactTagEventService, contactTagService, contactErasureSteps };
 }
 
 /**
@@ -917,15 +930,16 @@ function createAutomationServices({
       },
     },
   );
-  const { contactService, contactTagEventService, contactErasureSteps } = createContactServices({
-    organizationService,
-    automationService,
-    cancelContactOpenRuns: (input) => automationRunService.cancelContactOpenRuns(input),
-    channelSendingPorts,
-    runEventReader: (input) => automationRunService.listContactRunEvents(input),
-    broadcastRecipientService,
-    conversationErasureService,
-  });
+  const { contactService, contactTagEventService, contactTagService, contactErasureSteps } =
+    createContactServices({
+      organizationService,
+      automationService,
+      cancelContactOpenRuns: (input) => automationRunService.cancelContactOpenRuns(input),
+      channelSendingPorts,
+      runEventReader: (input) => automationRunService.listContactRunEvents(input),
+      broadcastRecipientService,
+      conversationErasureService,
+    });
   // The run engine (sub-domain 4.B, R14): the intake calls its entry points; it saves every step
   // as a waiting message through the channel's sending port (AU35 — the shared record, filled per
   // channel by its sending sub-domain, Instagram's at R19–R20) and writes contacts through 3.
@@ -968,6 +982,7 @@ function createAutomationServices({
     automationReplyStateService,
     contactService,
     contactTagEventService,
+    contactTagService,
     automationRunService,
   };
 }

@@ -430,6 +430,7 @@ src/
     │   │   │   │   ├── contact-tag.dto.ts
     │   │   │   │   ├── contact-tag.overview.md
     │   │   │   │   ├── contact-tag.repository.ts
+    │   │   │   │   ├── contact-tag.routes.ts
     │   │   │   │   ├── contact-tag.schema.ts
     │   │   │   │   ├── contact-tag.serializer.ts
     │   │   │   │   ├── contact-tag.service.ts

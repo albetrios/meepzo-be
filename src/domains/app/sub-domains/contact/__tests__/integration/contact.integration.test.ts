@@ -849,6 +849,13 @@ describe('Contact routes (list, open, update, bulk, tags, erase)', () => {
     return (response.json() as { data: Record<string, unknown> }).data;
   }
 
+  /** The tag list's `{ tag, contact_count }` per entry (its tag-row fields are A4 R5's suite). */
+  function tagCountsOf(response: InjectHttpResult): Array<{ tag: string; contact_count: number }> {
+    return (response.json() as { data: Array<{ tag: string; contact_count: number }> }).data.map(
+      (entry) => ({ tag: entry.tag, contact_count: entry.contact_count }),
+    );
+  }
+
   describe('GET /app/contacts/{contact_id} (route 19)', () => {
     it('opens one contact with her note, pause, first automation and open runs (AC-5.3)', async () => {
       const automation = await insertAutomation({
@@ -980,7 +987,7 @@ describe('Contact routes (list, open, update, bulk, tags, erase)', () => {
       expect((await readContactRow(jordan.id))?.tags).toEqual(['vip', 'spring sale']);
       const tags = await tagList();
       expect(tags.statusCode).toBe(200);
-      expect(dataOf(tags)).toEqual([
+      expect(tagCountsOf(tags)).toEqual([
         { tag: 'vip', contact_count: 2 },
         { tag: 'spring sale', contact_count: 1 },
       ]);
@@ -1299,7 +1306,7 @@ describe('Contact routes (list, open, update, bulk, tags, erase)', () => {
     it("drops an erased contact's tags from the counts", async () => {
       const contact = await contactOfTeam();
       await update({ contactPublicId: contact.public_id, payload: { add_tags: ['vip'] } });
-      expect(dataOf(await tagList({ token: team.viewerToken }))).toEqual([
+      expect(tagCountsOf(await tagList({ token: team.viewerToken }))).toEqual([
         { tag: 'vip', contact_count: 1 },
       ]);
 
@@ -1318,7 +1325,7 @@ describe('Contact routes (list, open, update, bulk, tags, erase)', () => {
             const avery = await contactOfTeam();
             // The read with no fold first: the counts must already be current.
             const tagsNow = async () =>
-              dataOf(
+              tagCountsOf(
                 await injectAuthenticated(app, {
                   method: 'GET',
                   url: `${CONTACT_TAGS_PATH}?channel_account_id=${account.public_id}`,

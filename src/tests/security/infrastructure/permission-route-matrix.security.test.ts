@@ -154,6 +154,13 @@ const APP_WRITE_PAYLOADS: Readonly<Record<string, Record<string, unknown>>> = {
   // The saved-reply writes (feat-instagram-inbox R10, routes 171, 173).
   'POST /saved-replies': { title: 'Matrix saved reply', text: 'Thanks {first_name}!' },
   'PATCH /saved-replies/:saved_reply_id': { title: 'Matrix saved reply renamed' },
+  // The tag screen's writes (feat-notifications-links-tags-and-inbox routes 3, 4).
+  'PATCH /contact-tags/:contact_tag_id': { color: 'teal' },
+  'POST /contact-tags/merge': {
+    // A source other than the target, so the body validates and the permission gate answers.
+    source_tag_ids: [publicIdPlaceholderFor('contactTag').replace(/0$/, '1')],
+    target_tag_id: publicIdPlaceholderFor('contactTag'),
+  },
   // The inbox's reply and reaction (feat-instagram-inbox routes 165, 166).
   'POST /social/instagram/conversations/:instagram_conversation_id/messages': {
     text: 'Matrix reply',

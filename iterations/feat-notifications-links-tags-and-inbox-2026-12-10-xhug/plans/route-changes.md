@@ -23,10 +23,10 @@ Proposals — kickoff confirms each route when it builds it; the built truth is 
 
 | # | Change | Method | Path | Access | Operation | Source |
 | --- | --- | --- | --- | --- | --- | --- |
-| RC-2 | CHANGED | GET | `/api/v1/app/contact-tags` | contact · read | list tags — adds `id`, `name`, `color`, `updated_at`, `used_by` (`tag` kept as alias) | `BRIEF.md:26` |
-| RC-3 | NEW | PATCH | `/api/v1/app/contact-tags/{contact_tag_id}` | contact · update | rename and/or recolour; rename into an existing name merges (target keeps id + colour); warns when in use | `BRIEF.md:26`, `:85` |
-| RC-4 | NEW | POST | `/api/v1/app/contact-tags/merge` | contact · update | merge 2+ tags into one; warns when in use | `BRIEF.md:26` |
-| RC-5 | NEW | DELETE | `/api/v1/app/contact-tags/{contact_tag_id}` | contact · update (CG10) | remove the tag from every contact; warns when in use | `BRIEF.md:26` |
+| RC-2 | CHANGED | GET | `/api/v1/app/contact-tags` | contact · read | list tags — adds `id`, `name`, `color`, `updated_at`, `used_by` (`tag` kept as alias) | `BRIEF.md:26` | `GET /contact-tags` — [AS-BUILT R5](../AS-BUILT.md) |
+| RC-3 | NEW | PATCH | `/api/v1/app/contact-tags/{contact_tag_id}` | contact · update | rename and/or recolour; rename into an existing name merges (target keeps id + colour); warns when in use | `BRIEF.md:26`, `:85` | `PATCH /contact-tags/:contact_tag_id` — [AS-BUILT R5](../AS-BUILT.md) |
+| RC-4 | NEW | POST | `/api/v1/app/contact-tags/merge` | contact · update | merge 2+ tags into one; warns when in use | `BRIEF.md:26` | `POST /contact-tags/merge` (idempotency required) — [AS-BUILT R5](../AS-BUILT.md) |
+| RC-5 | NEW | DELETE | `/api/v1/app/contact-tags/{contact_tag_id}` | contact · update (CG10) | remove the tag from every contact; warns when in use | `BRIEF.md:26` | `DELETE /contact-tags/:contact_tag_id` (204) — [AS-BUILT R5](../AS-BUILT.md) |
 
 ## Inbox
 

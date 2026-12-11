@@ -56,6 +56,7 @@ export class ContactBulkActionRepository {
     token,
     action,
     tag,
+    targetTag = null,
     selection,
     actorUserPublicId,
   }: {
@@ -64,6 +65,8 @@ export class ContactBulkActionRepository {
     token: string;
     action: ContactBulkAction;
     tag: string | null;
+    /** `rename_tag`'s new name (CG6); `null` (the default) for every other action. */
+    targetTag?: string | null;
     selection: ContactBulkActionSelection;
     actorUserPublicId: string | null;
   }): Promise<void> {
@@ -73,6 +76,7 @@ export class ContactBulkActionRepository {
       token,
       action,
       tag,
+      target_tag: targetTag,
       selection,
       actor_user_public_id: actorUserPublicId,
     });
@@ -185,7 +189,7 @@ export class ContactBulkActionRepository {
       await this.db().execute(sql`
         SELECT b.id, b.organization_id, o.public_id AS organization_public_id,
           ${ORGANIZATION_ACTIVE_CONDITION} AS organization_is_active,
-          a.public_id AS channel_account_public_id, b.token, b.action, b.tag, b.selection,
+          a.public_id AS channel_account_public_id, b.token, b.action, b.tag, b.target_tag, b.selection,
           b.actor_user_public_id, b.cursor
         FROM app.contact_bulk_actions b
         JOIN tenancy.organizations o ON o.id = b.organization_id

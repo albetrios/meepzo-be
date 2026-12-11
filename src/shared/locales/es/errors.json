@@ -141,7 +141,9 @@
     "entitlementOverrideExpiresAtPast": "El final debe estar en el futuro",
     "insightRangeOrder": "Elige una fecha de inicio igual o anterior a la fecha final",
     "insightRangeTooOld": "Elige fechas de los últimos {{months}} meses",
-    "insightRangeFuture": "Elige fechas hasta hoy"
+    "insightRangeFuture": "Elige fechas hasta hoy",
+    "contactTagName": "Escribe un nombre de etiqueta de 1 a 50 caracteres",
+    "contactTagMergeSources": "Elige de 1 a 20 etiquetas distintas para combinar, sin la etiqueta de destino"
   },
   "missingSessionCookie": "Falta la cookie de sesión",
   "disposableEmail": "Este dominio de correo no está permitido.",
@@ -344,6 +346,9 @@
   "mfaCodeWrong": "Ese código no es correcto. Revisa tu app de autenticación e inténtalo de nuevo.",
   "mfaLocked": "Demasiados códigos incorrectos. Espera unos minutos y vuelve a intentarlo o usa un código de recuperación.",
   "contactTagLimit": "Un contacto puede tener como máximo {{max}} etiquetas.",
+  "contactTagChangeRunning": "Otro cambio de esta etiqueta sigue en curso. Inténtalo de nuevo cuando termine.",
+  "contactTagChanged": "Esta etiqueta cambió desde que se abrió. Recarga e inténtalo de nuevo.",
+  "contactTagAccountMismatch": "No se pueden combinar etiquetas de cuentas distintas.",
   "savedReplyTitleTaken": "Otra respuesta guardada ya tiene este título.",
   "savedReplyLimitReached": "Tu organización puede guardar como máximo {{max}} respuestas. Elimina una antes de añadir otra.",
   "contactBulkTooMany": "Esta acción alcanza más de {{max}} contactos. Acota el filtro.",

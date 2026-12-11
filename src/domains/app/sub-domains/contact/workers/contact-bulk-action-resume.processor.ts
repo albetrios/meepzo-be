@@ -114,6 +114,7 @@ export async function runContactBulkActionResumeDuty({
                   channelAccountPublicId: row.channel_account_public_id,
                   action: row.action as ContactBulkAction,
                   tag: row.tag,
+                  targetTag: row.target_tag,
                   contactPublicIds: row.selection.contactPublicIds,
                   filter: row.selection.filter,
                   actorUserPublicId: row.actor_user_public_id ?? '',

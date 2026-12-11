@@ -240,6 +240,7 @@
   "GET /api/v1/app/social/instagram/conversations/:instagram_conversation_id/messages": "team",
   "POST /api/v1/app/social/instagram/conversations/:instagram_conversation_id/messages": "team",
   "POST /api/v1/app/social/instagram/conversations/:instagram_conversation_id/messages/:instagram_conversation_message_id/reactions": "team",
+  "POST /api/v1/app/social/instagram/conversations/:instagram_conversation_id/messages/:instagram_conversation_message_id/retry": "team",
   "POST /api/v1/app/social/instagram/conversations/:instagram_conversation_id/typing": "team",
   "GET /api/v1/app/social/instagram/conversations/:instagram_conversation_id/notes": "team",
   "POST /api/v1/app/social/instagram/conversations/:instagram_conversation_id/notes": "team",

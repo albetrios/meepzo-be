@@ -12,6 +12,7 @@ import {
   instagramConversationMessageParamsDto,
   listInstagramConversationMessagesQueryDto,
   reactToInstagramMessageBodyDto,
+  retryInstagramTeamReplyBodyDto,
   sendInstagramTeamReplyBodyDto,
 } from './instagram-conversation-message.dto.js';
 
@@ -28,11 +29,12 @@ const DIRECT_CALL_ERRORS =
 /**
  * Returns the Fastify plugin that registers the team inbox's message routes (feat-instagram-inbox
  * routes-final § 2.B and route 163 of § 2.A — ROUTE row R8), mounted under `/api/v1/app`: the
- * thread (164), the team reply sent directly (165), a reaction (166) and the typing indicator (163).
+ * thread (164), the team reply sent directly (165), a reaction (166), the typing indicator (163) and
+ * a failed team reply's retry (feat-notifications-links-tags-and-inbox route 7, ROUTE row R8).
  *
  * @remarks
- * Gates (2.4): `contact:read` on 164; `contact:update` on 163, 165, 166 (Owner, Admin, Editor).
- * Route 165 needs `X-Idempotency-Key` (`idempotencyRequired`); typing and reactions are safe to
+ * Gates (2.4): `contact:read` on 164; `contact:update` on 163, 165, 166 and the retry (Owner, Admin,
+ * Editor). Routes 165 and the retry need `X-Idempotency-Key` (`idempotencyRequired`); typing and reactions are safe to
  * repeat. The writes carry the organization-scoped rate limit and no plan gate (team replies are no
  * automated DMs and never count against the plan's month, I-D10); the read rides the global
  * limiter.
@@ -52,7 +54,7 @@ export function instagramConversationMessageRoutes(
         schema: {
           summary: 'List an Instagram conversation’s messages',
           description:
-            "Lists one conversation's messages both ways, newest first: the contact's, the automations', the broadcasts', the team's replies and the account's own from the Instagram app — each with its sender type, kind, text, files (Meta's link while it lives), the message it answers, its reaction, the automation, broadcast or member who sent it, a team reply's send status and failure reason, whether it was edited or unsent, when it was seen and sent. Filter by kind and sender_type; cursor paging (limit 1–100, after). 404 instagram_conversation_not_found when it is not this organization's or its contact was erased. Team organizations only. Requires CONTACT_READ permission.",
+            "Lists one conversation's messages both ways, newest first: the contact's, the automations', the broadcasts', the team's replies and the account's own from the Instagram app — each with its sender type, kind, text, files (Meta's link while it lives), the message it answers, its reaction, the automation, broadcast or member who sent it, a team reply's send status and failure reason, whether it was edited or unsent, when it was seen and sent; sent_content — the buttons (title, kind url or tap, url), quick replies (title) and cards (title, subtitle, image_upload_id, url, buttons) an automation or broadcast sent, with the drawn version_number and the original URLs (null for every other message); and tap — her tap's source (button, quick_reply or starter), title and the automation or broadcast whose message carried it (null when the message is no tap). Filter by kind and sender_type; cursor paging (limit 1–100, after). 404 instagram_conversation_not_found when it is not this organization's or its contact was erased. Team organizations only. Requires CONTACT_READ permission.",
           tags: ['Instagram conversation'],
           params: instagramConversationIdParamsDto,
           querystring: listInstagramConversationMessagesQueryDto,
@@ -93,6 +95,24 @@ export function instagramConversationMessageRoutes(
         },
       },
       controller.reactToInstagramMessage,
+    );
+    zodApplication.post<{
+      Params: { instagram_conversation_id: string; instagram_conversation_message_id: string };
+    }>(
+      '/social/instagram/conversations/:instagram_conversation_id/messages/:instagram_conversation_message_id/retry',
+      {
+        onRequest: [app.authenticate],
+        preHandler: [requireOrganizationPermission(APP_PERMISSIONS.CONTACT_UPDATE)],
+        config: { idempotencyRequired: true, ...WRITE_CONFIG },
+        schema: {
+          summary: 'Retry a failed team reply in an Instagram conversation',
+          description: `Re-sends a team member's failed reply the same way — its stored text, file and the message it answers — on the same message (same id, never a second message): the reply is set sending, sent to Meta, then saved sent with Meta's id (its sent_at moved to the retry time, so it shows last in the thread) or failed again with its reason (its sent_at unchanged). Body: optional confirm_resend (boolean, default false). Answers the message, sent or failed. Once any part may have reached Meta the answer is the message (200) — failed with no_answer when Meta did not answer in time; a repeat with the same key replays that answer and never calls Meta again. Requires X-Idempotency-Key. 409 instagram_message_not_retryable when the message is not a failed team reply, is already being sent again, or its file is no longer usable; 409 instagram_message_maybe_delivered when it failed with no_answer (it may have arrived) and confirm_resend is not true. ${DIRECT_CALL_ERRORS} 400 on a non-boolean confirm_resend or an unknown field. 404 instagram_conversation_message_not_found when the message is not this conversation's. 404 instagram_conversation_not_found when the conversation is not this organization's or its contact was erased. 422 for a personal organization (team only). Team organizations only. Requires CONTACT_UPDATE permission.`,
+          tags: ['Instagram conversation'],
+          params: instagramConversationMessageParamsDto,
+          body: retryInstagramTeamReplyBodyDto,
+        },
+      },
+      controller.retryInstagramTeamReply,
     );
     zodApplication.post<{ Params: { instagram_conversation_id: string } }>(
       '/social/instagram/conversations/:instagram_conversation_id/typing',

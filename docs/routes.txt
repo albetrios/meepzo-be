@@ -1,6 +1,6 @@
 ================================================================================
   ROUTE CATALOG — Meepzo Backend
-  Total routes: 259
+  Total routes: 260
 ================================================================================
 
 Legend:
@@ -13,7 +13,7 @@ Legend:
 
 ================================================================================
   DOMAIN: APP (/api/v1/app)
-  Routes: 111
+  Routes: 112
 ================================================================================
 
   — Sub Domains —
@@ -117,6 +117,7 @@ Legend:
   GET    /api/v1/app/social/instagram/conversations/:instagram_conversation_id/messages  200  -    team  PERM: contact:read
   POST   /api/v1/app/social/instagram/conversations/:instagram_conversation_id/messages  200  req  team  PERM: contact:update
   POST   /api/v1/app/social/instagram/conversations/:instagram_conversation_id/messages/:instagram_conversation_message_id/reactions  200  -    team  PERM: contact:update
+  POST   /api/v1/app/social/instagram/conversations/:instagram_conversation_id/messages/:instagram_conversation_message_id/retry  200  req  team  PERM: contact:update
   GET    /api/v1/app/social/instagram/conversations/:instagram_conversation_id/notes  200  -    team  PERM: contact:read
   POST   /api/v1/app/social/instagram/conversations/:instagram_conversation_id/notes  200  req  team  PERM: contact:update
   DELETE /api/v1/app/social/instagram/conversations/:instagram_conversation_id/notes/:instagram_conversation_note_id  204  -    team  PERM: contact:update
@@ -357,16 +358,16 @@ Legend:
   SUMMARY
 ================================================================================
 
-  Total routes    : 259
+  Total routes    : 260
   Public          : 24
   Authenticated   : 55
   Role-guarded    : 12
-  Perm-guarded    : 163
+  Perm-guarded    : 164
   Token-guarded   : 5
-  Team-only (O)   : 119
+  Team-only (O)   : 120
 
 ================================================================================
-  IDEMPOTENCY-REQUIRED WRITES (39) — X-Idempotency-Key required
+  IDEMPOTENCY-REQUIRED WRITES (40) — X-Idempotency-Key required
 ================================================================================
 
   Routes flagged I = req reject a missing or reused key (422); every other write
@@ -391,6 +392,7 @@ Legend:
     POST /api/v1/app/social/channel-connections/:provider/callback
     POST /api/v1/app/social/instagram/accounts/:channel_account_id/comments/:instagram_comment_id/replies
     POST /api/v1/app/social/instagram/conversations/:instagram_conversation_id/messages
+    POST /api/v1/app/social/instagram/conversations/:instagram_conversation_id/messages/:instagram_conversation_message_id/retry
     POST /api/v1/app/social/instagram/conversations/:instagram_conversation_id/notes
     POST /api/v1/billing/payment-methods/:payment_method_id/default
     POST /api/v1/billing/payment-methods/setup

@@ -167,6 +167,9 @@ const APP_WRITE_PAYLOADS: Readonly<Record<string, Record<string, unknown>>> = {
   },
   'POST /social/instagram/conversations/:instagram_conversation_id/messages/:instagram_conversation_message_id/reactions':
     { emoji: 'love' },
+  // The inbox's failed-reply retry (feat-notifications-links-tags-and-inbox route 7).
+  'POST /social/instagram/conversations/:instagram_conversation_id/messages/:instagram_conversation_message_id/retry':
+    { confirm_resend: false },
   // The inbox's note (feat-instagram-inbox route 168).
   'POST /social/instagram/conversations/:instagram_conversation_id/notes': { text: 'Matrix note' },
   // The comment inbox's reply (feat-instagram-engage route 176).

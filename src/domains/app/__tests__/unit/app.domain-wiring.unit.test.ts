@@ -284,6 +284,7 @@ describe('app domain wiring', () => {
       `POST ${APP_PREFIX}/social/instagram/accounts/:channel_account_id/message-access-checks`,
       `POST ${APP_PREFIX}/social/instagram/conversations/:instagram_conversation_id/messages`,
       `POST ${APP_PREFIX}/social/instagram/conversations/:instagram_conversation_id/messages/:instagram_conversation_message_id/reactions`,
+      `POST ${APP_PREFIX}/social/instagram/conversations/:instagram_conversation_id/messages/:instagram_conversation_message_id/retry`,
       `POST ${APP_PREFIX}/social/instagram/conversations/:instagram_conversation_id/notes`,
       `POST ${APP_PREFIX}/social/instagram/conversations/:instagram_conversation_id/read`,
       `POST ${APP_PREFIX}/social/instagram/conversations/:instagram_conversation_id/release`,

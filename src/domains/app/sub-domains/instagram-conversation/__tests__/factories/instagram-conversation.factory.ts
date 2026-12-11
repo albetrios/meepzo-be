@@ -45,6 +45,7 @@ export async function insertInstagramConversationMessage({
   senderType = 'contact',
   metaMessageId = null,
   kind = 'text',
+  overrides = {},
 }: {
   conversation: InstagramConversationFixtureRow;
   sentAt: Date;
@@ -53,6 +54,11 @@ export async function insertInstagramConversationMessage({
   metaMessageId?: string | null;
   /** The message kind: `text` (default) or `reaction` — a ❤️ on an earlier message, no text. */
   kind?: 'text' | 'reaction';
+  /**
+   * Any other column (A4 R7, R8): `sent_content`, `tap_payload`, a `button_tap` kind, a failed team
+   * reply's `sender_type`, `send_status`, `failure_reason`, `sent_by_membership_id`.
+   */
+  overrides?: Partial<typeof instagram_conversation_messages.$inferInsert>;
 }): Promise<string> {
   const publicId = generatePublicId('instagramConversationMessage');
   const isReaction = kind === 'reaction';
@@ -70,6 +76,7 @@ export async function insertInstagramConversationMessage({
       reaction: isReaction ? { emoji: 'love', target_meta_message_id: 'm_target' } : null,
       meta_message_id: metaMessageId,
       sent_at: sentAt,
+      ...overrides,
     });
   return publicId;
 }

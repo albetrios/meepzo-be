@@ -1,6 +1,7 @@
 import { INSTAGRAM_OPAQUE_ID_MAX_LENGTH } from '@/shared/constants/instagram.constants.js';
 import {
   INSTAGRAM_CONVERSATION_MESSAGE_ATTACHMENTS_MAX,
+  INSTAGRAM_CONVERSATION_MESSAGE_TAP_PAYLOAD_MAX_LENGTH,
   INSTAGRAM_CONVERSATION_MESSAGE_TEXT_MAX_CHARACTERS,
   type InstagramConversationMessageKind,
 } from '@/domains/app/sub-domains/instagram-conversation/instagram-conversation-message/instagram-conversation-message.constants.js';
@@ -62,6 +63,18 @@ function readMessageText(value: unknown): string | null {
     : characters.slice(0, INSTAGRAM_CONVERSATION_MESSAGE_TEXT_MAX_CHARACTERS).join('');
 }
 
+/**
+ * A tap's raw payload (A4 IX5): a non-empty string of at most 1,000 characters (Meta's cap, the
+ * column's), else `null` — a longer one is dropped, never stored cut.
+ */
+function readTapPayload(value: unknown): string | null {
+  return typeof value === 'string' &&
+    value.length > 0 &&
+    value.length <= INSTAGRAM_CONVERSATION_MESSAGE_TAP_PAYLOAD_MAX_LENGTH
+    ? value
+    : null;
+}
+
 /** The messaging item: the payload itself, or a `messages` change's `value` (D18). */
 function readMessagingItem(payload: MetaObject): MetaObject {
   const changeValue = payload.field === 'messages' ? asMetaObject(payload.value) : null;
@@ -97,9 +110,9 @@ function kindOfPlainMessage(
 
 /**
  * Reads the conversation message one saved inbound event carries (feat-instagram-inbox CVC2 — the
- * intake's write, ROUTE row R8): her message (Meta's `mid`, text, files, the message it answers),
- * a button or starter-question tap (`button_tap` with the button's title), or a reaction (the emoji
- * and the message it reacts to). `null` for an event that is no message of hers (a comment, an
+ * intake's write, ROUTE row R8): her message (Meta's `mid`, text, files, the message it answers,
+ * a quick reply's payload), a button or starter-question tap (`button_tap` with the button's title
+ * and its payload — A4 IXC3), or a reaction (the emoji and the message it reacts to). `null` for an event that is no message of hers (a comment, an
  * echo, a `messaging_referral` without a message).
  *
  * @remarks
@@ -130,6 +143,7 @@ export function readInstagramWebhookConversationMessage({
       attachments: [],
       replyToMetaMessageId: null,
       reaction: null,
+      tapPayload: readTapPayload(postback.payload),
     };
   }
   if (eventKind === 'reaction') {
@@ -144,6 +158,7 @@ export function readInstagramWebhookConversationMessage({
       attachments: [],
       replyToMetaMessageId: null,
       reaction: { emoji: emoji.slice(0, 32), target_meta_message_id: target },
+      tapPayload: null,
     };
   }
   if (!Object.hasOwn(MESSAGE_EVENT_KINDS, eventKind)) return null;
@@ -157,6 +172,8 @@ export function readInstagramWebhookConversationMessage({
     attachments,
     replyToMetaMessageId: readOpaqueId(asMetaObject(message.reply_to)?.mid),
     reaction: null,
+    // A quick-reply tap arrives as her message: it stays `text` and keeps the payload (IX5).
+    tapPayload: readTapPayload(asMetaObject(message.quick_reply)?.payload),
   };
 }
 

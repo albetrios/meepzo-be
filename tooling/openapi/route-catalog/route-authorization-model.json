@@ -456,6 +456,10 @@
     "model": "organization",
     "verifyNoMutation": true
   },
+  "POST /api/v1/app/social/instagram/conversations/:instagram_conversation_id/messages/:instagram_conversation_message_id/retry": {
+    "model": "organization",
+    "verifyNoMutation": true
+  },
   "POST /api/v1/app/social/instagram/conversations/:instagram_conversation_id/typing": {
     "model": "organization",
     "verifyNoMutation": true

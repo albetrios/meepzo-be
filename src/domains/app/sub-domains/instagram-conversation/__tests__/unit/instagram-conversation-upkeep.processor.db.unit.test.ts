@@ -213,6 +213,26 @@ describe('runInstagramConversationUpkeepDuty (database)', () => {
     expect(rows.find((row) => Number(row.id) === fresh.id)?.send_status).toBe('sending');
   });
 
+  it('never settles a retry in flight: a reply created long ago, re-sent just now (A4 IX3)', async () => {
+    const conversationId = await insertConversation({});
+    const retried = await insertMessage({
+      conversationId,
+      senderType: 'team_member',
+      sendStatus: 'sending',
+      createdAgo: '10 minutes',
+    });
+    // The retry's take moved `sent_at` to the retry time.
+    await operatorQuery`
+      UPDATE app.instagram_conversation_messages SET sent_at = now() - interval '30 seconds'
+      WHERE id = ${retried.id}`;
+
+    await runInstagramConversationUpkeepDuty({ context: context(), copyQueue, runInDatabaseSlot });
+
+    const rows = await operatorQuery<Array<{ send_status: string }>>`
+      SELECT send_status FROM app.instagram_conversation_messages WHERE id = ${retried.id}`;
+    expect(rows[0]?.send_status).toBe('sending');
+  });
+
   it('re-adds a late file copy once, never one already copied, given up, refused or expired (WC-6)', async () => {
     const conversationId = await insertConversation({});
     const metaFile = {

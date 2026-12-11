@@ -18,13 +18,14 @@ import {
   validateEmptyInstagramTypingBody,
   validateListInstagramConversationMessagesQuery,
   validateReactToInstagramMessageBody,
+  validateRetryInstagramTeamReplyBody,
   validateSendInstagramTeamReplyBody,
 } from './instagram-conversation-message.validator.js';
 
 /** A request on one conversation (routes 163–165). */
 type ConversationRequest = FastifyRequest<{ Params: { instagram_conversation_id: string } }>;
 
-/** A request on one message (route 166). */
+/** A request on one message (route 166, A4's route 7). */
 type MessageRequest = FastifyRequest<{
   Params: { instagram_conversation_id: string; instagram_conversation_message_id: string };
 }>;
@@ -34,6 +35,14 @@ function conversationPublicIdOf(request: ConversationRequest | MessageRequest): 
   return validatePublicIdParam({
     value: request.params.instagram_conversation_id,
     fieldName: 'instagram_conversation_id',
+  });
+}
+
+/** The `{instagram_conversation_message_id}` path id, validated (`igcm_…`). */
+function messagePublicIdOf(request: MessageRequest): string {
+  return validatePublicIdParam({
+    value: request.params.instagram_conversation_message_id,
+    fieldName: 'instagram_conversation_message_id',
   });
 }
 
@@ -53,7 +62,8 @@ function callerOf(request: FastifyRequest): InstagramConversationCaller {
  * @remarks
  * Audit, after the reply's save, best-effort, public ids only (never the text, K2):
  * `app.instagram_conversation.reply` (INFO, the conversation's and the message's public ids and the
- * send status). The thread read, the reaction and the typing indicator write none.
+ * send status), and `app.instagram_conversation.reply_retry` for a retried reply (A4 route 7, the
+ * same fields). The thread read, the reaction and the typing indicator write none.
  */
 export function createInstagramConversationMessageController(
   service: InstagramConversationMessageService,
@@ -102,11 +112,33 @@ export function createInstagramConversationMessageController(
       const data = await service.reactToMessage({
         caller: callerOf(request),
         conversationPublicId: conversationPublicIdOf(request),
-        messagePublicId: validatePublicIdParam({
-          value: request.params.instagram_conversation_message_id,
-          fieldName: 'instagram_conversation_message_id',
-        }),
+        messagePublicId: messagePublicIdOf(request),
         input: validateReactToInstagramMessageBody(request.body),
+      });
+      return successResponse({ data, request_id: getRequestIdentifier(request) });
+    },
+    retryInstagramTeamReply: async (request: MessageRequest, _reply: FastifyReply) => {
+      const conversationPublicId = conversationPublicIdOf(request);
+      const data = await service.retryTeamReply({
+        caller: callerOf(request),
+        conversationPublicId,
+        messagePublicId: messagePublicIdOf(request),
+        input: validateRetryInstagramTeamReplyBody(request.body),
+      });
+      await recordScopedAuditEvent({
+        request,
+        input: {
+          ...buildAuditActorFields(requirePrincipal(request)),
+          action: 'app.instagram_conversation.reply_retry',
+          resource_type: INSTAGRAM_CONVERSATION_AUDIT_RESOURCE_TYPE,
+          organizationPublicId: requireOrganizationScope(request).organizationPublicId,
+          severity: 'INFO',
+          metadata: {
+            instagram_conversation_public_id: conversationPublicId,
+            instagram_conversation_message_public_id: data.id,
+            send_status: data.send_status,
+          },
+        },
       });
       return successResponse({ data, request_id: getRequestIdentifier(request) });
     },

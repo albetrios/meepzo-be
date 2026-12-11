@@ -13,7 +13,7 @@ const messageIdSchema = z
   .string()
   .regex(publicIdPatternFor('instagramConversationMessage'), 'errors:validation.invalidPublicId');
 
-/** Path of the routes on one message (166). */
+/** Path of the routes on one message (166, and A4's route 7 — the retry). */
 export const instagramConversationMessageParamsDto = z
   .object({
     instagram_conversation_id: trimmedStringMinMax({ min: 1, max: 28 }),
@@ -85,6 +85,16 @@ export const reactToInstagramMessageBodyDto = z
   .refine((value) => (value.emoji === undefined) !== (value.action === undefined), {
     message: 'errors:validation.instagramConversationReaction',
   });
+
+/**
+ * Body of `POST …/messages/{instagram_conversation_message_id}/retry` (A4 routes-final § 3 route 7,
+ * § 3.8): `confirm_resend` (default `false`; only meaningful for a `no_answer` failure — IX4). An
+ * empty or absent body is a plain retry. Needs `X-Idempotency-Key`. Strict.
+ */
+export const retryInstagramTeamReplyBodyDto = z
+  .object({ confirm_resend: z.boolean().optional() })
+  .strict()
+  .nullish();
 
 /** Body of route 163 (typing): none — an empty or absent body. */
 export const emptyInstagramTypingBodyDto = z.object({}).strict().nullish();

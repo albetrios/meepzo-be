@@ -22,6 +22,7 @@ describe('instagram-webhook-conversation-message.util', () => {
       attachments: [],
       replyToMetaMessageId: 'mid.0',
       reaction: null,
+      tapPayload: null,
     });
   });
 
@@ -86,6 +87,52 @@ describe('instagram-webhook-conversation-message.util', () => {
       payload: { message: { mid: 'mid.5', text: 'a'.repeat(2300) } },
     });
     expect(long?.text).toHaveLength(2200);
+  });
+
+  it('keeps a button, starter or quick-reply tap’s payload (A4 IX5), never one past 1,000 characters', () => {
+    expect(
+      readInstagramWebhookConversationMessage({
+        eventKind: 'postback',
+        payload: {
+          postback: {
+            mid: 'mid.6',
+            title: 'Next',
+            payload: 'aut_k7x9m2pqr4w8n1v3a1b2c::run_m3n5p7q9r2s4t6v8w1x3y',
+          },
+        },
+      }),
+    ).toMatchObject({
+      kind: 'button_tap',
+      tapPayload: 'aut_k7x9m2pqr4w8n1v3a1b2c::run_m3n5p7q9r2s4t6v8w1x3y',
+    });
+    expect(
+      readInstagramWebhookConversationMessage({
+        eventKind: 'ice_breaker',
+        payload: { postback: { mid: 'mid.7', title: 'What do you sell?', payload: 'starter:1' } },
+      }),
+    ).toMatchObject({ kind: 'button_tap', text: 'What do you sell?', tapPayload: 'starter:1' });
+    expect(
+      readInstagramWebhookConversationMessage({
+        eventKind: 'message',
+        payload: {
+          message: {
+            mid: 'mid.8',
+            text: 'Yes',
+            quick_reply: { payload: 'brc_k7x9m2pqr4w8n1v3a1b2c::igm_m3n5p7q9r2s4t6v8w1x3y' },
+          },
+        },
+      }),
+    ).toMatchObject({
+      kind: 'text',
+      text: 'Yes',
+      tapPayload: 'brc_k7x9m2pqr4w8n1v3a1b2c::igm_m3n5p7q9r2s4t6v8w1x3y',
+    });
+    expect(
+      readInstagramWebhookConversationMessage({
+        eventKind: 'postback',
+        payload: { postback: { mid: 'mid.9', title: 'Next', payload: 'p'.repeat(1001) } },
+      })?.tapPayload,
+    ).toBeNull();
   });
 
   it('reads an echo’s text', () => {

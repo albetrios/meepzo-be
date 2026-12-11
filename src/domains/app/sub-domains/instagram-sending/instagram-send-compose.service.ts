@@ -190,7 +190,9 @@ function isNewestPost({
  * - **Failure modes:** a read error propagates (the core retries it inside the send); the call
  *   throws Meta's error as is.
  * - **Side effects:** reads; the call's Meta requests.
- * - **Notes:** no text is ever stored (D53) — only Meta's message id comes back.
+ * - **Notes:** no text is ever stored on the outgoing message (D53) — only Meta's message id comes
+ *   back; the composition carries the buttons, quick replies or cards sent (`content`, A4 IX1) for
+ *   the result save to write to the inbox message.
  */
 
 export class InstagramSendComposeService {
@@ -586,6 +588,8 @@ export class InstagramSendComposeService {
     return {
       kind: 'send',
       uploadPublicId: composed.uploadPublicId,
+      // What the inbox keeps of it (A4 IX1): the composer's own content, no second read.
+      content: composed.content,
       claimStep: env.SEND_FENCE_ENABLED ? claimStep : undefined,
       payloadFingerprint:
         recipientInstagramUserId === null

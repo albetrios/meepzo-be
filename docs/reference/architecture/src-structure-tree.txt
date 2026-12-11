@@ -769,6 +769,7 @@ src/
     │   │   │   │   │   └── unit/
     │   │   │   │   │   │   ├── instagram-conversation-message-change.db.unit.test.ts
     │   │   │   │   │   │   ├── instagram-conversation-message-file-copy.db.unit.test.ts
+    │   │   │   │   │   │   ├── instagram-conversation-message-sent-content.db.unit.test.ts
     │   │   │   │   │   │   ├── instagram-conversation-message.schema.db.unit.test.ts
     │   │   │   │   │   │   ├── instagram-conversation-message.serializer.unit.test.ts
     │   │   │   │   │   │   ├── instagram-conversation-message.service.unit.test.ts
@@ -915,6 +916,7 @@ src/
     │   │   │   │   │   ├── integration/
     │   │   │   │   │   │   └── instagram-outgoing-message.integration.test.ts
     │   │   │   │   │   └── unit/
+    │   │   │   │   │   │   ├── instagram-outgoing-message-compose-content.util.unit.test.ts
     │   │   │   │   │   │   ├── instagram-outgoing-message-compose-links.util.unit.test.ts
     │   │   │   │   │   │   ├── instagram-outgoing-message-compose.util.unit.test.ts
     │   │   │   │   │   │   ├── instagram-outgoing-message.port-contract.db.unit.test.ts

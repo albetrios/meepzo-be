@@ -274,7 +274,10 @@ instagram_not_connected` for another organization's, a revoked or a non-Instagra
   `card_images` stays on `APP_UNTESTED_META_FEATURES` until the owner's real send (M-D11).
   Owner-typed `http(s)` URLs (text buttons, the hello's link buttons, card links — never the profile button) go out as
   `<LINK_REDIRECT_BASE_URL>/l/<code>` while that variable is set: the links are upserted per (message, slot) before the
-  call, so a retry keeps its codes (A4 TL4, TL5 — `tracked-link/`)
+  call, so a retry keeps its codes (A4 TL4, TL5 — `tracked-link/`). The composer also hands over what the message
+  sends beyond its text — the buttons, quick replies or cards with the drawn version and the owner's original URLs
+  (never `/l/…`) — as the composition's `content`; the result save writes it to the inbox message's `sent_content`
+  (A4 IX1, IX2 — the outgoing row still keeps no text, D53)
 - `instagram-send-pace.util.ts` — the boxes, the mix, the reply box second and the line pick (pure).
 - `instagram-send-gate.service.ts` — gate 1 (an advisory Redis sorted set per account and count group, 100 ms, skipped
   30 s after 3 timeouts; with `FAIR_SENDING_ENABLED` an atomic semaphore on its own key `app:instagram_send_gate_slot:…`

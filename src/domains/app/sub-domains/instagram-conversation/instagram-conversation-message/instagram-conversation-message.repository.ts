@@ -1,4 +1,4 @@
-import { and, eq, getTableColumns, type SQL, sql } from 'drizzle-orm';
+import { and, eq, getTableColumns, inArray, type SQL, sql } from 'drizzle-orm';
 import {
   type RequestScopedPostgresDatabase,
   resolveRepositoryDatabaseHandle,
@@ -279,6 +279,50 @@ export class InstagramConversationMessageRepository {
     };
   }
 
+  /**
+   * The names of the automations and broadcasts a page's taps name (A4 IX5), by public id — this
+   * organization's only; a deleted automation's or broadcast's row is still named, as the view's
+   * joins name it.
+   */
+  async findTapNames({
+    organizationId,
+    automationPublicIds,
+    broadcastPublicIds,
+  }: {
+    organizationId: number;
+    automationPublicIds: readonly string[];
+    broadcastPublicIds: readonly string[];
+  }): Promise<{ automations: Map<string, string>; broadcasts: Map<string, string> }> {
+    const automationRows =
+      automationPublicIds.length === 0
+        ? []
+        : await this.db()
+            .select({ public_id: automations.public_id, name: automations.name })
+            .from(automations)
+            .where(
+              and(
+                eq(automations.organization_id, organizationId),
+                inArray(automations.public_id, [...automationPublicIds]),
+              ),
+            );
+    const broadcastRows =
+      broadcastPublicIds.length === 0
+        ? []
+        : await this.db()
+            .select({ public_id: broadcasts.public_id, name: broadcasts.name })
+            .from(broadcasts)
+            .where(
+              and(
+                eq(broadcasts.organization_id, organizationId),
+                inArray(broadcasts.public_id, [...broadcastPublicIds]),
+              ),
+            );
+    return {
+      automations: new Map(automationRows.map((row) => [row.public_id, row.name])),
+      broadcasts: new Map(broadcastRows.map((row) => [row.public_id, row.name])),
+    };
+  }
+
   /** One message of this conversation by its `igcm_…` id, with its view columns, or `null`. */
   async findViewByPublicId({
     organizationId,
@@ -351,8 +395,53 @@ export class InstagramConversationMessageRepository {
   }
 
   /**
+   * A failed team reply taken for its retry (A4 IX3): `sending` again, its reason cleared, `sent_at`
+   * moved to `retryAt` — in one guarded update, so of two retries at once only one takes it. Answers
+   * the row as taken, or `null` when it is no longer a failed team reply with that reason.
+   *
+   * @remarks
+   * The update locks the row; moving `sent_at` (the month split key) moves the row to the retry's
+   * month part when the month changed. A row taken here is settled by {@link finishTeamReply} on its
+   * new `sent_at`; the echo of the retry and the stuck-`sending` upkeep read that time.
+   */
+  async claimFailedTeamReply({
+    organizationId,
+    conversationId,
+    messageId,
+    sentAt,
+    failureReason,
+    retryAt,
+  }: {
+    organizationId: number;
+    conversationId: number;
+    messageId: number;
+    sentAt: Date;
+    /** The reason the caller checked — a changed reason refuses the take. */
+    failureReason: string | null;
+    retryAt: Date;
+  }): Promise<InstagramConversationMessageRow | null> {
+    const rows = await this.db()
+      .update(instagram_conversation_messages)
+      .set({ send_status: 'sending', failure_reason: null, sent_at: retryAt })
+      .where(
+        and(
+          eq(instagram_conversation_messages.organization_id, organizationId),
+          eq(instagram_conversation_messages.instagram_conversation_id, conversationId),
+          eq(instagram_conversation_messages.id, messageId),
+          sentAtKeyMatches(sentAt),
+          eq(instagram_conversation_messages.sender_type, 'team_member'),
+          sql`${instagram_conversation_messages.send_status} = 'failed'`,
+          sql`${instagram_conversation_messages.failure_reason} IS NOT DISTINCT FROM ${failureReason}`,
+        ),
+      )
+      .returning();
+    return rows[0] ?? null;
+  }
+
+  /**
    * A team reply's send result (CV5): `sent` with Meta's id, or `failed` with the reason; `true` when
-   * it settled a reply still `sending` (one already settled, or gone, changes nothing).
+   * it settled a reply still `sending` (one already settled, or gone, changes nothing). A failed
+   * retry puts its `sent_at` back (`restoreSentAt`, A4 IX3 — only a retry that went through moves).
    */
   async finishTeamReply({
     organizationId,
@@ -361,6 +450,7 @@ export class InstagramConversationMessageRepository {
     sendStatus,
     metaMessageId,
     failureReason,
+    restoreSentAt,
   }: {
     organizationId: number;
     messageId: number;
@@ -368,6 +458,7 @@ export class InstagramConversationMessageRepository {
     sendStatus: 'sent' | 'failed';
     metaMessageId: string | null;
     failureReason: string | null;
+    restoreSentAt?: Date | undefined;
   }): Promise<boolean> {
     const rows = await this.db()
       .update(instagram_conversation_messages)
@@ -375,6 +466,7 @@ export class InstagramConversationMessageRepository {
         send_status: sendStatus,
         meta_message_id: metaMessageId,
         failure_reason: failureReason,
+        ...(restoreSentAt === undefined ? {} : { sent_at: restoreSentAt }),
       })
       .where(
         and(

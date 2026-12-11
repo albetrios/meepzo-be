@@ -347,7 +347,7 @@ function readMessage({
   if (message === null) throw invalidPayload('message_missing');
   const carried = readCarriedMessage(message);
   if (inboundKind === 'message' && carried.quickReplyPayload !== null) {
-    const broadcastButton = parseBroadcastButtonPayload(carried.quickReplyPayload);
+    const { broadcastButton } = readInstagramTapPayload(carried.quickReplyPayload);
     if (broadcastButton !== null) {
       return broadcastTapDispatch({ contactInstagramUserId, broadcastButton });
     }
@@ -396,6 +396,54 @@ const BUTTON_PAYLOAD_SEPARATOR = '::';
 const STARTER_QUESTION_PAYLOAD_PREFIX = 'starter:';
 
 /**
+ * What one of our tap payloads names (WH8, § 7.A.10, A4 IX5): an automation's button
+ * (`<aut_…>::<run_…>`, its message `igm_…` as a third part), a broadcast message's button or quick
+ * reply (`<brc_…>::<igm_…>`), or a starter question (`starter:<question>`). Every field `null` for a
+ * payload we never sent.
+ */
+export interface InstagramTapPayloadReading {
+  automationButton: AutomationButtonPayload | null;
+  /** The automation payload's third part (`igm_…`), when it has one; `null` otherwise. */
+  messagePublicId: string | null;
+  broadcastButton: BroadcastButtonPayload | null;
+  /** The text after `starter:`; `null` for any other payload. */
+  starterQuestion: string | null;
+}
+
+/**
+ * Reads one of our tap payloads — the one parser the dispatch (a postback, a quick reply, a starter
+ * question) and the team inbox's typed `tap` (A4 IX5) share.
+ *
+ * @remarks
+ * Algorithm: `starter:` first; then a broadcast's two parts; then an automation's two parts, a
+ * three-part payload read by its first two (its third part handed on as `messagePublicId`). Pure;
+ * never fails — an unknown payload reads as all `null`. Never logs (the payload may hold her text).
+ */
+export function readInstagramTapPayload(payload: string): InstagramTapPayloadReading {
+  const none: InstagramTapPayloadReading = {
+    automationButton: null,
+    messagePublicId: null,
+    broadcastButton: null,
+    starterQuestion: null,
+  };
+  if (payload.startsWith(STARTER_QUESTION_PAYLOAD_PREFIX)) {
+    return { ...none, starterQuestion: payload.slice(STARTER_QUESTION_PAYLOAD_PREFIX.length) };
+  }
+  const broadcastButton = parseBroadcastButtonPayload(payload);
+  if (broadcastButton !== null) return { ...none, broadcastButton };
+  const parts = payload.split(BUTTON_PAYLOAD_SEPARATOR);
+  const automationButton = parseAutomationButtonPayload(
+    parts.length === 3 ? parts.slice(0, 2).join(BUTTON_PAYLOAD_SEPARATOR) : payload,
+  );
+  if (automationButton === null) return none;
+  return {
+    ...none,
+    automationButton,
+    messagePublicId: parts.length === 3 ? (parts[2] ?? null) : null,
+  };
+}
+
+/**
  * A stored postback: our payload `<aut_…>::<run_…>` (optionally `::<igm_…>`, WH8) split into the
  * run engine's two ids and the message's, or a broadcast message's `<brc_…>::<igm_…>` (§ 7.A.10)
  * into the broadcast's and the message's — `button: null` when the payload is not an automation's.
@@ -419,20 +467,18 @@ function readPostback({
       broadcastPublicId: null,
     };
   }
-  const broadcastButton = parseBroadcastButtonPayload(buttonPayload);
-  if (broadcastButton !== null) {
-    return broadcastTapDispatch({ contactInstagramUserId, broadcastButton });
+  const reading = readInstagramTapPayload(buttonPayload);
+  if (reading.broadcastButton !== null) {
+    return broadcastTapDispatch({
+      contactInstagramUserId,
+      broadcastButton: reading.broadcastButton,
+    });
   }
-  const parts = buttonPayload.split(BUTTON_PAYLOAD_SEPARATOR);
-  const messagePublicId = parts.length === 3 ? (parts[2] ?? null) : null;
-  const button = parseAutomationButtonPayload(
-    parts.length === 3 ? parts.slice(0, 2).join(BUTTON_PAYLOAD_SEPARATOR) : buttonPayload,
-  );
   return {
     inboundKind: 'postback',
     contactInstagramUserId,
-    button,
-    messagePublicId: button === null ? null : messagePublicId,
+    button: reading.automationButton,
+    messagePublicId: reading.messagePublicId,
     broadcastPublicId: null,
   };
 }
@@ -451,9 +497,8 @@ function readStarterQuestion({
   const postback = asMetaObject(readMessagingItem(payload).postback);
   if (postback === null) throw invalidPayload('postback_missing');
   const buttonPayload = readText(postback.payload);
-  const fromPayload = buttonPayload?.startsWith(STARTER_QUESTION_PAYLOAD_PREFIX)
-    ? buttonPayload.slice(STARTER_QUESTION_PAYLOAD_PREFIX.length)
-    : null;
+  const fromPayload =
+    buttonPayload === null ? null : readInstagramTapPayload(buttonPayload).starterQuestion;
   const title = readText(postback.title);
   return {
     inboundKind: 'starter_question',

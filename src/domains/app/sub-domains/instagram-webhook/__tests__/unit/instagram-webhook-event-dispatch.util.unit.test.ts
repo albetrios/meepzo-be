@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   INSTAGRAM_INBOUND_EVENT_KIND_OF,
+  readInstagramTapPayload,
   readInstagramWebhookEventDispatch,
   toInboundEventKind,
 } from '@/domains/app/sub-domains/instagram-webhook/instagram-webhook-event-dispatch.util.js';
@@ -565,5 +566,46 @@ describe('readInstagramWebhookEventDispatch', () => {
     expect(() =>
       readInstagramWebhookEventDispatch({ eventKind, contactInstagramUserId: contact, payload }),
     ).toThrow(InstagramWebhookEventPermanentError);
+  });
+});
+
+/** The one tap-payload parser the dispatch and the inbox's typed `tap` share (A4 IX5, IXC4). */
+describe('readInstagramTapPayload', () => {
+  const automation = 'aut_k7x9m2pqr4w8n1v3a1b2c';
+  const run = 'run_m3n5p7q9r2s4t6v8w1x3y';
+  const message = 'igm_m3n5p7q9r2s4t6v8w1x3y';
+
+  it('reads an automation’s button, with and without its message', () => {
+    expect(readInstagramTapPayload(`${automation}::${run}`)).toEqual({
+      automationButton: { automationPublicId: automation, runPublicId: run },
+      messagePublicId: null,
+      broadcastButton: null,
+      starterQuestion: null,
+    });
+    expect(readInstagramTapPayload(`${automation}::${run}::${message}`)).toMatchObject({
+      automationButton: { automationPublicId: automation, runPublicId: run },
+      messagePublicId: message,
+    });
+  });
+
+  it('reads a broadcast’s button and a starter question', () => {
+    expect(readInstagramTapPayload(`brc_k7x9m2pqr4w8n1v3a1b2c::${message}`)).toEqual({
+      automationButton: null,
+      messagePublicId: null,
+      broadcastButton: { broadcastPublicId: 'brc_k7x9m2pqr4w8n1v3a1b2c', messagePublicId: message },
+      starterQuestion: null,
+    });
+    expect(readInstagramTapPayload('starter:What do you sell?').starterQuestion).toBe(
+      'What do you sell?',
+    );
+  });
+
+  it('reads a payload we never sent as nothing', () => {
+    expect(readInstagramTapPayload('USER_DEFINED_PAYLOAD')).toEqual({
+      automationButton: null,
+      messagePublicId: null,
+      broadcastButton: null,
+      starterQuestion: null,
+    });
   });
 });

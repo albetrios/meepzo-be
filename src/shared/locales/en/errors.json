@@ -434,6 +434,8 @@
   "instagramConversationNotTaken": "Nobody holds this conversation.",
   "instagramConversationWindowClosed": "The contact's 24-hour messaging window is closed. You can reply once they write again.",
   "instagramConversationNoteNotAuthor": "Only the note's author, or a member who may delete contacts, can remove this note.",
+  "instagramMessageNotRetryable": "This reply can't be retried: only a failed team reply can be sent again.",
+  "instagramMessageMaybeDelivered": "This reply may already have reached the contact. Confirm to send it again.",
   "instagramAccountSendingStopped": "This Instagram account cannot send right now. Reconnect it or check its access.",
   "metaUsageWait": "Instagram asked us to slow down. Try again in a moment.",
   "trackedLinkUnavailable": "This link can't be opened right now. Please try again in a moment."

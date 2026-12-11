@@ -30,10 +30,10 @@ Proposals — kickoff confirms each route when it builds it; the built truth is 
 
 ## Inbox
 
-| # | Change | Method | Path | Access | Operation | Source |
-| --- | --- | --- | --- | --- | --- | --- |
-| RC-6 | CHANGED | GET | `/api/v1/app/social/instagram/conversations/{instagram_conversation_id}/messages` | contact · read | adds what we sent (`sent_content`) and a typed `tap` | `BRIEF.md:31`, `:35` |
-| RC-7 | NEW | POST | `/api/v1/app/social/instagram/conversations/{instagram_conversation_id}/messages/{instagram_conversation_message_id}/retry` | contact · update | re-send the same failed team reply (idempotency key; `confirm_resend` for a maybe-delivered one) | `BRIEF.md:34`, `:97` |
+| # | Change | Method | Path | Access | Operation | Source | Built |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| RC-6 | CHANGED | GET | `/api/v1/app/social/instagram/conversations/{instagram_conversation_id}/messages` | contact · read | adds what we sent (`sent_content`) and a typed `tap` | `BRIEF.md:31`, `:35` | `GET …/messages` (200) — each message adds `sent_content` + `tap {source, title, automation, broadcast}`; the reaction answer too — [AS-BUILT R7](../AS-BUILT.md) |
+| RC-7 | NEW | POST | `/api/v1/app/social/instagram/conversations/{instagram_conversation_id}/messages/{instagram_conversation_message_id}/retry` | contact · update | re-send the same failed team reply (idempotency key; `confirm_resend` for a maybe-delivered one) | `BRIEF.md:34`, `:97` | `POST …/messages/:instagram_conversation_message_id/retry` (200, idempotency required, team only); 409 `instagram_message_not_retryable` · `instagram_message_maybe_delivered` · window — [AS-BUILT R8](../AS-BUILT.md) |
 
 ## Audience (Developer B's area — additive only, [L-D21](decisions.md))
 

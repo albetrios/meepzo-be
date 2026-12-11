@@ -21,6 +21,10 @@ later, what the owner still decides, what a deploy needs, and the work in the si
 
 - Merge into `main`: waits for the owner's explicit approval (no pull request — rules 12 and 13 of the iteration brief).
 
+## Before the merge into main
+
+- `origin/main` now holds five features that landed after A4 started (`372d7b3` remove FlowDM limits, `edea70c` sign-in, `aadf147` audience — contact properties, exports, segments, `ce15bd0` billing and team, `357ead0` dependency updates), through this branch's base `feat/automation-messages`. Merging `origin/feat/automation-messages` (same tree as `origin/main`) into this branch conflicts in 48 files (39 under `src/domains`). Resolve them, rerun the tests they reach, then `pnpm iteration:status <iteration> frozen` in the last commit before the merge. The owner chose to push this branch first and merge later (2026-12-11).
+
 ## Deploy steps
 
 | Step | Why | Row |

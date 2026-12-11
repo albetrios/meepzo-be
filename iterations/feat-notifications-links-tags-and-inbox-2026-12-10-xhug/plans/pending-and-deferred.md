@@ -6,6 +6,11 @@ later, what the owner still decides, what a deploy needs, and the work in the si
 ## Deferred work
 
 - None of the KICKOFF rows is deferred (draft — final at Close).
+- Follow-up, not A4 scope: `createAppContainer` (`src/domains/app/app.container.ts`) is past Biome's
+  100-line function limit (warning, 102 lines) after the A4 wiring — split its sub-domain wiring in a
+  later change.
+- Test harness: two whole-set Vitest runs during R7/R8 hung with no failing test (killed by the
+  timeout); the same files pass when run in groups. Worth a look before the next large iteration.
 
 ## Open owner questions
 
@@ -29,6 +34,8 @@ later, what the owner still decides, what a deploy needs, and the work in the si
 | Segments and contacts: the `clicked_link` condition, `counts.link_clicks` | R10 | R10 |
 
 ## Developer B
+
+- The close notes: [developer-b-close-notes.md](developer-b-close-notes.md) (R11).
 
 - `rename_tag` is a new contact bulk action (beside `remove_tag`); rename and merge record no tag events.
 - `clicked_link` (segment condition) and `counts.link_clicks` (contacts) — final shapes in AS-BUILT R10.

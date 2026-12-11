@@ -47,7 +47,8 @@ erase of a contact's or an account's conversations with their copied files (CV11
   snoozes, stuck team replies, late file copies) and its guarded release and wake-up (R11)
 - `workers/instagram-conversation-upkeep.processor.ts` — the every-minute `repair-inbox-upkeep` duty on the send
   repair queue: the 24-hour idle release (CV4), the snooze wake-up, the stuck team reply settled `failed`
-  (`worker_lost`) and the late file copy re-added (WC-6, WC-10–WC-12 — R11)
+  (`worker_lost`) — only once its `sent_at` is past the cut-off too, so a retry in flight is never settled
+  (feat-notifications-links-tags-and-inbox R8, L-D75) — and the late file copy re-added (WC-6, WC-10–WC-12 — R11)
 - `__tests__/unit/` — the table's database suite, the validator and serializer suites, the notices, the erase,
   the upkeep and the log-redaction policy (K2)
 - `__tests__/integration/` — routes 155–162 over HTTP
@@ -65,6 +66,11 @@ erase of a contact's or an account's conversations with their copied files (CV11
 | 160 | POST | `/{instagram_conversation_id}/take` | `contact:update` |
 | 161 | POST | `/{instagram_conversation_id}/release` | `contact:update` |
 | 162 | POST | `/{instagram_conversation_id}/read` | `contact:read` |
+
+The messages under a conversation — the thread (164, with `sent_content` and a typed `tap` since
+feat-notifications-links-tags-and-inbox R7), the team reply (165), the reaction (166), typing (163) and
+the failed team reply's retry (`POST /{instagram_conversation_id}/messages/{instagram_conversation_message_id}/retry`,
+R8) — live in the nested [messages](instagram-conversation-message/instagram-conversation-message.overview.md).
 
 ## Key invariants
 

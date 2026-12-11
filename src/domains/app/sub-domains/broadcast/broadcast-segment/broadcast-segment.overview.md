@@ -31,10 +31,18 @@ delete (81) and count an audience (82, `POST /segments/audience-count`).
 ## Key invariants
 
 - The tree (BC12): a group `{ op: and | or, items }` of conditions and groups of conditions — at most
-  2 levels and 20 conditions; eight fields — `tags`, `automation`, `came_in`, `commented`, `active`,
-  `details`, `story_activity`, `no_broadcast`; snake_case keys; strict (an unknown key is a `400`).
+  2 levels and 20 conditions; nine fields — `tags`, `automation`, `came_in`, `commented`, `active`,
+  `details`, `story_activity`, `no_broadcast`, `clicked_link`; snake_case keys; strict (an unknown key
+  is a `400`).
+- `clicked_link` (feat-notifications-links-tags-and-inbox R10, BTC1): `state` `clicked` · `not_clicked`,
+  at most one of `automation_id` (`aut_…`) or `broadcast_id` (`brc_…`) — both is `400`
+  `segmentClickedLinkOneSource` — and `within_days` 1–90 (the run lookback default). It reads
+  `app.tracked_links` by contact: `clicked` = a link whose first counted click falls in the window;
+  `not_clicked` = a link sent in the window and none opened in it.
 - Every automation a tree names (`aut_…`, the `automation` field and `came_in.first_automation`) is
-  the account's — deleted ones included — else `400` on `conditions`. Instagram media ids are kept as
+  the account's — deleted ones included — else `400` on `conditions`; a `clicked_link` automation or
+  broadcast not the account's is `404 automation_not_found` / `broadcast_not_found`, and a purged one
+  named by a broadcast being sent cancels it (`automation_gone`). Instagram media ids are kept as
   given: they are matched only against the account's own contacts' comment logs (P309).
 - Always left out of an audience: opted out, paused (`automations_off_at`), deleted, and anyone who
   got a broadcast in the last 24 hours. "Can receive now" adds her open chat — her last direct

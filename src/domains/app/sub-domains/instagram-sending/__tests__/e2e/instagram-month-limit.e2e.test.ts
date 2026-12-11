@@ -51,6 +51,7 @@ import { INSTAGRAM_REPAIR_MONTH_WAKE_JOB_NAME } from '@/domains/app/sub-domains/
 import { runMessageMonthNoticeCheckJob } from '@/domains/app/sub-domains/instagram-sending/workers/message-month-notice-check.processor.js';
 import { createTestPlan } from '@/tests/factories/plan.factory.js';
 import { operatorQuery } from '@/tests/helpers/operator-database.js';
+import { readNotificationEmails } from '@/tests/helpers/notification-email.helper.js';
 import { createTestApp } from '@/tests/helpers/test-app.js';
 import { cleanupDatabase } from '@/tests/helpers/test-database.js';
 import { injectAuthenticated } from '@/tests/helpers/test-http-inject.helper.js';
@@ -274,11 +275,16 @@ describe('Flow: the month limit — 80 %, 100 %, the new month (R57)', () => {
     return rows.map((row) => row.plan_stop_reason);
   }
 
+  /**
+   * The month-line notices, one per person and line — email only since
+   * feat-notifications-links-tags-and-inbox NT1; the line (80 or 100) is the emitter key's last part
+   * (`month-limit:<month start>:<line>`).
+   */
   async function monthNotices() {
-    return operatorQuery<{ user_id: number; message: string; data: Record<string, unknown> }[]>`
-      SELECT user_id::int AS user_id, message, data FROM notify.notifications
-      WHERE organization_id = ${team.organization.id} AND type = 'billing.usage_threshold'
-      ORDER BY id`;
+    return (await readNotificationEmails({ type: 'billing.usage_threshold' })).map((email) => ({
+      user_id: email.userId,
+      percent: Number(email.dedupeKey.split(':').at(-2)),
+    }));
   }
 
   async function statusOf(publicId: string): Promise<string | undefined> {
@@ -391,9 +397,7 @@ describe('Flow: the month limit — 80 %, 100 %, the new month (R57)', () => {
     );
     expect(rows.map((row) => row.user_id)).not.toContain(team.viewer.id);
     expect(new Set(rows.map((row) => row.user_id)).size).toBe(rows.length);
-    expect(rows.every((row) => row.data.percent === 80)).toBe(true);
-    expect(rows.every((row) => (row.data.channels as string[]).includes('email'))).toBe(true);
-    expect(rows[0]?.message).toContain('820 of 1,000 DMs');
+    expect(rows.every((row) => row.percent === 80)).toBe(true);
 
     // A send that stays inside 80 % tells nothing more.
     await waitingMessage(accountA, runA);
@@ -424,7 +428,7 @@ describe('Flow: the month limit — 80 %, 100 %, the new month (R57)', () => {
       expect(history.every((row) => row.ended_at === null)).toBe(true);
     }
     // The 100 % notice, told after the claim that reached it.
-    const reached = (await monthNotices()).filter((row) => row.data.percent === 100);
+    const reached = (await monthNotices()).filter((row) => row.percent === 100);
     expect(reached.map((row) => row.user_id)).toEqual(
       expect.arrayContaining([team.owner.id, team.editor.id]),
     );

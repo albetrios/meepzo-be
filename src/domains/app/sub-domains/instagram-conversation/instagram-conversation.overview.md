@@ -29,7 +29,7 @@ erase of a contact's or an account's conversations with their copied files (CV11
 - `instagram-conversation.routes.ts` / `.controller.ts` / `.service.ts` / `.repository.ts` / `.dto.ts` /
   `.validator.ts` / `.serializer.ts` / `.types.ts` — routes 155–162 (R7)
 - `instagram-conversation-notice.service.ts` / `.repository.ts` / `.constants.ts` — the team inbox's two notices
-  (CV10, R12): a new DM (`instagram.conversation_new_message`, from the intake's write) and a window closing within
+  (CV10, R12): a new DM (`instagram.conversation_new_message`, from the intake's write; at most one per conversation per 15-minute slot, NT5) and a window closing within
   two hours (`instagram.conversation_window_closing`) — each to the holder while she is an active member, else to
   the `contact:update` holders (`conversation_holder_or_contact_editors`), by each person's choices. "Closing" is
   the window's real end — the 24-hour or the 7-day ad window, whichever ends later — through the contact's

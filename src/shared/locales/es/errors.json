@@ -272,6 +272,7 @@
   "defaultOrganizationUnavailable": "Elige como organización de inicio una organización de la que seas miembro activo",
   "teamOrganizationRequired": "Elige una organización de equipo como organización de inicio",
   "notificationPreferenceLocked": "Los correos de seguridad y de facturación siempre se envían y no se pueden desactivar",
+  "notificationChannelNotOffered": "Estas notificaciones solo se envían por correo; este canal no se puede activar",
   "planNotAvailableForBillingCycle": "Este plan no está disponible para el ciclo de facturación de tu suscripción",
   "paymentProviderUnavailable": "El proveedor de pagos no está disponible temporalmente. Vuelve a intentarlo.",
   "paymentDeclined": "El método de pago fue rechazado. Use otro método de pago e inténtelo de nuevo.",

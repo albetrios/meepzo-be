@@ -25,6 +25,16 @@ import {
  */
 export const NOTIFICATION_PREFERENCE_LOCKED_REASON = 'notification_preference_locked';
 
+/**
+ * The `reason` of a save that turns on a channel the kind does not offer (feat-notifications-links-tags-and-inbox
+ * NT2 — the nine kinds are email only).
+ *
+ * @remarks
+ * Answered with `422` by route 136, as the locked rule; documented in
+ * `docs/reference/api/response-codes.md`. Setting such a channel off is accepted and writes nothing.
+ */
+export const NOTIFICATION_CHANNEL_NOT_OFFERED_REASON = 'notification_channel_not_offered';
+
 function requireKindDefinition(kind: string): NotificationKindDefinition {
   const definition = NOTIFICATION_KINDS.find((candidate) => candidate.kind === kind);
   // The DTO's enum already refused an unknown kind; this keeps the lookup total.
@@ -34,12 +44,21 @@ function requireKindDefinition(kind: string): NotificationKindDefinition {
 
 /**
  * Expands a per-kind save into the stored rows — one per type of the kind (UN10, P87) — and
- * refuses turning a locked channel off. A locked channel set on writes nothing: it is always on.
+ * refuses turning a locked channel off or a channel the kind does not offer on (NT2). A locked
+ * channel set on, or a not-offered channel set off, writes nothing.
  */
 function expandKindItemsToRows(items: PutNotificationPreferencesInput['kinds']): PreferenceRow[] {
   const rows: PreferenceRow[] = [];
   for (const item of items) {
     const definition = requireKindDefinition(item.kind);
+    if (!(definition.offeredChannels as readonly string[]).includes(item.channel)) {
+      if (item.is_enabled) {
+        throw new UnprocessableEntityError('errors:notificationChannelNotOffered').withReason(
+          NOTIFICATION_CHANNEL_NOT_OFFERED_REASON,
+        );
+      }
+      continue;
+    }
     if ((definition.lockedChannels as readonly string[]).includes(item.channel)) {
       if (!item.is_enabled) {
         throw new UnprocessableEntityError('errors:notificationPreferenceLocked').withReason(
@@ -62,12 +81,14 @@ function expandKindItemsToRows(items: PutNotificationPreferencesInput['kinds']):
  * @remarks
  * - **Algorithm:** `get` reads the person's stored rows inside `withAppDatabaseContext` (user
  *   scope, so RLS limits them to the owner) and folds them into the nine kinds with their
- *   defaults. `put` validates, refuses a locked channel set off, expands each kind × channel to one
+ *   defaults. `put` validates, refuses a locked channel set off or a not-offered channel set on, expands each kind × channel to one
  *   row per type of the kind, and upserts them in the one transaction of the context, then answers
  *   the whole preferences object.
  * - **Failure modes:** unknown / soft-deleted user → {@link NotFoundError}; invalid body →
  *   `ValidationError` (400); billing email set off → {@link UnprocessableEntityError} with reason
- *   `notification_preference_locked` (422), and nothing is written.
+ *   `notification_preference_locked` (422); a channel the kind does not offer set on (the nine
+ *   kinds are email only) → {@link UnprocessableEntityError} with reason
+ *   `notification_channel_not_offered` (422); in both cases nothing is written.
  * - **Side effects:** upserts `auth.user_notification_preferences` rows; no event — the dispatch
  *   reads the rows before each send.
  * - **Notes:** only the items sent change (the screen saves each switch as it is flipped); a

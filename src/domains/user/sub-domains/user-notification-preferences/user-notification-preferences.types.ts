@@ -9,13 +9,17 @@ import type {
  *
  * @remarks
  * `is_enabled` is the effective value; `is_default` is `true` while the person never chose one (no
- * stored row); `is_locked` marks a channel always on (billing email) that a save cannot turn off.
+ * stored row); `is_locked` marks a channel always on (billing email) that a save cannot turn off;
+ * `is_offered` is `false` for a channel the kind is never sent on (the nine kinds are email only —
+ * feat-notifications-links-tags-and-inbox NT3), which then reads `is_enabled: false` and a save
+ * cannot turn on.
  */
 export interface NotificationPreferenceChannelOutput {
   channel: NotificationPreferenceChannel;
   is_enabled: boolean;
   is_default: boolean;
   is_locked: boolean;
+  is_offered: boolean;
 }
 
 /**

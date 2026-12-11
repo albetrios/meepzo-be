@@ -199,10 +199,15 @@ describe('Flow: a trial from start to its end (R59)', () => {
     return rows.map((row) => row.plan_stop_reason);
   }
 
+  /**
+   * The notices of a type, read from the email outbox: the billing kind is email only, with no
+   * inbox row (feat-notifications-links-tags-and-inbox NT1).
+   */
   async function noticesOf(type: string) {
-    return operatorQuery<{ user_id: number; data: Record<string, unknown> }[]>`
-      SELECT user_id::int AS user_id, data FROM notify.notifications
-      WHERE organization_id = ${team.organization.id} AND type = ${type} ORDER BY id`;
+    return operatorQuery<{ user_id: number }[]>`
+      SELECT users.id::int AS user_id FROM auth.mail_outbox AS outbox
+      JOIN auth.users AS users ON outbox.dedupe_key LIKE '%:' || users.public_id
+      WHERE outbox.dedupe_key LIKE ${`notification:${type}:%`} ORDER BY outbox.id`;
   }
 
   function planStateCheck(subscriptionPublicId: string, now: Date) {
@@ -303,9 +308,6 @@ describe('Flow: a trial from start to its end (R59)', () => {
     await planStateCheck(row.public_id, new Date(trialEnd.getTime() - 2.5 * DAY));
     const threeDays = await noticesOf('billing.trial_ending');
     expect(threeDays.map((notice) => notice.user_id)).toContain(team.owner.id);
-    expect(threeDays.every((notice) => (notice.data.channels as string[]).includes('email'))).toBe(
-      true,
-    );
     await planStateCheck(row.public_id, new Date(trialEnd.getTime() - 12 * 60 * 60 * 1000));
     expect(await noticesOf('billing.trial_ending')).toHaveLength(2 * threeDays.length);
 
@@ -699,9 +701,6 @@ describe('Flow: a trial from start to its end (R59)', () => {
     const failed = await noticesOf('billing.payment_failed');
     expect(failed.map((notice) => notice.user_id)).toContain(team.owner.id);
     expect(failed.map((notice) => notice.user_id)).not.toContain(team.editor.id);
-    expect(failed.every((notice) => (notice.data.channels as string[]).includes('email'))).toBe(
-      true,
-    );
     await runHandedPlanChanges();
     expect(await planStops()).toEqual([null, null]);
     expect((await planAccess()).state).toBe('grace');

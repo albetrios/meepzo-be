@@ -34,23 +34,61 @@ describe('serializeNotificationPreferences (route 135, UN9, UN10)', () => {
     }
   });
 
-  it('with no rows answers the defaults (AC-14.5): email off for contact details and broadcast/past comments, in-app off for the weekly summary, push off', () => {
+  it('with no rows answers the defaults: email on for all nine kinds (NT4), billing email locked, in-app and push off and not offered (NT1, NT3)', () => {
     const output = serializeNotificationPreferences([]);
     expect(channelOf(output, 'contact_details_left', 'EMAIL')).toEqual({
       channel: 'EMAIL',
-      is_enabled: false,
+      is_enabled: true,
       is_default: true,
       is_locked: false,
+      is_offered: true,
     });
-    expect(channelOf(output, 'broadcast_or_past_comments_done', 'EMAIL')?.is_enabled).toBe(false);
-    expect(channelOf(output, 'weekly_summary', 'IN_APP')?.is_enabled).toBe(false);
-    expect(channelOf(output, 'automation_problem', 'EMAIL')?.is_enabled).toBe(true);
-    expect(channelOf(output, 'team_change', 'WEB_PUSH')?.is_enabled).toBe(false);
+    for (const entry of output.kinds) {
+      expect(channelOf(output, entry.kind, 'EMAIL')?.is_enabled).toBe(true);
+      for (const channel of ['IN_APP', 'WEB_PUSH']) {
+        expect(channelOf(output, entry.kind, channel)).toEqual({
+          channel,
+          is_enabled: false,
+          is_default: true,
+          is_locked: false,
+          is_offered: false,
+        });
+      }
+    }
     expect(channelOf(output, 'billing', 'EMAIL')).toEqual({
       channel: 'EMAIL',
       is_enabled: true,
       is_default: true,
       is_locked: true,
+      is_offered: true,
+    });
+  });
+
+  it('a stored IN_APP row on still reads off and not offered (NT1)', () => {
+    const output = serializeNotificationPreferences([
+      { notification_type: 'broadcast.done', channel: 'IN_APP', is_enabled: true },
+      { notification_type: 'automation.backfill_done', channel: 'IN_APP', is_enabled: true },
+    ]);
+    expect(channelOf(output, 'broadcast_or_past_comments_done', 'IN_APP')).toEqual({
+      channel: 'IN_APP',
+      is_enabled: false,
+      is_default: false,
+      is_locked: false,
+      is_offered: false,
+    });
+  });
+
+  it('a person who switched the inbox email off keeps it off (stored row wins over the new default)', () => {
+    const output = serializeNotificationPreferences([
+      {
+        notification_type: 'instagram.conversation_new_message',
+        channel: 'EMAIL',
+        is_enabled: false,
+      },
+    ]);
+    expect(channelOf(output, 'instagram_conversation_new_message', 'EMAIL')).toMatchObject({
+      is_enabled: false,
+      is_default: false,
     });
   });
 
@@ -71,10 +109,10 @@ describe('serializeNotificationPreferences (route 135, UN9, UN10)', () => {
 
   it('a kind is on only while every stored row of its types is on', () => {
     const output = serializeNotificationPreferences([
-      { notification_type: 'broadcast.done', channel: 'IN_APP', is_enabled: true },
-      { notification_type: 'automation.backfill_done', channel: 'IN_APP', is_enabled: false },
+      { notification_type: 'broadcast.done', channel: 'EMAIL', is_enabled: true },
+      { notification_type: 'automation.backfill_done', channel: 'EMAIL', is_enabled: false },
     ]);
-    expect(channelOf(output, 'broadcast_or_past_comments_done', 'IN_APP')?.is_enabled).toBe(false);
+    expect(channelOf(output, 'broadcast_or_past_comments_done', 'EMAIL')?.is_enabled).toBe(false);
   });
 
   it('ignores rows of a type in no kind and of SMS, and never exposes a row id', () => {

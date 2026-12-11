@@ -449,21 +449,24 @@ describe('Flow: a move down at the period end (R58)', () => {
     ]);
     expect(automations[0]?.steps).toMatchObject({ email: { on: true } });
 
-    // One notice and one email to the billing people: "Moved to Free: … off in 3 automations" (AC-23.8).
+    // One email to the billing people: "Moved to Free: … off in 3 automations" (AC-23.8) — the
+    // billing kind is email only, no inbox row (feat-notifications-links-tags-and-inbox NT1).
     const notices = async () =>
-      operatorQuery<{ user_id: number; message: string; data: Record<string, unknown> }[]>`
-        SELECT user_id::int AS user_id, message, data FROM notify.notifications
-        WHERE organization_id = ${team.organization.id} AND type = 'subscription.updated'
-          AND data->>'automations_count' IS NOT NULL
-        ORDER BY id`;
+      operatorQuery<{ user_id: number; subject: string }[]>`
+        SELECT users.id::int AS user_id, outbox.subject FROM auth.mail_outbox AS outbox
+        JOIN auth.users AS users ON outbox.dedupe_key LIKE '%:' || users.public_id
+        WHERE outbox.dedupe_key LIKE 'notification:subscription.updated:plan-moved-down:%'
+        ORDER BY outbox.id`;
     const told = await notices();
     expect(told.map((row) => row.user_id)).toContain(team.owner.id);
     expect(told.map((row) => row.user_id)).not.toContain(team.editor.id);
     expect(new Set(told.map((row) => row.user_id)).size).toBe(told.length);
-    expect(told[0]?.message).toBe(
-      'Moved to Free: email and phone steps are off in 3 automations. Upgrade to switch them on again.',
-    );
-    expect(told.every((row) => (row.data.channels as string[]).includes('email'))).toBe(true);
+    expect(told[0]?.subject).toBe('Moved to Free');
+    expect(
+      await operatorQuery<{ id: number }[]>`
+        SELECT id FROM notify.notifications
+        WHERE organization_id = ${team.organization.id} AND type = 'subscription.updated'`,
+    ).toHaveLength(0);
     // The task again (a replay) tells nothing twice and changes nothing.
     await expect(runHandedPlanChange('moved_down')).resolves.toMatchObject({ movedCount: 0 });
     expect(await notices()).toHaveLength(told.length);

@@ -67,7 +67,7 @@ no push until the freeze (L-D6).
 | R6 | Schema — `app.instagram_conversation_messages.sent_content`, `.tap_payload` — IXC1 | table | — | `/be-build-requirement` (CHANGE table) | A-9 | Claude | done |
 | R7 | Sent content and taps — the send core hands the composed content to the result save; the webhook keeps tap payloads; serializer `sent_content` + typed `tap` — IXC2–IXC4 | sub-domain | R3, R6 | `/be-build-requirement` | A-5 | Claude | open |
 | R8 | Team-reply retry — route 7, same-row re-send, window, `confirm_resend`, idempotency — IXC4, IXC5 | sub-domain | R6 | `/be-build-requirement` | A-6 | Claude | open |
-| R9 | Notifications — `offeredChannels`, defaults, once-check on the outbox, 15-minute slot key, preferences refusal + `is_offered` (Developer B's `user/`, additive), copy — NTC1–NTC6 | background | — | `/be-build-requirement` | A-7, A-8 | Claude | open |
+| R9 | Notifications — `offeredChannels`, defaults, once-check on the outbox, 15-minute slot key, preferences refusal + `is_offered` (Developer B's `user/`, additive), copy — NTC1–NTC6 | background | — | `/be-build-requirement` | A-7, A-8 | Claude | done |
 | R10 | Developer B tie-ins — `clicked_link` condition (+ broadcast ids), `counts.link_clicks` batched — BTC1–BTC3 | sub-domain | R2 | `/be-build-requirement` | A-3 | Claude | open |
 | R11 | Docs and copy — route text, OpenAPI (`en`, `es`), locales, `docs/routes.txt`, overviews, seeds, Developer B close notes | flow | R2–R10 | `/be-routes-sync` + be-change-completeness-guard | A-9 | Claude | open |
 | R12 | Acceptance and Close — `plans/acceptance.md`, the Close gates, `/be-pre-merge-review`, the frontend route map, the test report | flow | R1–R11 | be-kickoff-iteration › Close | A-1–A-9 | Claude | open |

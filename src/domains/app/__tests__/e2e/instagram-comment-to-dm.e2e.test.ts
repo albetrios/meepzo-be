@@ -18,6 +18,7 @@ import { createTestSubscription } from '@/domains/billing/__tests__/factories/su
 import { CREATOR_PLAN_FEATURES } from '@/domains/billing/sub-domains/plan/seed/plan.reference.seed.js';
 import { createTestPlan } from '@/tests/factories/plan.factory.js';
 import { operatorQuery, waitForLockWait } from '@/tests/helpers/operator-database.js';
+import { readNotificationEmailUserIds } from '@/tests/helpers/notification-email.helper.js';
 import {
   ageRunWait,
   nextInstagramObjectId,
@@ -695,11 +696,13 @@ describe('Flow — a comment becomes a DM (e2e)', () => {
       const stopped = await flow.readAutomation(automation.public_id);
       expect(stopped).toMatchObject({ stopped_reason: 'bad_text' });
       expect(stopped.stopped_at).not.toBeNull();
-      const notices = await operatorQuery<Array<{ type: string; data: Record<string, unknown> }>>`
-        SELECT type, data FROM notify.notifications WHERE organization_id = ${flow.team.organization.id}
-          AND type = 'automation.stopped'`;
-      expect(notices.length).toBeGreaterThanOrEqual(1);
-      expect(notices.every((notice) => notice.data.problem === 'refused_text')).toBe(true);
+      // The stop notice is an email (feat-notifications-links-tags-and-inbox NT1), keyed by the
+      // automation and its refused-text cause.
+      const emailed = await readNotificationEmailUserIds({
+        type: 'automation.stopped',
+        emitterKeyStart: `automation-stopped:${automation.public_id}:bad_text`,
+      });
+      expect(emailed.length).toBeGreaterThanOrEqual(1);
       const failed = (await driver.messages()).filter((row) => row.status === 'failed');
       expect(failed).toHaveLength(5);
       expect(failed.every((row) => row.reason === 'bad_text')).toBe(true);

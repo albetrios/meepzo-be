@@ -11,7 +11,8 @@ vi.mock(
 );
 
 import { randomUUID } from 'node:crypto';
-import { and, count, eq, isNull } from 'drizzle-orm';
+import { and, count, eq, isNull, like } from 'drizzle-orm';
+import { mail_outbox } from '@/infrastructure/mail/mail-outbox.schema.js';
 import { testApiPath } from '@/tests/helpers/test-api-prefix.helper.js';
 import { createTestApp } from '@/tests/helpers/test-app.js';
 import {
@@ -739,20 +740,27 @@ describe('Membership Sub-Domain — Integration', () => {
       });
       expect(acceptResponse.statusCode).toBe(200);
 
-      // Regression for item #10: the inviter (a membership:manage holder) previously saw an EMPTY
-      // inbox after an invitee accepted. Now an in-app `membership.invite_accepted` row is created.
+      // Regression for item #10: the inviter (a membership:manage holder) previously heard nothing
+      // after an invitee accepted. The `team_change` kind is email only now
+      // (feat-notifications-links-tags-and-inbox NT1): one email, no inbox row.
+      const emails = await getOperatorDatabase()
+        .select({ dedupeKey: mail_outbox.dedupe_key })
+        .from(mail_outbox)
+        .where(
+          like(
+            mail_outbox.dedupe_key,
+            `notification:membership.invite_accepted:${invitation.public_id}:%`,
+          ),
+        );
+      expect(emails).toHaveLength(1);
       const notificationsResponse = await injectAuthenticated(app, {
         method: 'GET',
         url: testApiPath('/notify/notifications'),
         token: adminToken,
       });
       expect(notificationsResponse.statusCode).toBe(200);
-      const rows =
-        (notificationsResponse.json() as { data?: Array<{ type?: string; action_url?: string }> })
-          .data ?? [];
-      const inviteAccepted = rows.filter((row) => row.type === 'membership.invite_accepted');
-      expect(inviteAccepted).toHaveLength(1);
-      expect(inviteAccepted[0]?.action_url).toBe('/settings/members');
+      const rows = (notificationsResponse.json() as { data?: Array<{ type?: string }> }).data ?? [];
+      expect(rows.filter((row) => row.type === 'membership.invite_accepted')).toHaveLength(0);
     });
 
     it('rejects a manager PATCH that tries to activate a never-joined membership', async () => {

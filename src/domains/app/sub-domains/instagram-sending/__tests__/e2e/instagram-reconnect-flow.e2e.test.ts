@@ -73,6 +73,7 @@ import type {
 import { INSTAGRAM_TASKS_QUEUE_NAME } from '@/domains/app/sub-domains/instagram-sending/queues/instagram-tasks.queue.js';
 import { createTestPlan } from '@/tests/factories/plan.factory.js';
 import { operatorQuery } from '@/tests/helpers/operator-database.js';
+import { readNotificationEmails } from '@/tests/helpers/notification-email.helper.js';
 import { createTestApp } from '@/tests/helpers/test-app.js';
 import { cleanupDatabase } from '@/tests/helpers/test-database.js';
 import {
@@ -541,17 +542,13 @@ describe('Flow: a token error, the reconnect, the lanes waking (R60)', () => {
         processInstagramReconnectNoticeJob({ jobData: job.data, services }),
       ).resolves.toEqual({ outcome: 'deduplicated' });
     }
-    const notices = await operatorQuery<
-      Array<{ user_id: string; type: string; title: string; data: { channels?: string[] } }>
-    >`
-      SELECT user_id, type, title, data FROM notify.notifications
-      WHERE organization_id = ${team.organization.id} AND type = 'instagram.reconnect_required'`;
-    const ownerNotices = notices.filter((notice) => Number(notice.user_id) === team.owner.id);
-    // The Owner: one banner-notice per account (in the app and by email), whatever the failed sends.
+    const notices = await readNotificationEmails({ type: 'instagram.reconnect_required' });
+    const ownerNotices = notices.filter((notice) => notice.userId === team.owner.id);
+    // The Owner: one notice per account, by email (email only since
+    // feat-notifications-links-tags-and-inbox NT1), whatever the failed sends.
     expect(ownerNotices).toHaveLength(2);
     for (const notice of ownerNotices) {
-      expect(notice.title).toBe('Reconnect Instagram');
-      expect(notice.data.channels).toEqual(['in_app', 'email']);
+      expect(notice.subject).toBe('Reconnect Instagram');
     }
 
     // AC-25.4 — while `error`, the repair hands out no turn of the broken accounts, so waiting

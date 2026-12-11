@@ -1738,6 +1738,8 @@ src/
     │   │   │   │   │   ├── notification-dispatch.service.unit.test.ts
     │   │   │   │   │   ├── notification-email-content.unit.test.ts
     │   │   │   │   │   ├── notification-email-idempotency.unit.test.ts
+    │   │   │   │   │   ├── notification-kind-channels.unit.test.ts
+    │   │   │   │   │   ├── notification-kind-copy.unit.test.ts
     │   │   │   │   │   ├── notification-notice-routing.unit.test.ts
     │   │   │   │   │   ├── notification-recipients.unit.test.ts
     │   │   │   │   │   ├── notification-retention.processor.db.unit.test.ts
@@ -3305,6 +3307,7 @@ src/
     │   ├── json-query.helper.ts
     │   ├── local-test-database.ts
     │   ├── membership-invite.helper.ts
+    │   ├── notification-email.helper.ts
     │   ├── object-storage-mock.helper.ts
     │   ├── operator-database.ts
     │   ├── organization-filter-audit.allowlist.ts

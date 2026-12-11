@@ -25,6 +25,7 @@ vi.mock('@/infrastructure/mail/mail.service.js', () => ({
   isMailConfigured: isMailConfiguredMock,
 }));
 
+import { NOTIFICATION_KINDS } from '@/shared/constants/notification.constants.js';
 import {
   buildNotificationEmailDedupeKey,
   createNotificationDispatch,
@@ -102,16 +103,18 @@ describe('NotificationDispatch — the check before send (UN11, AC-14.7)', () =>
     });
   });
 
-  it('with the defaults writes the inbox row carrying the email channel and the dedupe key', async () => {
+  it('a type in no kind (security.alert) writes the inbox row carrying the email channel and the dedupe key', async () => {
     const { dispatch, repository } = setup();
-    const result = await dispatch.createAndDispatchNotification({ input: input() });
+    const result = await dispatch.createAndDispatchNotification({
+      input: input({ type: 'security.alert' }),
+    });
 
     expect(repository.create).toHaveBeenCalledTimes(2);
     expect(repository.create).toHaveBeenCalledWith(
       expect.objectContaining({
         user_id: 1,
         organization_id: 7,
-        type: 'automation.stopped',
+        type: 'security.alert',
         data: { channels: ['in_app', 'email'], locale: 'en', dedupe_key: 'aut_once:stop-1' },
       }),
     );
@@ -128,20 +131,32 @@ describe('NotificationDispatch — the check before send (UN11, AC-14.7)', () =>
     expect(result.inAppUserPublicIds).toEqual(['usr_one', 'usr_two']);
   });
 
-  it('in-app off + email on: one email with the caller’s dedupe key, no inbox row', async () => {
+  it.each(NOTIFICATION_KINDS.flatMap((definition) => [...definition.types]))(
+    'the app kinds are email only: %s writes no inbox row, only the email (NT1)',
+    async (type) => {
+      const { dispatch, repository } = setup();
+      const result = await dispatch.createAndDispatchNotification({ input: input({ type }) });
+
+      expect(repository.create).not.toHaveBeenCalled();
+      expect(recordOutboxEmailMock).toHaveBeenCalledTimes(2);
+      expect(result).toMatchObject({ inAppUserIds: [], emailOnlyUserIds: [1, 2] });
+    },
+  );
+
+  it('a stored in-app row on still writes no inbox row: one email with the caller’s dedupe key (NT1)', async () => {
     const { dispatch, repository } = setup({
       choices: [
         {
           user_id: 1,
           notification_type: 'automation.stopped',
           channel: 'IN_APP',
-          is_enabled: false,
+          is_enabled: true,
         },
         {
           user_id: 1,
           notification_type: 'instagram.reconnect_required',
           channel: 'IN_APP',
-          is_enabled: false,
+          is_enabled: true,
         },
       ],
       recipients: [{ id: 1, publicId: 'usr_one', email: 'one@example.com' }],
@@ -187,21 +202,48 @@ describe('NotificationDispatch — the check before send (UN11, AC-14.7)', () =>
     expect(result.skippedCount).toBe(1);
   });
 
-  it('a kind’s default applies: contact details are in-app only unless chosen', async () => {
+  it('a kind’s default applies: contact details go by email unless switched off (NT4)', async () => {
     const { dispatch, repository } = setup();
     await dispatch.createAndDispatchNotification({
       input: input({ type: 'contact.details_left' }),
     });
-    expect(repository.create).toHaveBeenCalledWith(
-      expect.objectContaining({ data: expect.objectContaining({ channels: ['in_app'] }) }),
-    );
+    expect(repository.create).not.toHaveBeenCalled();
+    expect(recordOutboxEmailMock).toHaveBeenCalledTimes(2);
+  });
+
+  it('a person who switched the inbox email off keeps it off (stored row wins)', async () => {
+    const { dispatch, repository } = setup({
+      choices: [
+        {
+          user_id: 1,
+          notification_type: 'instagram.conversation_new_message',
+          channel: 'EMAIL',
+          is_enabled: false,
+        },
+      ],
+      recipients: [{ id: 1, publicId: 'usr_one', email: 'one@example.com' }],
+    });
+    const result = await dispatch.createAndDispatchNotification({
+      input: input({ recipientUserIds: [1], type: 'instagram.conversation_new_message' }),
+    });
+    expect(repository.create).not.toHaveBeenCalled();
+    expect(recordOutboxEmailMock).not.toHaveBeenCalled();
+    expect(result.skippedCount).toBe(1);
   });
 
   it('the organization’s mute wins over a person’s choice', async () => {
     const { dispatch, repository } = setup({ mutedChannels: ['IN_APP'] });
-    await dispatch.createAndDispatchNotification({ input: input() });
+    await dispatch.createAndDispatchNotification({ input: input({ type: 'security.alert' }) });
     expect(repository.create).not.toHaveBeenCalled();
     expect(recordOutboxEmailMock).toHaveBeenCalledTimes(2);
+  });
+
+  it('a muted email sends nothing for an email-only kind', async () => {
+    const { dispatch, repository } = setup({ mutedChannels: ['EMAIL'] });
+    const result = await dispatch.createAndDispatchNotification({ input: input() });
+    expect(repository.create).not.toHaveBeenCalled();
+    expect(recordOutboxEmailMock).not.toHaveBeenCalled();
+    expect(result.skippedCount).toBe(2);
   });
 
   it('billing email is locked on: sent whatever a stored row says', async () => {
@@ -237,7 +279,9 @@ describe('NotificationDispatch — the check before send (UN11, AC-14.7)', () =>
 
   it('the emitter’s offered channels stay an upper bound (an in-app-only notice sends no email)', async () => {
     const { dispatch, repository } = setup();
-    await dispatch.createAndDispatchNotification({ input: input({ channels: ['in_app'] }) });
+    await dispatch.createAndDispatchNotification({
+      input: input({ type: 'security.alert', channels: ['in_app'] }),
+    });
     expect(repository.create).toHaveBeenCalledWith(
       expect.objectContaining({ data: expect.objectContaining({ channels: ['in_app'] }) }),
     );
@@ -245,11 +289,15 @@ describe('NotificationDispatch — the check before send (UN11, AC-14.7)', () =>
 
   it('one unresolved recipient is skipped and counted; all failing rethrows', async () => {
     const { dispatch } = setup({ recipients: [{ id: 1, publicId: 'usr_one', email: null }] });
-    const result = await dispatch.createAndDispatchNotification({ input: input() });
+    const result = await dispatch.createAndDispatchNotification({
+      input: input({ type: 'security.alert' }),
+    });
     expect(result).toMatchObject({ inAppUserIds: [1], failedCount: 1 });
 
     await expect(
-      dispatch.createAndDispatchNotification({ input: input({ recipientUserIds: [2] }) }),
+      dispatch.createAndDispatchNotification({
+        input: input({ type: 'security.alert', recipientUserIds: [2] }),
+      }),
     ).rejects.toMatchObject({ statusCode: 404 });
   });
 

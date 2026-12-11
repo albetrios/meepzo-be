@@ -6,6 +6,7 @@ import { createTestSubscription } from '@/domains/billing/__tests__/factories/su
 import { seedAllPermissions } from '@/domains/tenancy/__tests__/factories/permission.factory.js';
 import { createTestPlan } from '@/tests/factories/plan.factory.js';
 import { operatorQuery } from '@/tests/helpers/operator-database.js';
+import { readNotificationEmails } from '@/tests/helpers/notification-email.helper.js';
 import { createTestApp } from '@/tests/helpers/test-app.js';
 import { cleanupDatabase } from '@/tests/helpers/test-database.js';
 import {
@@ -68,10 +69,21 @@ describe('Instagram sending notices (R53)', () => {
     });
   }
 
+  /**
+   * The notices of a type, one per person — email only since feat-notifications-links-tags-and-inbox
+   * NT1, so read from the outbox. The facts the inbox row's `data` held come from the emitter key:
+   * `month-limit:<month start>:<line>` and `owner-problem:<cha_…>:<problem>:<due ms>`.
+   */
   async function inboxOf(type: string) {
-    return operatorQuery<{ user_id: number; data: Record<string, unknown> }[]>`
-      SELECT user_id::int AS user_id, data FROM notify.notifications
-      WHERE organization_id = ${team.organization.id} AND type = ${type} ORDER BY id`;
+    return (await readNotificationEmails({ type })).map((email) => {
+      const parts = email.dedupeKey.split(':');
+      return {
+        user_id: email.userId,
+        percent: Number(parts.at(-2)),
+        problem: parts.at(-3),
+        channel_account_id: parts.at(-4),
+      };
+    });
   }
 
   const editorIds = () => [team.owner.id, team.editor.id];
@@ -97,10 +109,8 @@ describe('Instagram sending notices (R53)', () => {
     const firstRows = await inboxOf('billing.usage_threshold');
     expect(firstRows.map((row) => row.user_id)).toEqual(expect.arrayContaining(editorIds()));
     expect(firstRows.map((row) => row.user_id)).not.toContain(team.viewer.id);
-    expect(firstRows[0]!.data).toMatchObject({ percent: 80 });
-    // Email on by default: each inbox row carries its email (the notification worker sends it,
-    // keyed by the row — one email per person).
-    expect(firstRows.every((row) => (row.data.channels as string[]).includes('email'))).toBe(true);
+    // Email on by default and the only channel: one email per person, keyed by the line.
+    expect(firstRows.every((row) => row.percent === 80)).toBe(true);
 
     // Crossing again the same month: nothing more.
     await setMonthCount({ organizationId: team.organization.id, count: 850 });
@@ -115,7 +125,7 @@ describe('Instagram sending notices (R53)', () => {
     ]);
     const allRows = await inboxOf('billing.usage_threshold');
     expect(allRows).toHaveLength(2 * firstRows.length);
-    expect(allRows.filter((row) => row.data.percent === 100)).toHaveLength(firstRows.length);
+    expect(allRows.filter((row) => row.percent === 100)).toHaveLength(firstRows.length);
     // The every-minute backup check finds the organization counted lately and tells nothing new.
     const checked = await runMessageMonthNoticeCheckJob({ monthNotice: service });
     expect(checked).toMatchObject({ checkedCount: 1, notifiedCount: 0, failedCount: 0 });
@@ -149,11 +159,10 @@ describe('Instagram sending notices (R53)', () => {
 
     await runInstagramOwnerProblemEmailJob({ now });
     const rows = await inboxOf('automation.stopped');
-    expect(rows.every((row) => row.data.problem === 'blocked')).toBe(true);
+    expect(rows.every((row) => row.problem === 'blocked')).toBe(true);
     expect(rows.map((row) => row.user_id)).toEqual(expect.arrayContaining(editorIds()));
     expect(rows.map((row) => row.user_id)).not.toContain(team.viewer.id);
     const told = rows.length;
-    expect(rows.every((row) => (row.data.channels as string[]).includes('email'))).toBe(true);
 
     // The next minute: nothing again for the block; a second block within 6 hours adds nothing.
     await operatorQuery`
@@ -165,8 +174,8 @@ describe('Instagram sending notices (R53)', () => {
     // 31 minutes on, the too-fast stop has lasted an hour: told as a long stop.
     await runInstagramOwnerProblemEmailJob({ now: new Date(now.getTime() + 31 * MINUTE) });
     const later = await inboxOf('automation.stopped');
-    expect(later.filter((row) => row.data.problem === 'long_stop')).toHaveLength(told);
-    expect(later.filter((row) => row.data.channel_account_id === short.public_id)).toHaveLength(0);
+    expect(later.filter((row) => row.problem === 'long_stop')).toHaveLength(told);
+    expect(later.filter((row) => row.channel_account_id === short.public_id)).toHaveLength(0);
   });
 
   it('the weekly summary and the grouped note read the app through its services (UN1)', async () => {

@@ -4,7 +4,10 @@ import {
   getBullMQProducerConnectionOptions,
 } from '@/infrastructure/queue/connection.js';
 import { DEFAULT_JOB_RETENTION_COUNT } from '@/infrastructure/queue/queue.constants.js';
-import { insertMailOutbox } from '@/infrastructure/mail/mail-outbox.repository.js';
+import {
+  existsMailOutboxWithDedupeKeys,
+  insertMailOutbox,
+} from '@/infrastructure/mail/mail-outbox.repository.js';
 import { captureTraceContextForPropagation } from '@/infrastructure/observability/tracing/trace-context.util.js';
 import { FIFTEEN_SECONDS_MS, SEVEN_DAYS_SECONDS } from '@/shared/constants/ttl.constants.js';
 import { parseBullMQJobData } from '@/shared/utils/validation/bullmq-job-validation.util.js';
@@ -145,6 +148,19 @@ export async function enqueueMailOutboxJob({
  */
 export async function recordOutboxEmail(data: MailEnqueueInput): Promise<string> {
   return insertMailOutbox(data);
+}
+
+/**
+ * Whether an outbox email with any of these dedupe keys is already recorded — the pair of
+ * {@link recordOutboxEmail}'s `dedupeKey` (feat-notifications-links-tags-and-inbox NT6).
+ *
+ * @remarks
+ * Reads in the active unit of work when present; the notification once-check uses it to stop a
+ * re-run of an email-only notification before any work. The unique key still keeps one row if two
+ * producers race past it.
+ */
+export async function hasRecordedOutboxEmail(dedupeKeys: readonly string[]): Promise<boolean> {
+  return existsMailOutboxWithDedupeKeys(dedupeKeys);
 }
 
 /**

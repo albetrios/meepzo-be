@@ -48,8 +48,8 @@ Proposals — kickoff confirms each route when it builds it; the built truth is 
 
 | # | Change | Method | Path | Access | Operation | Source |
 | --- | --- | --- | --- | --- | --- | --- |
-| RC-12 | CHANGED | GET | `/api/v1/users/me/notification-preferences` | signed in | app kinds: new email defaults; IN_APP / WEB_PUSH read `false`, `is_offered` added | `BRIEF.md:39`, `:94` |
-| RC-13 | CHANGED | PUT | `/api/v1/users/me/notification-preferences` | signed in | app kinds: turning IN_APP / WEB_PUSH on is refused (422 `notification_channel_not_offered`) | `BRIEF.md:94` |
+| RC-12 | CHANGED | GET | `/api/v1/users/me/notification-preferences` | signed in | app kinds: new email defaults; IN_APP / WEB_PUSH read `false`, `is_offered` added | `BRIEF.md:39`, `:94` | `GET /users/me/notification-preferences` — `is_offered` per kind × channel; [AS-BUILT R9](../AS-BUILT.md) |
+| RC-13 | CHANGED | PUT | `/api/v1/users/me/notification-preferences` | signed in | app kinds: turning IN_APP / WEB_PUSH on is refused (422 `notification_channel_not_offered`) | `BRIEF.md:94` | `PUT /users/me/notification-preferences` — 422 `notification_channel_not_offered`; [AS-BUILT R9](../AS-BUILT.md) |
 
 ## Before → after
 

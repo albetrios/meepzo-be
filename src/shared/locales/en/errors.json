@@ -272,6 +272,7 @@
   "defaultOrganizationUnavailable": "Choose an organization you're an active member of as your sign-in organization",
   "teamOrganizationRequired": "Choose a team organization as your sign-in organization",
   "notificationPreferenceLocked": "Security and billing emails are always sent and can't be turned off",
+  "notificationChannelNotOffered": "These notifications are sent by email only; this channel can't be turned on",
   "planNotAvailableForBillingCycle": "This plan is not available for your subscription's billing cycle",
   "paymentProviderUnavailable": "The payment provider is temporarily unavailable. Please try again.",
   "paymentDeclined": "The payment method was declined. Use another payment method and try again.",

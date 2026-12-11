@@ -86,6 +86,7 @@ describe('UserNotificationPreferencesService', () => {
       is_enabled: true,
       is_default: false,
       is_locked: false,
+      is_offered: true,
     });
   });
 
@@ -136,7 +137,7 @@ describe('UserNotificationPreferencesService', () => {
     expect(preferencesRepository.upsertMany).not.toHaveBeenCalled();
   });
 
-  it('put accepts billing email on as a no-op (it is always on) and billing in-app off', async () => {
+  it('put accepts billing email on as a no-op (it is always on) and billing in-app off as a no-op (not offered — NT2)', async () => {
     await service.put({
       scope: asUserScope('user_public'),
       body: {
@@ -147,8 +148,42 @@ describe('UserNotificationPreferencesService', () => {
       },
     });
     const rows = vi.mocked(preferencesRepository.upsertMany).mock.calls[0]?.[1] ?? [];
-    expect(rows).toHaveLength(5);
-    expect(rows.every((row) => row.channel === 'IN_APP' && !row.is_enabled)).toBe(true);
+    expect(rows).toEqual([]);
+  });
+
+  it.each(['IN_APP', 'WEB_PUSH'] as const)(
+    'put refuses %s on for an email-only kind with 422 notification_channel_not_offered and writes nothing (NT2)',
+    async (channel) => {
+      const attempt = service.put({
+        scope: asUserScope('user_public'),
+        body: {
+          kinds: [
+            { kind: 'weekly_summary', channel: 'EMAIL', is_enabled: false },
+            { kind: 'instagram_conversation_new_message', channel, is_enabled: true },
+          ],
+        },
+      });
+      await expect(attempt).rejects.toBeInstanceOf(UnprocessableEntityError);
+      await expect(attempt).rejects.toMatchObject({ reason: 'notification_channel_not_offered' });
+      expect(preferencesRepository.upsertMany).not.toHaveBeenCalled();
+    },
+  );
+
+  it('put accepts a not-offered channel set off and writes only the offered items (NT2)', async () => {
+    await service.put({
+      scope: asUserScope('user_public'),
+      body: {
+        kinds: [
+          { kind: 'contact_details_left', channel: 'IN_APP', is_enabled: false },
+          { kind: 'contact_details_left', channel: 'EMAIL', is_enabled: false },
+        ],
+      },
+    });
+    expect(preferencesRepository.upsertMany).toHaveBeenCalledWith(
+      user.id,
+      [{ notification_type: 'contact.details_left', channel: 'EMAIL', is_enabled: false }],
+      user.id,
+    );
   });
 
   it('put refuses the old per-type body before the repository is reached', async () => {

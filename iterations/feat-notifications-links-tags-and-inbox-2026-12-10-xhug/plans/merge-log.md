@@ -5,3 +5,4 @@ Every lane merge into the iteration branch (be-kickoff-iteration › Parallel la
 | Date | Lane → lane A | Row | Conflicts (file · sides · resolution) | Risk | Re-run on lane A |
 | --- | --- | --- | --- | --- | --- |
 | 2026-12-11 | lane B (`feat/a4-lane-inbox`, uncommitted diff) → `feat/notifications-links-tags-and-inbox` | R6 | none — 5 changed files applied with `git apply`, 2 new migrations and the notes copied | low: schema-only, nullable columns, no back-fill | R6 narrow set (AS-BUILT › Verification — R6) |
+| 2026-12-11 | lane C (`feat/a4-lane-notify`, uncommitted diff) → `feat/notifications-links-tags-and-inbox` | R9 | none — `git apply --3way`; `src/shared/locales/en/errors.json` and `es/errors.json` (R5 added contact-tag keys on lane A, lane C added `notificationChannelNotOffered`) merged clean, both key sets checked present | medium: the nine kinds stop writing in-app rows — every suite that read them re-run | R9 set (AS-BUILT › Verification — R9) |

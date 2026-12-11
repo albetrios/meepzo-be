@@ -45,13 +45,6 @@ export interface ChannelConnectStartOutput {
   state_expires_at: string;
 }
 
-/** The plan's room for channel accounts (1.6 `plan_room`). */
-export interface ChannelAccountPlanRoomOutput {
-  accounts_max: number;
-  accounts_used: number;
-  accounts_free: number;
-}
-
 /** One assigned account of the callback's answer (1.6). */
 export interface ChannelConnectAccountOutput {
   channel: ChannelConnectionChannel;
@@ -88,7 +81,6 @@ export interface ChannelConnectResultOutput {
   reconnected_account_ids: string[];
   /** Accounts of this connection the login no longer shares, marked not shared now (CN5). */
   marked_not_shared_account_ids: string[];
-  plan_room: ChannelAccountPlanRoomOutput;
 }
 
 /**
@@ -101,10 +93,10 @@ export interface ChannelSharedAssetOutput extends Omit<ChannelConnectAccountOutp
   state: ChannelConnectAccountOutput['state'] | 'not_shared_any_more';
 }
 
-/** Route 151's answer: the shared assets, whether Meta's list was read whole, the plan room. */
+/** Route 151's answer: the shared assets and whether Meta's list was read whole. */
 export interface ChannelSharedAssetListOutput {
   data: ChannelSharedAssetOutput[];
-  meta: { is_complete: boolean; plan_room: ChannelAccountPlanRoomOutput };
+  meta: { is_complete: boolean };
 }
 
 /** Route 152's answer (feat-meta-connect-flow CN8): whether this caller can connect now, and how. */
@@ -116,7 +108,6 @@ export interface ChannelConnectOptionsOutput {
   is_page_login_offered: boolean;
   /** The caller holds `channel-account:manage` (can start, finish, pick, reconnect). */
   can_manage: boolean;
-  plan_room: ChannelAccountPlanRoomOutput;
 }
 
 /** One pick's result in route 3's answer (1.6). */
@@ -131,7 +122,6 @@ export interface ChannelAccountPickItemOutput {
 export interface ChannelAccountPickResultOutput {
   channel_connection_id: string;
   results: ChannelAccountPickItemOutput[];
-  plan_room: ChannelAccountPlanRoomOutput;
 }
 
 /** One ad account of route 41's answer — the Meta ad account object (1.6). */
@@ -218,8 +208,6 @@ export interface ChannelConnectionAccountPort {
   findAccountsByProviderIds(
     options: ChannelConnectionAccountScope & { providerAccountIds: readonly string[] },
   ): Promise<ChannelConnectionAccount[]>;
-  /** How many not-revoked accounts the organization has (the plan's count, MC7). */
-  countLiveAccounts(options: ChannelConnectionAccountScope): Promise<number>;
   /** The organization holding a not-revoked account of this provider id, or `null` (any organization). */
   resolveLiveOrganizationPublicIdForProviderAccount(
     providerAccountId: string,
@@ -330,7 +318,7 @@ export interface ChannelConnectionLanePort {
 /**
  * The trial step of a pick during a trial (routes-final § 1 MC7, sub-domain 8 BL14, BL18) — the
  * port of billing's trial service, built with `billing.trial_accounts` at ROUTE row R24. Until then
- * the app container passes none and a trial pick is checked only against the plan's limit.
+ * the app container passes none and a trial pick is not checked.
  */
 export interface ChannelConnectionTrialPort {
   /** `409 trial_used_by_account` when one of these provider ids already had a trial anywhere. */

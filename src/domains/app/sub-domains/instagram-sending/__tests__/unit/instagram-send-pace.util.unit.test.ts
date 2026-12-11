@@ -100,7 +100,7 @@ describe('instagram send pace', () => {
     expect(offset).toBeLessThan(box);
   });
 
-  it('never picks the last reply line again, and only the first without PRO (AC-17.7, D57)', () => {
+  it('never picks the last reply line again, and only the first without `multiple_public_reply_lines` (AC-17.7, D57, change-flowdm-no-limits IS10)', () => {
     const random = seededRandom(3);
     for (let draw = 0; draw < 200; draw += 1) {
       expect(

@@ -13,12 +13,7 @@ import {
   assertTeamOrganization,
   assertTeamOrganizationForRead,
 } from '@/domains/tenancy/sub-domains/organization/organization-capability.js';
-import {
-  type AppErrorFields,
-  ConflictError,
-  NotFoundError,
-  fieldValidationError,
-} from '@/shared/errors/index.js';
+import { ConflictError, NotFoundError, fieldValidationError } from '@/shared/errors/index.js';
 import { assertRecordNotChangedSince } from '@/shared/utils/validation/record-fields.util.js';
 import { logger } from '@/shared/utils/infrastructure/logger.util.js';
 import { getPostgresConstraintName } from '@/shared/utils/infrastructure/postgres-error.util.js';
@@ -88,7 +83,6 @@ import type {
   AutomationLinkNextPostInput,
   AutomationListInput,
   AutomationMessageFilePort,
-  AutomationMonthLimitPort,
   AutomationStoredPostPort,
   AutomationOpenRunCancelStep,
   AutomationOutput,
@@ -132,13 +126,10 @@ export type AutomationChannelAccountPort = Pick<
  * The optional seams of later rows; each absent one skips its side effect.
  *
  * @remarks
- * Notes: the app container wires the month count (R18), the usable-file read (R12) and the open
- * past-comments read (R15); the starter-question sync joins at R40, the channels' sending ports at
- * R19–R20.
+ * Notes: the app container wires the usable-file read (R12) and the open past-comments read (R15);
+ * the starter-question sync joins at R40, the channels' sending ports at R19–R20.
  */
 export interface AutomationServicePorts {
-  /** Go-live check 4 — sub-domain 6's month count (`MessageMonthCountService`, R18). */
-  monthLimit?: AutomationMonthLimitPort | undefined;
   /** Go-live check 15's files — the upload domain's usable-file read (R12). */
   messageFiles?: AutomationMessageFilePort | undefined;
   /** The starter-question sync after commit (IA6, R40). */
@@ -287,7 +278,6 @@ function featureProblem({
 function automationNotReadyError(problems: readonly AutomationProblem[]): ConflictError {
   return new ConflictError('errors:automationNotReady', { count: problems.length })
     .withReason('automation_not_ready')
-    .withFields(monthLimitRefusalFields(problems))
     .withErrorItems(
       problems.map((item) => ({
         field: item.field,
@@ -320,16 +310,6 @@ function listAddedFeatureParts({
     },
     isTriggerTypeChanged: before.triggerType !== after.triggerType,
   };
-}
-
-/**
- * The go-live refusal's top-level fields (change-instagram-ux-polish ML3): `resets_on` when the
- * list names `month_limit_reached` — the same date its message names — else none.
- */
-function monthLimitRefusalFields(problems: readonly AutomationProblem[]): AppErrorFields {
-  const resetsOn = problems.find((item) => item.reason === 'month_limit_reached')?.messageParams
-    ?.resets_on;
-  return typeof resetsOn === 'string' ? { resets_on: resetsOn } : {};
 }
 
 /** Whether the reply step changed — its box starts again (AU12). */
@@ -376,7 +356,7 @@ function keywordSharedMessageKey({
  *   `live`; a repeat of either is a no-op.
  * - **Two levels (AU9, AUQ2):** a draft saves anything of the right shape; a save of a live or paused
  *   one also passes the content checks (`400`, one item per problem), and may not turn a PRO part on
- *   (`403 plan_lacks_feature`); go-live adds the account, month, feature (1B's one check — AU34),
+ *   (`403 plan_lacks_feature`); go-live adds the account, feature (1B's one check — AU34),
  *   file, starter-total, ref-code and catch-all checks. Warnings (a shared keyword, a private account
  *   on a comment kind) never refuse.
  * - **Lock order (4.A.10):** go-live and an edit lock the account row first (the account checks —
@@ -807,17 +787,15 @@ export class AutomationService {
    *    its account locked `FOR UPDATE` (4.A.10), then the automation locked `FOR UPDATE`. Already
    *    `live` → no change.
    * 2. Every check, all run, answered together as `409 automation_not_ready` with `errors[]`: the
-   *    account `connected` and its connection not `error` / `revoked`; the month limit (sub-domain 6 —
-   *    its item names the day the count starts again, and the body carries it as `resets_on`);
-   *    the content checks; every part through 1B's one feature check (`channel_lacks_feature`,
+   *    account `connected` and its connection not `error` / `revoked`; the content checks; every part through 1B's one feature check (`channel_lacks_feature`,
    *    `permission_not_granted`, `plan_lacks_feature`, `feature_not_offered`); the starter questions'
    *    account total ≤ 4, none repeated; the `ref_code` free; one live `first_message` and
    *    `default_reply` per account; each file usable (R12's read).
    * 3. `live`; a `next` one waits from now (AU20). Warnings: a shared keyword; a private account on
    *    a comment kind.
    * 4. After commit: a starter-question one enqueues the sync. The plan-ended `403` is the route's
-   *    preHandler (AU4 (1)) — the one plan guard, whose snapshot (`entitlement`) the month check,
-   *    the feature check and the answer read, so go-live reads the plan no second time
+   *    preHandler (AU4 (1)) — the one plan guard, whose snapshot (`entitlement`) the feature check
+   *    and the answer read, so go-live reads the plan no second time
    *    (change-plan-gates RG5, P24); a direct call without one resolves once.
    *
    * Failure modes: as above; `404 automation_not_found`. Side effects: the row; the sync.
@@ -1559,7 +1537,7 @@ export class AutomationService {
     stored: AutomationWithAccountRow;
     fields: AutomationWritableFields;
     account: AutomationChannelAccount;
-    /** Go-live's one snapshot (P24): the month check and the feature check read it. */
+    /** Go-live's one snapshot (P24): the feature check reads it. */
     entitlement: EntitlementSnapshot;
   }): Promise<AutomationProblem[]> {
     const problems: AutomationProblem[] = [];
@@ -1573,22 +1551,6 @@ export class AutomationService {
         reason: 'account_not_connected',
         messageKey: 'errors:automationProblems.account_not_connected',
       });
-    }
-    if (this.ports.monthLimit !== undefined) {
-      const reached = await this.ports.monthLimit.readMonthLimitReached({
-        scope,
-        organizationId,
-        entitlement,
-      });
-      if (reached !== null) {
-        // change-instagram-ux-polish ML3: the message names the day the count starts again.
-        problems.push({
-          field: 'channel_account_id',
-          reason: 'month_limit_reached',
-          messageKey: 'errors:automationProblems.month_limit_reached',
-          messageParams: { resets_on: reached.resetsOn },
-        });
-      }
     }
     problems.push(...listAutomationContentProblems(fields));
     const featureProblems = await this.channelAccountPort.listChannelAccountAutomationProblems({
@@ -1638,7 +1600,7 @@ export class AutomationService {
    * locked before the automation, so a concurrent save or go-live waits.
    * Failure modes: none of its own; the caller throws `409 automation_not_ready`.
    * Side effects: none.
-   * Notes: the account-connected, month-limit, ref-code and file checks are go-live's alone — a
+   * Notes: the account-connected, ref-code and file checks are go-live's alone — a
    * paused one's resume is go-live (P-D6).
    */
   private async listLiveSaveAccountProblems({

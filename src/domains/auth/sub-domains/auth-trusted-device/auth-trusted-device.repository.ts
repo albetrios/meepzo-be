@@ -12,6 +12,7 @@ import {
 import type { PostgresDatabaseHandle } from '@/infrastructure/database/utils/database-handle.types.js';
 import { generatePublicId } from '@/shared/utils/identity/public-id.util.js';
 import { runInsertWithPublicIdentifierRetry } from '@/shared/utils/infrastructure/postgres-error.util.js';
+import { TRUSTED_DEVICES_MAX } from './auth-trusted-device.constants.js';
 import { trusted_devices } from './auth-trusted-device.schema.js';
 
 /** The clean-up's condition: expired, or revoked, before `cutoff` (WC-64). */
@@ -109,6 +110,36 @@ export class TrustedDeviceRepository {
       .set({ last_used_at: sql`now()` })
       .where(and(liveForUser(options.userId), eq(trusted_devices.token_hash, options.tokenHash)))
       .returning();
+    return rows[0] ?? null;
+  }
+
+  /**
+   * The person's live rows (not revoked, not expired), newest first (`created_at DESC, id DESC`),
+   * at most {@link TRUSTED_DEVICES_MAX} — `GET /auth/me/trusted-devices` (change-sign-in TD2).
+   */
+  async listLiveForUser(options: { userId: number }): Promise<TrustedDeviceRow[]> {
+    return getRequestDatabase()
+      .select()
+      .from(trusted_devices)
+      .where(liveForUser(options.userId))
+      .orderBy(sql`${trusted_devices.created_at} DESC`, sql`${trusted_devices.id} DESC`)
+      .limit(TRUSTED_DEVICES_MAX);
+  }
+
+  /**
+   * Revokes one live row of the person by its public id and returns its public id and hash; `null`
+   * when no live row of this person carries that id (another person's, unknown, revoked or
+   * expired) — `DELETE /auth/me/trusted-devices/{trusted_device_id}` (change-sign-in TD4).
+   */
+  async revokeOneByPublicId(options: {
+    userId: number;
+    publicId: string;
+  }): Promise<{ public_id: string; token_hash: string } | null> {
+    const rows = await getRequestDatabase()
+      .update(trusted_devices)
+      .set({ revoked_at: sql`now()` })
+      .where(and(liveForUser(options.userId), eq(trusted_devices.public_id, options.publicId)))
+      .returning({ public_id: trusted_devices.public_id, token_hash: trusted_devices.token_hash });
     return rows[0] ?? null;
   }
 

@@ -2,10 +2,6 @@ import { parseWithSchema } from '@/shared/utils/validation/parse-with-schema.uti
 import { ValidationError } from '@/shared/errors/index.js';
 import { validatePublicIdParam } from '@/shared/utils/identity/public-id-param.util.js';
 import type {
-  LoginInput,
-  ForgotPasswordInput,
-  ResetPasswordInput,
-  ChangePasswordInput,
   EmailSendCodeInput,
   EmailLoginInput,
   MfaVerifyInput,
@@ -13,16 +9,15 @@ import type {
   StepUpVerifyInput,
   MfaEnrollInput,
   MfaEnrollConfirmInput,
+  MfaRecoveryCodesRegenerateInput,
   MfaLoginVerifyInput,
   OauthCallbackQueryInput,
   EmailConfirmInput,
+  EmailChangeRequestInput,
+  EmailChangeConfirmInput,
   RequestEmailConfirmationInput,
 } from './auth.dto.js';
 import {
-  LoginDto,
-  ForgotPasswordDto,
-  ResetPasswordDto,
-  ChangePasswordDto,
   EmailSendCodeDto,
   EmailLoginDto,
   MfaVerifyDto,
@@ -30,31 +25,14 @@ import {
   StepUpVerifyDto,
   MfaEnrollDto,
   MfaEnrollConfirmDto,
+  MfaRecoveryCodesRegenerateDto,
   MfaLoginVerifyDto,
   OauthCallbackQueryDto,
   EmailConfirmDto,
+  EmailChangeRequestDto,
+  EmailChangeConfirmDto,
   RequestEmailConfirmationDto,
 } from './auth.dto.js';
-
-/** PASSWORD-ROUTES-DISABLED — validates the `POST /api/v1/auth/login` request body against {@link LoginDto}; throws {@link ValidationError} with field errors on failure. */
-export function validateLogin(body: unknown): LoginInput {
-  return parseWithSchema({ schema: LoginDto, data: body });
-}
-
-/** PASSWORD-ROUTES-DISABLED — validates the `POST /api/v1/auth/password/forgot` request body against {@link ForgotPasswordDto}. */
-export function validateForgotPassword(body: unknown): ForgotPasswordInput {
-  return parseWithSchema({ schema: ForgotPasswordDto, data: body });
-}
-
-/** PASSWORD-ROUTES-DISABLED — validates the `POST /api/v1/auth/password/reset` request body against {@link ResetPasswordDto}. */
-export function validateResetPassword(body: unknown): ResetPasswordInput {
-  return parseWithSchema({ schema: ResetPasswordDto, data: body });
-}
-
-/** PASSWORD-ROUTES-DISABLED — validates the authenticated `POST /api/v1/auth/password/change` request body against {@link ChangePasswordDto}. */
-export function validateChangePassword(body: unknown): ChangePasswordInput {
-  return parseWithSchema({ schema: ChangePasswordDto, data: body });
-}
 
 /** Validates the `POST /api/v1/auth/email/send-code` request body against {@link EmailSendCodeDto}. */
 export function validateEmailSendCode(body: unknown): EmailSendCodeInput {
@@ -64,6 +42,16 @@ export function validateEmailSendCode(body: unknown): EmailSendCodeInput {
 /** Validates the `POST /api/v1/auth/email/confirm` request body against {@link EmailConfirmDto}. */
 export function validateEmailConfirm(body: unknown): EmailConfirmInput {
   return parseWithSchema({ schema: EmailConfirmDto, data: body });
+}
+
+/** Validates the `POST /api/v1/auth/me/email-change` request body against {@link EmailChangeRequestDto} (change-sign-in route 13). */
+export function validateEmailChangeRequest(body: unknown): EmailChangeRequestInput {
+  return parseWithSchema({ schema: EmailChangeRequestDto, data: body });
+}
+
+/** Validates the `POST /api/v1/auth/me/email-change/confirm` request body against {@link EmailChangeConfirmDto} (change-sign-in route 14). */
+export function validateEmailChangeConfirm(body: unknown): EmailChangeConfirmInput {
+  return parseWithSchema({ schema: EmailChangeConfirmDto, data: body });
 }
 
 /** Validates the `POST /api/v1/users/me/email-confirmation` body against {@link RequestEmailConfirmationDto}; a request without a body is an empty one. */
@@ -99,6 +87,11 @@ export function validateMfaEnroll(body: unknown): MfaEnrollInput {
 /** Validates the authenticated `POST /api/v1/auth/me/mfa/enroll/confirm` request body against {@link MfaEnrollConfirmDto}. */
 export function validateMfaEnrollConfirm(body: unknown): MfaEnrollConfirmInput {
   return parseWithSchema({ schema: MfaEnrollConfirmDto, data: body });
+}
+
+/** Validates the authenticated `POST /api/v1/auth/me/mfa/recovery-codes` body against {@link MfaRecoveryCodesRegenerateDto}; a request without a body is an empty one. */
+export function validateMfaRecoveryCodesRegenerate(body: unknown): MfaRecoveryCodesRegenerateInput {
+  return parseWithSchema({ schema: MfaRecoveryCodesRegenerateDto, data: body ?? {} });
 }
 
 /** Validates the public login-flow MFA step body against {@link MfaLoginVerifyDto} (one of `totp_code` / `recovery_code` required). */

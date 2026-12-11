@@ -122,6 +122,19 @@ export const StripeInvoiceListResponseContractSchema = z.object({
 });
 
 /**
+ * Zod contract for Stripe's `POST /v1/invoices/create_preview` answer — the change preview's read
+ * (change-billing-and-team SB3): the amount due at once, in the invoice currency's minor unit.
+ * `.loose()` so a new upstream field never fails the parse.
+ */
+export const StripeInvoicePreviewResponseContractSchema = z
+  .object({
+    object: z.literal('invoice'),
+    amount_due: z.number().int(),
+    currency: z.string().min(1),
+  })
+  .loose();
+
+/**
  * Zod contract for `GET /v1/payment_methods?type=card` — the card fields the serializer
  * surfaces (`brand`, `last4`, `exp_month`, `exp_year`).
  */

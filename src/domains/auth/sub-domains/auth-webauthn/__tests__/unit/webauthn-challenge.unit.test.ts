@@ -281,4 +281,77 @@ describe('webauthn-challenge', () => {
     expect(fulfilled).toHaveLength(1);
     expect(rejected).toHaveLength(1);
   });
+
+  // change-sign-in PK7: the passkey re-sign-in challenge binds the session that asked for it.
+  it('createWebauthnChallenge stores the session for a step_up challenge', async () => {
+    await createWebauthnChallenge({
+      redis,
+      kind: 'step_up',
+      userPublicId: 'user_public_abc',
+      challenge: 'c1',
+      sessionPublicId: 'session_public_abc',
+    });
+    expect(redis.set).toHaveBeenCalledWith(
+      expect.stringContaining(WEBAUTHN_CHALLENGE_KEY_PREFIX),
+      JSON.stringify({
+        kind: 'step_up',
+        user_public_id: 'user_public_abc',
+        challenge: 'c1',
+        session_public_id: 'session_public_abc',
+      }),
+      'EX',
+      WEBAUTHN_CHALLENGE_TTL_SECONDS,
+    );
+  });
+
+  it.each([
+    ['without', undefined],
+    ['with a blank', '  '],
+    ['with a numeric', 42],
+  ])('rejects a step_up payload %s session_public_id', async (_label, sessionPublicId) => {
+    vi.mocked(redis.getdel).mockResolvedValueOnce(
+      JSON.stringify({
+        kind: 'step_up',
+        user_public_id: 'user_public_abc',
+        challenge: 'c1',
+        ...(sessionPublicId === undefined ? {} : { session_public_id: sessionPublicId }),
+      }),
+    );
+    await expect(
+      consumeWebauthnChallenge({ redis, challengeToken: 'step-up-token', expectedKind: 'step_up' }),
+    ).rejects.toMatchObject({ messageKey: 'errors:webauthnInvalidChallenge' });
+  });
+
+  it('consumes a step_up challenge with its session', async () => {
+    const payload = {
+      kind: 'step_up',
+      user_public_id: 'user_public_abc',
+      challenge: 'c1',
+      session_public_id: 'session_public_abc',
+    };
+    vi.mocked(redis.getdel).mockResolvedValueOnce(JSON.stringify(payload));
+    await expect(
+      consumeWebauthnChallenge({ redis, challengeToken: 'step-up-token', expectedKind: 'step_up' }),
+    ).resolves.toEqual(payload);
+  });
+
+  // A sign-in challenge never re-signs in, and a re-sign-in challenge never signs in (or enrolls).
+  it.each([
+    ['step_up', 'authentication'],
+    ['step_up', 'registration'],
+    ['authentication', 'step_up'],
+    ['registration', 'step_up'],
+  ] as const)('a %s challenge is refused by the %s consume', async (storedKind, expectedKind) => {
+    vi.mocked(redis.getdel).mockResolvedValueOnce(
+      JSON.stringify({
+        kind: storedKind,
+        user_public_id: 'user_public_abc',
+        challenge: 'c1',
+        session_public_id: 'session_public_abc',
+      }),
+    );
+    await expect(
+      consumeWebauthnChallenge({ redis, challengeToken: 'cross-kind-token', expectedKind }),
+    ).rejects.toBeInstanceOf(UnauthorizedError);
+  });
 });

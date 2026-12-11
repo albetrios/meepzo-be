@@ -87,6 +87,7 @@ describe('AuthService', () => {
     findById: vi.fn().mockResolvedValue(user),
     requireUserRecordByPublicId: vi.fn().mockResolvedValue(user),
     rememberLastActiveOrganization: vi.fn().mockResolvedValue(true),
+    recordLastActive: vi.fn().mockResolvedValue(true),
   } as unknown as UserService;
 
   const authSessionService = {
@@ -137,6 +138,45 @@ describe('AuthService', () => {
     expect(result.access_token).toBe('jwt-access-token');
     expect(result.refresh_secret).toBe('new-refresh-secret');
     expect(authSessionService.refreshSessionCredentials).toHaveBeenCalled();
+  });
+
+  it("refreshToken records the user's last activity after the rotation (D12)", async () => {
+    await service.refreshToken({
+      sessionPublicId: 'session_public',
+      refreshSecret: 'refresh-secret',
+    });
+
+    expect(userService.recordLastActive).toHaveBeenCalledWith({ userPublicId: user.public_id });
+    expect(vi.mocked(userService.recordLastActive).mock.invocationCallOrder[0]).toBeGreaterThan(
+      vi.mocked(authSessionService.refreshSessionCredentials).mock.invocationCallOrder[0]!,
+    );
+  });
+
+  it('refreshToken still answers its tokens when the last-activity write fails (D12)', async () => {
+    vi.mocked(userService.recordLastActive).mockRejectedValueOnce(
+      new Error('database unavailable'),
+    );
+
+    const result = await service.refreshToken({
+      sessionPublicId: 'session_public',
+      refreshSecret: 'refresh-secret',
+    });
+
+    expect(result).toEqual({
+      access_token: 'jwt-access-token',
+      refresh_secret: 'new-refresh-secret',
+    });
+  });
+
+  it('refreshToken records no activity when the rotation is refused (D12)', async () => {
+    vi.mocked(authSessionService.refreshSessionCredentials).mockRejectedValueOnce(
+      new UnauthorizedError('errors:invalidOrExpiredSession'),
+    );
+
+    await expect(
+      service.refreshToken({ sessionPublicId: 'session_public', refreshSecret: 'stale' }),
+    ).rejects.toBeInstanceOf(UnauthorizedError);
+    expect(userService.recordLastActive).not.toHaveBeenCalled();
   });
 
   it('AUTH-14: refreshToken preserves the session-selected organization (re-validated) instead of resetting to default', async () => {

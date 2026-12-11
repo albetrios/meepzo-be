@@ -7,6 +7,7 @@ import type { SubscriptionService } from './subscription.service.js';
 import { createSubscriptionController } from './subscription.controller.js';
 import {
   ChangePlanDto,
+  changePlanPreviewQueryDto,
   CreateSubscriptionDto,
   emptyPaymentMethodBodyDto,
   paymentMethodIdParamsDto,
@@ -16,7 +17,7 @@ import { PLAN_GATE_OPEN_REASON } from '@/domains/billing/sub-domains/entitlement
 
 /**
  * Fastify plugin factory that mounts the organization-scoped subscription
- * endpoints (CRUD + change-plan / cancel / resume). All routes require auth
+ * endpoints (CRUD + change-plan and its preview / cancel / resume). All routes require auth
  * and a {@link BILLING_PERMISSIONS} permission; create additionally enforces
  * the `X-Idempotency-Key` header (`idempotencyRequired: true`) on externally
  * mutating billing routes.
@@ -66,7 +67,7 @@ export function subscriptionRoutes(service: SubscriptionService): FastifyPluginA
         schema: {
           summary: 'Create subscription',
           description:
-            "Creates a new subscription for the organization — or, with `is_trial: true`, starts the 7-day no-card trial of a paid plan (Creator or Studio): the plan's features at once, `trial_end` 7 days ahead, Stripe cancels it at the end unless a card was added. One trial per organization and per Instagram account, ever (`409 trial_already_used`); `422 plan_has_no_trial` on Free. Only one active subscription is allowed. Requires SUBSCRIPTION_MANAGE permission. Send an `X-Idempotency-Key` header (min 16 characters) on this write — the key is forwarded to Stripe when billing is configured. See docs/reference/reliability/idempotency.md.",
+            'Creates a new subscription for the organization: a paid subscription, `INCOMPLETE` until its first payment (with billing switched off it starts `ACTIVE`). No trial is started; an `is_trial` field is accepted and ignored. Only one active subscription is allowed. Requires SUBSCRIPTION_MANAGE permission. Send an `X-Idempotency-Key` header (min 16 characters) on this write — the key is forwarded to Stripe when billing is configured. See docs/reference/reliability/idempotency.md.',
           tags: ['Subscription'],
           body: CreateSubscriptionDto,
         },
@@ -86,7 +87,7 @@ export function subscriptionRoutes(service: SubscriptionService): FastifyPluginA
         schema: {
           summary: 'Change subscription plan',
           description:
-            "Changes the subscription's plan. A dearer plan applies at once with proration. A cheaper plan or Free waits for the period end (a Stripe subscription schedule; Free cancels at the period end) — the answer carries `scheduled_change`, and `keep_channel_account_ids` (0–10 of this organization's connected `cha_…` accounts, at most the new plan's limit) picks the accounts that stay active (none given: the oldest connected). The current plan again takes the scheduled move back. Requires SUBSCRIPTION_MANAGE permission. Send an `X-Idempotency-Key` header (min 16 characters) on this write — the key is forwarded to Stripe when billing is configured. See docs/reference/reliability/idempotency.md.",
+            "Changes the subscription's plan and, with `billing_cycle` (`monthly` | `yearly`, default the current one), its billing interval — every price in the workspace currency. An interval change decides first: monthly → yearly applies at once (Stripe invoices it at once, prorated); yearly → monthly waits for the end of the paid year. On the same interval, a dearer plan applies at once with proration, and a cheaper plan or Free waits for the period end (a Stripe subscription schedule; Free cancels at the period end) — the answer carries `scheduled_change` with the plan and interval it moves to. Every channel account stays on the new plan; a `keep_channel_account_ids` field is accepted and ignored. The current plan and interval again take the scheduled change back. A plan with no price for the interval in the workspace currency answers 422 `plan_not_available_for_billing_cycle`. Requires SUBSCRIPTION_MANAGE permission. Send an `X-Idempotency-Key` header (min 16 characters) on this write — the key is forwarded to Stripe when billing is configured. See docs/reference/reliability/idempotency.md.",
           tags: ['Subscription'],
           params: subscriptionIdParamsDto,
           body: ChangePlanDto,
@@ -95,6 +96,26 @@ export function subscriptionRoutes(service: SubscriptionService): FastifyPluginA
         preHandler: [requireOrganizationPermission(BILLING_PERMISSIONS.SUBSCRIPTION_MANAGE)],
       },
       controller.changePlan,
+    );
+    zodApplication.get<{ Params: { subscription_id: string } }>(
+      '/subscriptions/:subscription_id/change-plan/preview',
+      {
+        config: {
+          ...ORGANIZATION_SCOPED_AUTHED_RATE_LIMIT.config,
+          planGate: { open: PLAN_GATE_OPEN_REASON.PAYING },
+        },
+        onRequest: [app.authenticate],
+        preHandler: [requireOrganizationPermission(BILLING_PERMISSIONS.SUBSCRIPTION_MANAGE)],
+        schema: {
+          summary: 'Preview a plan or interval change',
+          description:
+            'Previews what change-plan would do with `plan_id` and `billing_cycle` (default the current interval), and changes nothing: the `direction` (`up` | `down` | `release`), when it `takes_effect` (`now` | `period_end`, with `takes_effect_at`), the `amount_due_now` (what Stripe charges at once — a monthly → yearly move up, prorated; `0.00` for a move down, a take-back, or a move up on the same interval, whose prorated difference Stripe adds to the next invoice) and the `recurring_amount` (the new price per interval), both in the workspace `currency`. Same checks and errors as change-plan. Team organizations only. Requires SUBSCRIPTION_MANAGE permission. A read: no `X-Idempotency-Key`.',
+          tags: ['Subscription'],
+          params: subscriptionIdParamsDto,
+          querystring: changePlanPreviewQueryDto,
+        },
+      },
+      controller.previewChangePlan,
     );
     zodApplication.post<{ Params: { subscription_id: string } }>(
       '/subscriptions/:subscription_id/cancel',

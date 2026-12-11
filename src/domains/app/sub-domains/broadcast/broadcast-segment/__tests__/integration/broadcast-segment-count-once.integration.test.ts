@@ -28,6 +28,7 @@ describe('countSegmentOnce — integration (fix-dm-engine-hardening R6, BC4)', (
   const counted: SegmentAudienceCount = {
     matched: 12,
     canReceiveNow: 3,
+    skippedInAutomation: 1,
     countedAt: new Date('2026-11-27T10:00:00.000Z'),
   };
 

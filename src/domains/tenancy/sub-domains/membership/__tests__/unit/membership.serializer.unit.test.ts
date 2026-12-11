@@ -11,6 +11,7 @@ const user = {
   first_name: 'Jane',
   last_name: 'Doe',
   avatar_url: 'https://signed.example.com/avatar.png',
+  last_active_at: '2026-01-02T08:30:00.000Z',
 };
 const access = { role_ids: ['role-main', 'role-extra'] };
 

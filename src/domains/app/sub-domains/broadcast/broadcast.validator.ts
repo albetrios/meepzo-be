@@ -68,8 +68,8 @@ export function assertBroadcastMessagesValid(messages: BroadcastMessages | undef
  *
  * @remarks
  * Failure modes: `ValidationError` (`400`) on a malformed id, a name empty or over 255 after trim,
- * both audiences, bad conditions, more than 3 messages or 64 KB, a message's own problem, or an
- * unknown field.
+ * both audiences, bad conditions, more than 3 messages or 64 KB, a message's own problem, a
+ * `skip_in_automation` that is not a boolean, or an unknown field.
  */
 export function validateCreateBroadcastBody(data: unknown): BroadcastCreateInput {
   const parsed = parseWithSchema({ schema: createBroadcastBodyDto, data });
@@ -81,6 +81,7 @@ export function validateCreateBroadcastBody(data: unknown): BroadcastCreateInput
     conditions: parsed.conditions,
     messages: parsed.messages,
     startAutomationPublicId: parsed.start_automation_id,
+    skipInAutomation: parsed.skip_in_automation,
   };
 }
 
@@ -89,8 +90,9 @@ export function validateCreateBroadcastBody(data: unknown): BroadcastCreateInput
  * content checks.
  *
  * @remarks
- * Failure modes: `ValidationError` (`400`) on an empty body, both audiences, a bad field, a
- * message's own problem, a malformed `expected_updated_at` or an unknown field.
+ * Failure modes: `ValidationError` (`400`) on an empty body (`skip_in_automation` alone counts as a
+ * field), both audiences, a bad field, a message's own problem, a malformed `expected_updated_at` or
+ * an unknown field.
  */
 export function validateUpdateBroadcastBody(data: unknown): BroadcastUpdateInput {
   const parsed = parseWithSchema({ schema: updateBroadcastBodyDto, data });
@@ -101,6 +103,7 @@ export function validateUpdateBroadcastBody(data: unknown): BroadcastUpdateInput
     conditions: parsed.conditions,
     messages: parsed.messages,
     startAutomationPublicId: parsed.start_automation_id,
+    skipInAutomation: parsed.skip_in_automation,
     expectedUpdatedAt: parsed.expected_updated_at,
   };
 }

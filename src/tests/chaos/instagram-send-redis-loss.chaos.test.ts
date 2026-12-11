@@ -10,9 +10,6 @@ import {
 import { buildLaneHarness } from '@/domains/app/sub-domains/instagram-sending/__tests__/factories/instagram-lane-harness.factory.js';
 import { readInstagramOutgoingMessages } from '@/domains/app/sub-domains/instagram-sending/instagram-outgoing-message/__tests__/factories/instagram-outgoing-message.factory.js';
 import { InstagramSendGateService } from '@/domains/app/sub-domains/instagram-sending/instagram-send-gate.service.js';
-import { InstagramSendLaneRepository } from '@/domains/app/sub-domains/instagram-sending/instagram-send-lane.repository.js';
-import { InstagramSendLaneService } from '@/domains/app/sub-domains/instagram-sending/instagram-send-lane.service.js';
-import { InstagramSendStopRepository } from '@/domains/app/sub-domains/instagram-sending/instagram-send-stop.repository.js';
 import { rebuildInstagramGateOneFromPostgres } from '@/domains/app/sub-domains/instagram-sending/workers/instagram-sending-watch.processor.js';
 import { CHAOS_REDIS_PROXY_NAME } from '@/tests/chaos/chaos.constants.js';
 import {
@@ -60,12 +57,7 @@ describe('Chaos resilience: Redis lost mid-send — gate 1 fails open to Postgre
   let organization: ChaosSendingOrganization;
   let sendingAccount: ChaosSendingAccount;
 
-  const gateService = new InstagramSendGateService({
-    laneService: new InstagramSendLaneService(
-      new InstagramSendLaneRepository(),
-      new InstagramSendStopRepository(),
-    ),
-  });
+  const gateService = new InstagramSendGateService({});
 
   beforeAll(async () => {
     restoreFlags = turnOnSendingHardeningFlagsForChaos();

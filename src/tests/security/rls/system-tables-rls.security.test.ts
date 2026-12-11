@@ -20,11 +20,12 @@ describe('Security: system tables RLS deny-all', () => {
       WHERE (n.nspname, c.relname) IN (
         ('billing', 'stripe_webhook_events'),
         ('billing', 'stripe_subscription_tombstones'),
+        ('billing', 'plan_prices'),
         ('auth', 'mail_outbox')
       )
     `),
     );
-    expect(rows).toHaveLength(3);
+    expect(rows).toHaveLength(4);
     for (const row of rows) {
       expect(row.relrowsecurity).toBe(true);
       expect(row.relforcerowsecurity).toBe(true);
@@ -55,6 +56,32 @@ describe('Security: system tables RLS deny-all', () => {
     const names = policies.map((row) => row.policyname);
     expect(names).toContain('stripe_subscription_tombstones_deny_all');
     expect(names).toContain('stripe_subscription_tombstones_app_access');
+  });
+
+  it('defines deny-all and an organization-free app-access policy on plan_prices (change-billing-and-team D1)', async () => {
+    // Global reference data, like billing.plans: every organization reads every price, so the
+    // app-access arm carries no app.* GUC — only the two runtime roles may pass it.
+    const policies = rowsOf<{ policyname: string; roles: string[]; qual: string | null }>(
+      await database.execute(sql`
+      SELECT policyname, roles::text[] AS roles, qual
+      FROM pg_policies
+      WHERE schemaname = 'billing' AND tablename = 'plan_prices'
+      ORDER BY policyname
+    `),
+    );
+    expect(policies.map((row) => row.policyname)).toEqual([
+      'plan_prices_app_access',
+      'plan_prices_deny_all',
+    ]);
+    const appAccess = policies.find((row) => row.policyname === 'plan_prices_app_access');
+    expect([...(appAccess?.roles ?? [])].sort()).toEqual([
+      'meepzo_be_app',
+      'meepzo_be_maintenance',
+    ]);
+    expect(appAccess?.qual).toBe('true');
+    const denyAll = policies.find((row) => row.policyname === 'plan_prices_deny_all');
+    expect(denyAll?.roles).toEqual(['public']);
+    expect(denyAll?.qual).toBe('false');
   });
 
   it('every role-scoped *_app_access policy names both runtime roles', async () => {

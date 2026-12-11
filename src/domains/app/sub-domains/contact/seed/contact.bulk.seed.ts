@@ -3,8 +3,8 @@
  * contacts (`app.contacts`, their `app.contact_activities` and the account's `app.contact_tag_counts`),
  * as event processing and the team leave them (routes-final § 3, CTC10): usernames (a few DM-only
  * contacts without one, so the username sort's "last" end is filled), some emails and phones with
- * their collection times, some follow checks, tags, notes, one contact whose automations are paused
- * and one opted out, and message times.
+ * their collection times, some follow checks (with whether the account follows them), tags, notes,
+ * one contact whose automations are paused and one opted out, and message times.
  *
  * Idempotency: each contact's Instagram user id is derived from the organization id and its index
  * (digits behind a `6`, never a real Instagram id), so a re-run hits the upsert index and every
@@ -91,6 +91,7 @@ async function seedContactsForOrganization({
         followers_count: profile.followersCount,
         is_following_account: profile.isFollowingAccount,
         follow_checked_at: profile.isFollowingAccount === null ? null : lastMessageReceivedAt,
+        is_followed_by_account: profile.isFollowedByAccount,
         email: profile.email,
         email_collected_at: profile.email === null ? null : lastMessageReceivedAt,
         phone: profile.phone,

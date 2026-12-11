@@ -3,8 +3,37 @@ import { CHIP_TONE } from '@/shared/constants/record-fields.constants.js';
 /** IANA timezone a new organization starts with; timed work runs in the organization's timezone. */
 export const ORGANIZATION_DEFAULT_TIMEZONE = 'Asia/Kolkata';
 
-/** The one currency an organization trades in at launch — server-set, never client-written. */
-export const ORGANIZATION_CURRENCY = 'INR';
+/**
+ * The currencies an organization trades in (`tenancy.organizations.currency`, change-billing-and-team
+ * D3) — server-set once, when the organization is created, never client-written. Also the currencies
+ * a plan is priced in (`PLAN_PRICE_CURRENCIES` in billing), in the order the plan read lists them:
+ * INR before USD.
+ *
+ * @remarks
+ * - **Algorithm:** a team organization created from an address in {@link INDIA_COUNTRY_CODE} takes
+ *   `INR`; any other country, an unknown address or no IP-to-place file takes
+ *   {@link ORGANIZATION_DEFAULT_CURRENCY}; a personal organization always takes the default.
+ * - **Failure modes:** a value outside the list fails the table's `chk_organizations_currency`
+ *   CHECK (Postgres `23514`).
+ * - **Notes:** fixed at creation (D4): no route changes it, because the payment provider bills one
+ *   customer in one currency.
+ */
+export const ORGANIZATION_CURRENCIES = ['INR', 'USD'] as const;
+
+/** Literal union of {@link ORGANIZATION_CURRENCIES}. */
+export type OrganizationCurrency = (typeof ORGANIZATION_CURRENCIES)[number];
+
+/**
+ * The currency an organization takes unless it is created from India — the column default, so a
+ * personal organization (never billed) takes it too (change-billing-and-team D3, routes-final § 2.10).
+ */
+export const ORGANIZATION_DEFAULT_CURRENCY: OrganizationCurrency = 'USD';
+
+/**
+ * India's ISO 3166-1 alpha-2 country code, as the IP-to-place file answers it: a team organization
+ * created from an address there trades in INR (change-billing-and-team D3).
+ */
+export const INDIA_COUNTRY_CODE = 'IN';
 
 /**
  * The organization's tile colours (`tenancy.organizations.logo_color`, routes-final § 9.A TN8): five

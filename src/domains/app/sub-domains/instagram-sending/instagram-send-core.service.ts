@@ -240,8 +240,6 @@ export interface InstagramSendCoreDependencies {
     SendingStateService,
     'recordAppLimit' | 'readAllAccountsGate' | 'claimAllAccountsTest' | 'finishAllAccountsTest'
   >;
-  /** The plan's `message_month_limit` (billing, through `MessageMonthCountService.readMonthLimit`). */
-  readMonthLimit(scope: OrganizationPrincipalDatabaseScope): Promise<number | null>;
   /**
    * The quota period a counted DM goes into (fix-dm-engine-hardening R4, through
    * `MessageMonthCountService.readMonthPeriod`); `undefined` = the calendar month. Read before the
@@ -385,7 +383,7 @@ interface TurnEnd {
  * The send core (feat-instagram-dm-sending routes-final § 6 SN3–SN5, SN8, SN23; SNC3, SNC4, SNC7;
  * ROUTE row R42): the work behind the lane-turn and fast-message tickets — the turn's claim and
  * release, the account's holds and the all-accounts stop, Meta's usage read before each call, gate 1,
- * the one claim commit (gate 2, her hour, the month), the file upload, the call outside any
+ * the one claim commit (gate 2, her hour, the month's add — never a limit), the file upload, the call outside any
  * transaction, the error group, the one result save retried inside the send, the stops and their
  * tests, and the next tickets. Each lane's own rules (pick, text, limits, pace) plug in through
  * {@link InstagramSendLaneRules}.
@@ -759,16 +757,6 @@ export class InstagramSendCoreService implements InstagramLaneTurnWork, Instagra
     limits: InstagramSendLimits;
   }): TurnEnd {
     const now = new Date();
-    if (result.kind === 'refused' && result.reason === 'month_limit') {
-      return {
-        nextRunAt: null,
-        isHeld: planStopHoldsLane({
-          planStopReason: 'plan_limit',
-          lane: row.lane as InstagramSendLane,
-        }),
-        waitReason: null,
-      };
-    }
     if (result.kind === 'refused' && result.reason === 'draining') {
       // K6: this worker is shutting down — the next turn goes at once, on another server.
       return { nextRunAt: now, isHeld: false, waitReason: 'box' };
@@ -1084,11 +1072,8 @@ export class InstagramSendCoreService implements InstagramLaneTurnWork, Instagra
         // SN6, WC-20 (admission before enqueue): no place free — the ticket finishes and the
         // message stays `waiting`, parked; a fast place coming free wakes it (never a 500 ms loop).
         logger.info({ jobId: context.jobId }, 'app.instagram_send.fast_parked');
-      } else if (
-        env.FAIR_SENDING_ENABLED &&
-        (result.reason === 'person_busy' || result.reason === 'month_busy')
-      ) {
-        // Her other message or the near-limit month lock: a short full-jitter wait, never in step.
+      } else if (env.FAIR_SENDING_ENABLED && result.reason === 'person_busy') {
+        // Her other message: a short full-jitter wait, never in step.
         await context.returnTicket(
           computeBackoffDelayMilliseconds({
             attempt: 1,
@@ -1098,7 +1083,7 @@ export class InstagramSendCoreService implements InstagramLaneTurnWork, Instagra
         );
       } else if (result.reason === 'person_busy') {
         await context.returnTicket(FAST_LANE_SETTINGS.personBusyRetryMilliseconds);
-      } else if (result.reason === 'fast_busy' || result.reason === 'month_busy') {
+      } else if (result.reason === 'fast_busy') {
         await context.returnTicket(FAST_LANE_SETTINGS.accountBusyRetryMilliseconds);
       } else if (result.reason === 'conversation_taken') {
         // The inbox's hand-off hold (WC-14): back later; released, it goes on its next ticket.
@@ -1282,9 +1267,6 @@ export class InstagramSendCoreService implements InstagramLaneTurnWork, Instagra
       hourLimit: limits.hourLimit,
     });
     if (gateOne.kind === 'refused') return { kind: 'refused', reason: 'gate_one' };
-    const monthLimit = message.is_counted_as_direct_message
-      ? await this.dependencies.readMonthLimit(scope)
-      : null;
     const monthPeriod = message.is_counted_as_direct_message
       ? await this.dependencies.readMonthPeriod?.(scope)
       : undefined;
@@ -1300,7 +1282,6 @@ export class InstagramSendCoreService implements InstagramLaneTurnWork, Instagra
             countGroup,
             hourLimit: limits.hourLimit,
             personHourLimit: limits.personHourLimit,
-            monthLimit,
             monthPeriod,
           }),
         ),
@@ -1338,7 +1319,7 @@ export class InstagramSendCoreService implements InstagramLaneTurnWork, Instagra
    *   `sent`, never again); the lane's composition (its reads) and the file's upload, both before
    *   the claim, so no lease runs while they wait for a slot or for Meta; a message that can never
    *   go is skipped from `waiting`. Then one leased claim ({@link runLeasedClaim}): gate 2, her
-   *   hour, the month, the composition's last-moment checks and writes, and the attempt with
+   *   hour, the month's add, the composition's last-moment checks and writes, and the attempt with
    *   `call_started_at` and the payload fingerprint. {@link sendClaimed} checks the lease right
    *   before the call and writes Meta's id first. The deploy drain (K6, SNM8): a worker whose
    *   shutdown began refuses `draining` before the claim (nothing claimed); after the claim the
@@ -1474,9 +1455,6 @@ export class InstagramSendCoreService implements InstagramLaneTurnWork, Instagra
       channel,
     });
     const isCallStarting = file.kind === 'ready';
-    const monthLimit = message.is_counted_as_direct_message
-      ? await this.dependencies.readMonthLimit(scope)
-      : null;
     const monthPeriod = message.is_counted_as_direct_message
       ? await this.dependencies.readMonthPeriod?.(scope)
       : undefined;
@@ -1495,7 +1473,6 @@ export class InstagramSendCoreService implements InstagramLaneTurnWork, Instagra
             countGroup,
             hourLimit: limits.hourLimit,
             personHourLimit: limits.personHourLimit,
-            monthLimit,
             monthPeriod,
             claimStep: isCallStarting ? composition.claimStep : undefined,
             isCallStarting,

@@ -10,19 +10,22 @@ import {
   pgPolicy,
 } from 'drizzle-orm/pg-core';
 import { maintenanceBypassArm, tenancySchema } from '@/infrastructure/database/pg-schemas.js';
+import { sqlLiteralList } from '@/infrastructure/database/utils/sql-literal.util.js';
 import { users } from '@/domains/user/user.schema.js';
 import {
-  ORGANIZATION_CURRENCY,
+  ORGANIZATION_CURRENCIES,
+  ORGANIZATION_DEFAULT_CURRENCY,
   ORGANIZATION_DEFAULT_TIMEZONE,
   ORGANIZATION_LOGO_COLORS,
+  type OrganizationCurrency,
   type OrganizationLogoColor,
 } from './organization.constants.js';
 
 /**
  * Drizzle table for `tenancy.organizations` — the per-tenant root entity.
  * Holds slug-based identity, ownership, lifecycle status, optional Stripe
- * customer linkage, the organization profile (timezone, the fixed
- * INR currency), and soft-delete via `deleted_at`. The `pgPolicy`
+ * customer linkage, the organization profile (timezone, the currency — INR or
+ * USD, fixed at creation), and soft-delete via `deleted_at`. The `pgPolicy`
  * `organizations_tenant_isolation` enforces RLS by matching `public_id` to
  * `app.current_organization_public_id`, with a global retention-cleanup escape
  * hatch for tombstone workers.
@@ -51,11 +54,15 @@ export const organizations = tenancySchema
       logo_color: varchar('logo_color', { length: 10 }).$type<OrganizationLogoColor>().notNull(),
       stripe_customer_id: varchar('stripe_customer_id', { length: 255 }),
       // The organization profile (launch D7): the timezone its timed work runs in, and its one currency (server-set). Defaults cover personal organizations, which never
-      // show them.
+      // show them. The currency is INR or USD, set once at creation from the creating address's
+      // country (change-billing-and-team D3, D4; migration 20261209134131).
       timezone: varchar('timezone', { length: 64 })
         .notNull()
         .default(ORGANIZATION_DEFAULT_TIMEZONE),
-      currency: varchar('currency', { length: 3 }).notNull().default(ORGANIZATION_CURRENCY),
+      currency: varchar('currency', { length: 3 })
+        .$type<OrganizationCurrency>()
+        .notNull()
+        .default(ORGANIZATION_DEFAULT_CURRENCY),
       deleted_at: timestamp('deleted_at', { withTimezone: true }),
       deletion_started_at: timestamp('deletion_started_at', { withTimezone: true }),
       created_at: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
@@ -122,7 +129,10 @@ export const organizations = tenancySchema
       // are allowed; team slugs must match the kebab pattern.
       check('chk_organizations_slug', sql`${table.slug} ~ '^[a-z0-9-]+$'`),
       check('chk_organizations_updated', sql`${table.updated_at} >= ${table.created_at}`),
-      check('chk_organizations_currency', sql`${table.currency} = ${ORGANIZATION_CURRENCY}`),
+      check(
+        'chk_organizations_currency',
+        sql`${table.currency} IN (${sqlLiteralList(ORGANIZATION_CURRENCIES)})`,
+      ),
       // sec-new-D3 keeps `deleted_at IS NULL` on the tenant SELECT arm (a stale organization claim
       // must never read a soft-deleted organization). Because Postgres requires an UPDATE's NEW row
       // to stay SELECT-visible, the tombstoning soft-delete cannot run under the plain organization

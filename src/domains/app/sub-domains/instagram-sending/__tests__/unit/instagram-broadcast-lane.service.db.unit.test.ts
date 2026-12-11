@@ -353,21 +353,23 @@ describe('InstagramBroadcastLaneRules (database)', () => {
     });
   });
 
-  it('stops at the month limit with the slow and fast lanes, and the reply lane goes on (P3)', async () => {
+  it('never stops on the month: a broadcast DM over the old limit goes and no plan stop starts (change-flowdm-no-limits IS1)', async () => {
     await lead(1);
     const broadcast = await insertBroadcast();
     await buildAudience(broadcast.public_id);
     await setMonthCount({ organizationId: organization.id, count: 1000 });
+    const meta = metaSends([{ status: 200, body: { recipient_id: '1', message_id: 'mid.month' } }]);
 
     await harness.turn('broadcast');
 
-    expect((await readInstagramOutgoingMessages(organization.id))[0]?.status).toBe('waiting');
+    expect(meta.isDone()).toBe(true);
+    expect((await readInstagramOutgoingMessages(organization.id))[0]?.status).toBe('sent');
     const [plan] = await operatorQuery<Array<{ plan_stop_reason: string | null }>>`
       SELECT plan_stop_reason FROM app.channel_accounts WHERE id = ${account.channel_account_id}`;
-    expect(plan?.plan_stop_reason).toBe('plan_limit');
+    expect(plan?.plan_stop_reason).toBeNull();
     expect(
       (await readLaneRow({ organizationId: organization.id, account, lane: 'broadcast' })).state,
-    ).toBe('stopped');
+    ).not.toBe('stopped');
   });
 
   it("stops only itself for twice Meta's too-fast time (plan §30.14 rule 3)", async () => {

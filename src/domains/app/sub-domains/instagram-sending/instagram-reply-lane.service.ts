@@ -152,7 +152,8 @@ interface ReplyChoice {
  *   picked (a box whose time is over starts again now). Each pick is checked again: past its comment
  *   + 7 days → `expired` (`reply_too_old`); she excluded → `skipped`. `composeMessage` — a reply: one
  *   of the automation's lines at random, never the last one used (only the first on a plan without
- *   PRO), `@username` first when the automation says so; the reply state's last line and waiting
+ *   `multiple_public_reply_lines`, change-flowdm-no-limits IS10 — whatever its "Reply like a person"
+ *   switch), `@username` first when the automation says so; the reply state's last line and waiting
  *   count written; a hide: `POST /{comment}?hide=true`. Both check a maybe-gone comment before a
  *   `deleted_comment` (§33.7). `nextTurnAt` — at once (the next pick finds the next due time); a
  *   paced send moves the lane's `last_sent_at` (the gap's clock).
@@ -172,9 +173,15 @@ export class InstagramReplyLaneRules implements InstagramSendLaneRules {
       replyStateService: Pick<AutomationReplyStateService, 'lockReplyState' | 'saveReplyState'>;
       /**
        * The one feature check (CA11, P50) for `reply_like_person` on the account: the plan's switch
-       * (D57 — without it every reply goes as OFF).
+       * (D57 — without it every reply goes as OFF). Pacing only; the line pick asks
+       * `canUseMultiplePublicReplyLines`.
        */
       canUseReplyLikePerson(input: InstagramSendLaneTarget): Promise<boolean>;
+      /**
+       * The one feature check (CA11, P50) for `multiple_public_reply_lines` on the account: the plan's
+       * switch (change-flowdm-no-limits IS10 — without it every reply uses its first line).
+       */
+      canUseMultiplePublicReplyLines(input: InstagramSendLaneTarget): Promise<boolean>;
       random?: InstagramPaceRandom | undefined;
     },
   ) {
@@ -522,7 +529,8 @@ export class InstagramReplyLaneRules implements InstagramSendLaneRules {
    * @remarks
    * Algorithm: one read unit (the automation, run and her); a message that can never go is skipped
    * — a reply counted out first, its line picked as before (kept when she is erased). A reply's line
-   * is picked and its state written by the composition's claim step (fix-dm-engine-hardening SNM1:
+   * (rotating only with `multiple_public_reply_lines`, else the first — change-flowdm-no-limits
+   * IS10) is picked and its state written by the composition's claim step (fix-dm-engine-hardening SNM1:
    * inside the claim's commit when the fence is on, else in its own unit right after compose), which
    * also checks again that she is not erased. Failure modes: database errors propagate. Side
    * effects: the reply state. Notes: she erased after the read → `skipped` · `contact_deleted` with
@@ -539,7 +547,8 @@ export class InstagramReplyLaneRules implements InstagramSendLaneRules {
     const runId = message.automation_run_id;
     const organizationId = message.organization_id;
     const channelAccountId = message.channel_account_id;
-    const isOffered = await this.isReplyLikePersonOffered({
+    // change-flowdm-no-limits IS10: the line pick asks `multiple_public_reply_lines`, not pacing's switch.
+    const isLineRotationOffered = await this.dependencies.canUseMultiplePublicReplyLines({
       scope,
       organizationId,
       channelAccountId,
@@ -574,7 +583,7 @@ export class InstagramReplyLaneRules implements InstagramSendLaneRules {
       return pickReplyLineNumber({
         lineCount: automation?.public_reply_texts.length ?? 0,
         lastLineNumber: state?.last_text_number ?? null,
-        isFirstLineOnly: !isOffered,
+        isFirstLineOnly: !isLineRotationOffered,
         random: this.random,
       });
     };

@@ -42,6 +42,7 @@ vi.mock('@/shared/utils/infrastructure/logger.util.js', () => ({
 import { StripePaymentProvider } from '@/domains/billing/sub-domains/subscription/stripe-payment-provider.js';
 import type { OrganizationService } from '@/domains/tenancy/sub-domains/organization/organization.service.js';
 import { ConfigurationError } from '@/shared/errors/index.js';
+import { buildTestPlanPrices } from '@/tests/factories/plan-price.factory.js';
 
 const baseOrganization = {
   public_id: 'org_pub_abc',
@@ -54,8 +55,12 @@ const basePlan = {
   id: 1,
   public_id: 'plan_pub_test',
   name: 'Test Plan',
-  stripe_price_monthly_id: 'price_monthly',
-  stripe_price_yearly_id: 'price_yearly',
+  prices: buildTestPlanPrices({
+    priceMonthly: '29.00',
+    priceYearly: '276.00',
+    stripePriceMonthlyId: 'price_monthly',
+    stripePriceYearlyId: 'price_yearly',
+  }),
 };
 
 function makeProvider() {
@@ -84,6 +89,7 @@ describe('StripePaymentProvider.createSubscription — sec-B11 customer email', 
     await provider.createSubscription({
       organization: baseOrganization as never,
       plan: basePlan as never,
+      currency: 'USD',
       billingCycle: 'monthly',
     });
 
@@ -112,6 +118,7 @@ describe('StripePaymentProvider.createSubscription — sec-B11 customer email', 
       provider.createSubscription({
         organization: baseOrganization as never,
         plan: basePlan as never,
+        currency: 'USD',
         billingCycle: 'monthly',
       }),
     ).rejects.toThrow();
@@ -151,9 +158,13 @@ describe('StripePaymentProvider.createSubscription — configuration and initial
           organization: { ...baseOrganization, stripe_customer_id: stripeCustomerId } as never,
           plan: {
             ...basePlan,
-            [billingCycle === 'monthly' ? 'stripe_price_monthly_id' : 'stripe_price_yearly_id']:
-              missingPrice,
+            prices: basePlan.prices.map((price) =>
+              price.billing_cycle === billingCycle.toUpperCase()
+                ? { ...price, stripe_price_id: missingPrice }
+                : price,
+            ),
           } as never,
+          currency: 'USD',
           billingCycle,
         }),
       ).rejects.toBeInstanceOf(ConfigurationError);
@@ -169,6 +180,7 @@ describe('StripePaymentProvider.createSubscription — configuration and initial
       const result = await makeProvider().createSubscription({
         organization: baseOrganization as never,
         plan: basePlan as never,
+        currency: 'USD',
         billingCycle,
       });
       expect(stripeMocks.createStripeSubscription).toHaveBeenCalledWith(
@@ -200,6 +212,7 @@ describe('StripePaymentProvider.createSubscription — configuration and initial
       const result = await makeProvider().createSubscription({
         organization: baseOrganization as never,
         plan: basePlan as never,
+        currency: 'USD',
         billingCycle: 'monthly',
       });
       expect(result).toMatchObject({ initialStatus: status.toUpperCase() });
@@ -210,7 +223,8 @@ describe('StripePaymentProvider.createSubscription — configuration and initial
     stripeMocks.isStripeConfigured.mockReturnValue(false);
     const result = await makeProvider().createSubscription({
       organization: baseOrganization as never,
-      plan: { ...basePlan, stripe_price_monthly_id: null } as never,
+      plan: { ...basePlan, prices: [] } as never,
+      currency: 'USD',
       billingCycle: 'monthly',
     });
     expect(result).toEqual({});

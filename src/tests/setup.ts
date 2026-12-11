@@ -64,6 +64,11 @@ process.env.SCALED_SWEEPS_ENABLED = 'true';
 process.env.FAIR_SENDING_ENABLED = 'true';
 process.env.META_CALLBACK_VERIFY_ENABLED = 'true';
 process.env.SENDING_ENVIRONMENT_ID = 'test';
+// `API_DOCS_BASE_URL` is optional: a developer's env files set it, CI does not, and every error body's
+// `documentation_url` follows it — so the suites asserting that field passed locally and failed in CI
+// (fix-dependency-security R3). Pin one value so every run sees the same error body. The unset case
+// is covered by `error-handler.middleware.unit.test.ts`, which mocks the env.
+process.env.API_DOCS_BASE_URL = 'https://api-docs.test/errors';
 // Category-B security flags now default to their HARDENED value everywhere; the harness sets the
 // relaxed values explicitly (previously implied by the non-production runtime) so e2e behaves as
 // before: captcha bypass, Referer-fallback origin check, empty webhook allowlist, and unauthenticated
@@ -163,13 +168,9 @@ process.env.DATABASE_SSL_ENABLED = 'false';
  * several of these to `'false'` for local dev ergonomics, but the test harness needs the
  * corresponding routes/handlers wired so each suite can assert its real-world behavior.
  * Individual tests that exercise the disabled path flip the flag back inside `beforeAll`
- * (e.g. `mcp-disabled.security.test.ts`, `queue-dashboard-readonly.security.test.ts`,
- * `password-routes.integration.test.ts`).
+ * (e.g. `mcp-disabled.security.test.ts`, `queue-dashboard-readonly.security.test.ts`).
  */
 process.env.ENABLE_MCP_SERVER = 'true';
-// PASSWORD-ROUTES-DISABLED: the four password routes stay catalogued in docs/routes.txt, so the
-// catalog-driven suites need them registered; `password-routes.integration.test.ts` flips it off.
-process.env.PASSWORD_ROUTES_ENABLED = 'true';
 process.env.ENABLE_QUEUE_DASHBOARD = 'true';
 process.env.ENABLE_QUEUE_DASHBOARD_MUTATIONS = 'true';
 /**

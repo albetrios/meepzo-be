@@ -58,10 +58,6 @@ const PRODUCER_RECOVERY: Readonly<Record<string, Recovery>> = {
   'src/domains/billing/sub-domains/subscription/queues/subscription-plan-state-check.queue.ts': {
     sweep: 'sweep-subscription-plan-states',
   },
-  'src/domains/billing/sub-domains/subscription/queues/subscription-seat-sync.queue.ts': {
-    reason:
-      'switched off since feat-instagram-dm-sending R52 (`BILLING_SEAT_SYNC_ENABLED` false): nothing is enqueued; with it on, `reconcile-subscription-seats` is scheduled',
-  },
   'src/domains/app/sub-domains/channel-connection/queues/channel-connection-token-check.queue.ts': {
     sweep: 'sweep-due-channel-connections',
   },
@@ -92,6 +88,10 @@ const JOB_NAME_RECOVERY: Readonly<Record<string, Recovery>> = {
   'contact-bulk-action': { sweep: 'repair-bulk-action-resume' },
   'broadcast-audience': { sweep: 'repair-broadcast-audience-resume' },
   'check-channel-connection-token': { sweep: 'sweep-due-channel-connections' },
+  'check-month-limit-notices': {
+    reason:
+      'release 1 only (change-flowdm-no-limits NT3, D34): the removed backup check keeps its job name; nothing enqueues it, and a job left in Redis is answered { skipped: true }',
+  },
   'instagram-account-setup': { sweep: 'sweep-instagram-webhook-subscriptions' },
   'instagram-webhook-subscription-check': { sweep: 'sweep-instagram-webhook-subscriptions' },
   'instagram-starter-question-sync': {
@@ -137,6 +137,11 @@ const JOB_NAME_RECOVERY: Readonly<Record<string, Recovery>> = {
   // change-instagram-ux-polish WC-5: the comment's `reply_check_at` is the outbox — the claim's
   // 5-minute hold brings a lost settle read due again (the 1-hour cap clears it at worst).
   'comment-reply-settle': { sweep: 'repair-comment-reply-settle' },
+  // feat-audience WC-5, WC-6 (CE9): the export row is the outbox, with no repair duty.
+  'contact-export': {
+    reason:
+      "the requester's status read re-queues a pending or processing export past its stale age",
+  },
   // feat-automation-health HPC3: the five-minute sweep adds every organization's task again.
   'health-evaluation': { sweep: 'sweep-health-evaluation' },
   'instagram-analytics-fill': {
@@ -145,10 +150,6 @@ const JOB_NAME_RECOVERY: Readonly<Record<string, Recovery>> = {
   },
   'send-weekly-summary': { sweep: 'sweep-weekly-summaries' },
   'check-subscription-plan-state': { sweep: 'sweep-subscription-plan-states' },
-  'reconcile-subscription-seats': {
-    reason:
-      'the seat sync’s own sweep, scheduled only with `BILLING_SEAT_SYNC_ENABLED` (off since R52)',
-  },
 };
 
 /** Every non-test TypeScript file under `src/`. */

@@ -273,8 +273,8 @@ describe('MembershipRepository (database)', () => {
       owner.id,
     );
 
-    // joined_at orders who is suspended first when seats must be shed (most recently joined first):
-    // a reactivation that re-stamped it would put a long-standing member at the front.
+    // joined_at records when the person first joined: a reactivation that re-stamped it would make a
+    // long-standing member look new.
     expect(reactivated?.joined_at?.toISOString()).toBe(firstJoinedAt.toISOString());
   });
 

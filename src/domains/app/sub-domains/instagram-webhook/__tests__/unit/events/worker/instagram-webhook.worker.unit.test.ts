@@ -13,9 +13,8 @@ const { runConversationWindowCheckMock } = vi.hoisted(() => ({
   runConversationWindowCheckMock: vi.fn(async (..._arguments: unknown[]) => ({ checkedCount: 0 })),
 }));
 
-const { runOwnerProblemJobMock, runMonthNoticeCheckMock } = vi.hoisted(() => ({
+const { runOwnerProblemJobMock } = vi.hoisted(() => ({
   runOwnerProblemJobMock: vi.fn(async (..._arguments: unknown[]) => ({ toldCount: 0 })),
-  runMonthNoticeCheckMock: vi.fn(async (..._arguments: unknown[]) => ({ checkedCount: 0 })),
 }));
 
 const workerState = vi.hoisted(() => ({
@@ -160,7 +159,7 @@ vi.mock(
   }),
 );
 
-// The owners' problem emails and the month notices' backup check (R53): routed on their names.
+// The owners' problem emails (R53): routed on their name.
 vi.mock(
   '@/domains/app/sub-domains/instagram-sending/workers/instagram-owner-problem-email.processor.js',
   () => ({
@@ -179,14 +178,6 @@ vi.mock(
   () => ({
     runInstagramConversationWindowCheckJob: (...arguments_: unknown[]) =>
       runConversationWindowCheckMock(...arguments_),
-  }),
-);
-
-vi.mock(
-  '@/domains/app/sub-domains/instagram-sending/workers/message-month-notice-check.processor.js',
-  () => ({
-    runMessageMonthNoticeCheckJob: (...arguments_: unknown[]) =>
-      runMonthNoticeCheckMock(...arguments_),
   }),
 );
 
@@ -353,13 +344,22 @@ describe('instagram-webhook.worker', () => {
     expect(intakeJobMock).not.toHaveBeenCalled();
   });
 
-  it('routes the owners’ problem emails and the month notices’ backup check on their job names, without a payload (WC-57, WC-56, R53)', async () => {
+  it('routes the owners’ problem emails on their job name, without a payload (WC-57, R53)', async () => {
     await workerState.processor?.({ id: 'repeat:5', name: 'check-owner-problem-emails', data: {} });
     expect(runOwnerProblemJobMock).toHaveBeenCalledTimes(1);
+    expect(parseJobDataMock).not.toHaveBeenCalled();
+    expect(intakeJobMock).not.toHaveBeenCalled();
+  });
 
-    await workerState.processor?.({ id: 'repeat:6', name: 'check-month-limit-notices', data: {} });
-    // No month-notice service was given to this worker: the check has nothing to tell.
-    expect(runMonthNoticeCheckMock).not.toHaveBeenCalled();
+  it('answers a month notices’ check left from the removed scheduler `{ skipped: true }` and calls nothing (change-flowdm-no-limits NT3, release 1 only)', async () => {
+    runOwnerProblemJobMock.mockClear();
+    const answer = await workerState.processor?.({
+      id: 'repeat:6',
+      name: 'check-month-limit-notices',
+      data: {},
+    });
+    expect(answer).toEqual({ skipped: true });
+    expect(runOwnerProblemJobMock).not.toHaveBeenCalled();
     expect(parseJobDataMock).not.toHaveBeenCalled();
     expect(intakeJobMock).not.toHaveBeenCalled();
   });

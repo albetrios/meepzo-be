@@ -4,7 +4,6 @@ import {
   entitlementSnapshotOf,
   planFeaturesWithSwitches,
 } from '@/domains/app/__tests__/factories/entitlement.factory.js';
-import { CHANNEL_ACCOUNTS_MAX_WITHOUT_PLAN } from '@/domains/app/sub-domains/channel-connection/channel-connection.constants.js';
 import type { InstagramSendDayCountRepository } from '@/domains/app/sub-domains/instagram-sending/instagram-send-day-count.repository.js';
 import type { InstagramSendLaneService } from '@/domains/app/sub-domains/instagram-sending/instagram-send-lane.service.js';
 import { InstagramSendingService } from '@/domains/app/sub-domains/instagram-sending/instagram-sending.service.js';
@@ -73,10 +72,7 @@ function setup({
   organizationType = 'TEAM',
   account = ACCOUNT as typeof ACCOUNT | null,
   sources,
-  features = { message_month_limit: 1000, channel_accounts_max: 3 } as Record<
-    string,
-    unknown
-  > | null,
+  features = {} as Record<string, unknown> | null,
 }: {
   organizationType?: 'TEAM' | 'PERSONAL';
   account?: typeof ACCOUNT | null;
@@ -241,7 +237,7 @@ describe('InstagramSendingService.getSendingStatus (route 63)', () => {
 });
 
 describe('InstagramSendingService.getUsage (route 64)', () => {
-  it("hands the month, the plan's limits and the active-account count to the serializer", async () => {
+  it('hands the month and the active-account count to the serializer — no month limit, no account maximum (change-flowdm-no-limits IS5)', async () => {
     const { service, monthCountService, entitlementService, entitlement } = setup();
 
     await service.getUsage({ scope });
@@ -252,24 +248,20 @@ describe('InstagramSendingService.getUsage (route 64)', () => {
     });
     expect(serializeAppUsage).toHaveBeenCalledWith({
       month: MONTH,
-      limit: 1000,
-      accounts: { used: 2, maximum: 3 },
+      accounts: { used: 2 },
       planAccess: entitlement,
       hasLiveAccount: true,
       now: NOW,
     });
   });
 
-  it('falls back to no limit and the no-plan account maximum when the plan has no features', async () => {
+  it('hands the active-account count with no maximum when the plan has no features', async () => {
     const { service } = setup({ features: null });
 
     await service.getUsage({ scope });
 
     expect(serializeAppUsage).toHaveBeenCalledWith(
-      expect.objectContaining({
-        limit: null,
-        accounts: { used: 2, maximum: CHANNEL_ACCOUNTS_MAX_WITHOUT_PLAN },
-      }),
+      expect.objectContaining({ accounts: { used: 2 } }),
     );
   });
 

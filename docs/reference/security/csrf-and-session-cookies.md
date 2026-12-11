@@ -53,8 +53,10 @@ Routes that set or clear the cookie include login, email verification-code verif
 
 "Trust this device for 30 days" (feat-instagram-dm-sending AT17): set by `POST /auth/mfa/login` with
 `trust_device: true` after a right 2FA code; read by every first-factor sign-in (email login, the OAuth
-callback, the passkey verify) and by `DELETE /auth/me/sessions` (which keeps this browser's trusted
-device); cleared when the last 2FA factor is removed.
+callback, the passkey verify), by `DELETE /auth/me/sessions` (which keeps this browser's trusted
+device) and by `POST /auth/me/email-change/confirm` (which keeps it too: the email-change routes sit
+under `/auth/me`, not `/users/me`, because a browser never sends this cookie outside `/api/v1/auth` —
+change-sign-in EM1); cleared when the last 2FA factor is removed.
 
 | Property | Value | Notes |
 | --- | --- | --- |

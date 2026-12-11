@@ -6,7 +6,6 @@ import { APP_PERMISSIONS } from '@/domains/app/app.permissions.js';
 import type { ChannelAccountService } from './channel-account.service.js';
 import { createChannelAccountController } from './channel-account.controller.js';
 import {
-  activateChannelAccountDto,
   channelAccountIdParamsDto,
   emptyChannelAccountBodyDto,
   listChannelAccountsQueryDto,
@@ -16,13 +15,13 @@ import { PLAN_GATE_OPEN_REASON } from '@/domains/billing/sub-domains/entitlement
 /**
  * Returns the Fastify plugin that registers the channel account routes (routes-final § 1B.7),
  * mounted under `/api/v1/app` at `/social/channel-accounts/…`: list (6), one (7), disconnect (8),
- * pause (9), resume (10), choose active accounts (11) and what one can do (153, feat-meta-connect-flow).
+ * pause (9), resume (10) and what one can do (153, feat-meta-connect-flow). Route 11 (choose active
+ * accounts) is gone — no plan caps the accounts (change-flowdm-no-limits CA4).
  *
  * @remarks
- * Gates (P59): `channel-account:read` on 6, 7, 153; `channel-account:manage` on 8–11. Route 11 requires
- * `X-Idempotency-Key` — merged into its `config`, never a top-level preset spread, which would drop
- * the flag; 8–10 take none (a repeat lands in the same state, CA7). The route schemas validate the
- * path, query and body first (`400`); the controller's validators then check the public-id shapes.
+ * Gates (P59): `channel-account:read` on 6, 7, 153; `channel-account:manage` on 8–10. None takes
+ * `X-Idempotency-Key` (a repeat lands in the same state, CA7). The route schemas validate the path,
+ * query and body first (`400`); the controller's validators then check the public-id shapes.
  */
 export function channelAccountRoutes(service: ChannelAccountService): FastifyPluginAsync {
   const controller = createChannelAccountController(service);
@@ -37,7 +36,7 @@ export function channelAccountRoutes(service: ChannelAccountService): FastifyPlu
         schema: {
           summary: 'List channel accounts',
           description:
-            "Returns the organization's connected accounts that are not revoked — the account menu — oldest connected first, at most the plan's limit: each with its channel, display name, picture, status, connection, whether it is paused, suspended or in the plan, the automation switch and whether anything stops its sending. Filter with channel (comma-separated: instagram; default every channel). No paging. Reads the database only. 400 channel for an unknown channel. Team organizations only (404 team_organization_required). Requires CHANNEL_ACCOUNT_READ permission.",
+            "Returns the organization's connected accounts that are not revoked — the account menu — oldest connected first: each with its channel, display name, picture, status, connection, whether it is paused or suspended, the automation switch and whether anything stops its sending. Filter with channel (comma-separated: instagram; default every channel). No paging. Reads the database only. 400 channel for an unknown channel. Team organizations only (404 team_organization_required). Requires CHANNEL_ACCOUNT_READ permission.",
           tags: ['Channel account'],
           querystring: listChannelAccountsQueryDto,
         },
@@ -121,7 +120,7 @@ export function channelAccountRoutes(service: ChannelAccountService): FastifyPlu
         config: {
           ...ORGANIZATION_SCOPED_AUTHED_RATE_LIMIT.config,
           planGate: {
-            open: 'lifts the owner pause only — the account is already in the plan (CA9)',
+            open: 'lifts the owner pause only — the account is already connected (CA9)',
           },
         },
         schema: {
@@ -134,27 +133,6 @@ export function channelAccountRoutes(service: ChannelAccountService): FastifyPlu
         },
       },
       controller.resumeChannelAccount,
-    );
-    zodApplication.post<{ Params: { channel_account_id: string } }>(
-      '/social/channel-accounts/:channel_account_id/activate',
-      {
-        onRequest: [app.authenticate],
-        preHandler: [requireOrganizationPermission(APP_PERMISSIONS.CHANNEL_ACCOUNT_MANAGE)],
-        config: {
-          idempotencyRequired: true,
-          ...ORGANIZATION_SCOPED_AUTHED_RATE_LIMIT.config,
-          planGate: { gates: ['limit:channel_accounts_max'] },
-        },
-        schema: {
-          summary: 'Choose an active channel account',
-          description:
-            "Makes an account that is not in the plan active again. Under the organization's lock it counts the active accounts; at the plan's channel_accounts_max the body must name stop_channel_account_id — another active account of this organization — which leaves the plan in the same commit. 409 channel_account_already_active when the account is already in the plan; 409 plan_account_limit at the limit with no account named; 400 stop_channel_account_id when the named account is malformed, the same, not active or not this organization's. 404 channel_account_not_found when it is not this organization's or is revoked. Answers the account. Team organizations only. Requires X-Idempotency-Key and CHANNEL_ACCOUNT_MANAGE permission.",
-          tags: ['Channel account'],
-          params: channelAccountIdParamsDto,
-          body: activateChannelAccountDto,
-        },
-      },
-      controller.activateChannelAccount,
     );
   };
 }

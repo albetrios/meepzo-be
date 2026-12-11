@@ -32,6 +32,7 @@ function buildService(): SubscriptionService {
     create: vi.fn().mockResolvedValue({ public_id: subscriptionPublicId }),
     update: vi.fn().mockResolvedValue({ public_id: subscriptionPublicId }),
     changePlan: vi.fn().mockResolvedValue({ public_id: subscriptionPublicId }),
+    previewChangePlan: vi.fn(),
     cancel: vi.fn().mockResolvedValue({ public_id: subscriptionPublicId }),
     resume: vi.fn().mockResolvedValue({ public_id: subscriptionPublicId }),
   } as unknown as SubscriptionService;
@@ -81,6 +82,16 @@ describe('createSubscriptionController auth matrix', () => {
       ),
     ).rejects.toBeInstanceOf(UnauthorizedError);
     expect(service.changePlan).not.toHaveBeenCalled();
+  });
+
+  it('previewChangePlan throws UnauthorizedError when request.auth is null', async () => {
+    await expect(
+      controller.previewChangePlan(
+        buildRequest({ auth: null as never, query: { plan_id: planPublicId } }),
+        buildReply(),
+      ),
+    ).rejects.toBeInstanceOf(UnauthorizedError);
+    expect(service.previewChangePlan).not.toHaveBeenCalled();
   });
 
   it('ignores an invalid organization path param on mutating handlers — the signed claim decides', async () => {

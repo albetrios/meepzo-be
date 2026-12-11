@@ -15,7 +15,8 @@ The top-level tenancy aggregate. Owns the `organizations` table (id, public id, 
 - **Public id is the API contract**: 21-char URL-safe; the internal numeric id never appears in URLs or JSON.
 - **The slug is made once and never changes** (feat-instagram-dm-sending TN7): `POST /tenancy/organizations` takes the name alone — the slug is the name in kebab form (`slugFromText`), or that form with a short random suffix when the live-slug index refuses it; a chosen `slug` is still accepted at create. `PATCH /tenancy/organization` with a `slug` answers `422 slug_read_only`.
 - **The tile colour `logo_color`** (TN8): one of five chip tones (`ORGANIZATION_LOGO_COLORS` — sky, lavender, sage, peach, slate). Without a chosen one it is the name's colour — `tenancy.fn_organization_logo_color(name)`, the one definition shared by the insert (`organizationLogoColorFromName`), the backfill and the `trg_organizations_logo_color` fill of a row written without one; `PATCH` may change it.
-- **Organization profile (launch D7)**: `timezone` (IANA, default `Asia/Kolkata`; IANA validity is the validator's job), `currency` (fixed `INR`, server-set). CHECK: `chk_organizations_currency`.
+- **Organization profile (launch D7)**: `timezone` (IANA, default `Asia/Kolkata`; IANA validity is the validator's job) and `currency`.
+- **The currency is fixed at creation (change-billing-and-team D3, D4)**: `INR` or `USD` (`ORGANIZATION_CURRENCIES`; CHECK `chk_organizations_currency`, default `USD`), server-set, never client-written, and no route changes it — the payment provider bills one customer in one currency. `POST /tenancy/organizations` passes the request's address (`request.ip`) to `create`, which reads its country from the offline IP-to-place lookup sign-in uses — the auth session service's `findPlace`, wired by `wirePlaceLookup` in both composition roots through `OrganizationPlaceLookupPort` (tenancy imports no auth code): India (`INDIA_COUNTRY_CODE`) → `INR`; any other country, a private or unknown address, or no file → `USD` (`ORGANIZATION_DEFAULT_CURRENCY`). A personal organization takes `USD`. Billing reads it through `requireOrganizationByPublicId` (`OrganizationBillingContext.currency`) and charges every price in it. Migration `20261209134131_tenancy_organizations_currency.sql` widened the CHECK and recomputed every existing row once (D5): a provider subscription → `USD`, a personal organization → `USD`, else `INR` when the owner's newest session was placed in India.
 - **The owner is named (launch D81 (4))**: every organization object (`GET /tenancy/organization`, the
   list, `/auth/me/context`'s `active_organization`, the switch answers) carries `owner_user_id` — the
   owner's user public id, resolved in one batch per response (`auth.resolve_user_public_ids_by_ids`;
@@ -56,6 +57,6 @@ This sub-domain neither emits nor consumes domain events directly. State changes
 ## Policy constants
 
 - `SLUG_REGEX`
-- `ORGANIZATION_DEFAULT_TIMEZONE`, `ORGANIZATION_CURRENCY` (`organization.constants.ts`)
+- `ORGANIZATION_DEFAULT_TIMEZONE`, `ORGANIZATION_CURRENCIES`, `ORGANIZATION_DEFAULT_CURRENCY`, `INDIA_COUNTRY_CODE` (`organization.constants.ts`)
 - `ORGANIZATION_API_KEY_RAW_SECRET_BYTE_LENGTH = 32`
 - `ORGANIZATION_API_KEY_PREFIX_DISPLAY_LENGTH = 8`

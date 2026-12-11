@@ -63,7 +63,6 @@ export function createDomainContainers(
   });
   const billingDomain = createBillingContainer({
     organizationService: tenancyDomain.organizationService,
-    membershipSeatUsage: tenancyDomain.membershipService,
   });
   const notifyDomain = createNotifyContainer({
     organizationService: tenancyDomain.organizationService,
@@ -83,6 +82,7 @@ export function createDomainContainers(
     trialPort: billingDomain.subscriptionTrialService,
     messageFilePort: uploadDomain.uploadService,
     inboundFilePort: uploadDomain.uploadService,
+    objectStorage,
   });
   // Billing's accounts port (feat-instagram-dm-sending § 8.10) is the app's — late-wired, as the API.
   billingDomain.subscriptionService.wireChannelAccounts(appDomain.channelAccountService);
@@ -133,21 +133,13 @@ export function createDomainContainers(
   // here because the app is built after tenancy (no container cycle).
   tenancyDomain.organizationService.wireOrganizationCounts(appDomain.channelAccountService);
 
+  // change-billing-and-team D3: the create's currency lookup is the auth session service's (as the API).
+  tenancyDomain.organizationService.wirePlaceLookup(authDomain.authSessionService);
+
   tenancyDomain.organizationService.wireOffboardingUploadService({
     uploadService: uploadDomain.uploadService,
     subscriptionService: billingDomain.subscriptionService,
     instagramErasureService: appDomain.instagramAccountErasureService,
-  });
-
-  // REQ-4: late-wire billing into the membership service so seat enforcement + Stripe seat
-  // reconciliation work in the worker process too (membership↔subscription cycle). The locked seat
-  // ceiling comes through the entitlement module (change-plan-gates SE1, K3); the Stripe seat sync
-  // stays with subscription.
-  tenancyDomain.membershipService.wireSeatEnforcement({
-    reserveSeatCeilingForMemberAdd: (organizationId) =>
-      billingDomain.entitlementService.reserveSeatCeilingForMemberAdd(organizationId),
-    enqueueSeatQuantitySync: (options) =>
-      billingDomain.subscriptionService.enqueueSeatQuantitySync(options),
   });
 
   userDomain.userDataExportService.wireCrossDomainServices({

@@ -124,7 +124,8 @@ function dueProblemOf({
  *
  * @remarks
  * - **Algorithm:** a stop's kind ({@link OWNER_PROBLEM_KIND_BY_STOP_REASON}; any other reason is a
- *   `long_stop`; `login_expired` and `plan_limit` are told elsewhere); it comes due at its start
+ *   `long_stop`; `login_expired` is told elsewhere and a stored `plan_limit` never — nothing
+ *   writes it any more, change-flowdm-no-limits IS8); it comes due at its start
  *   (a `long_stop` an hour later) and counts only when it was still on then (a stop that ended
  *   before its email was due sends none — rows of one account and reason that touch or overlap
  *   are one stop and share its end, {@link withJoinedStopEnds}). Per account and kind, in due

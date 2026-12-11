@@ -17,7 +17,7 @@ export type InstagramAccountVisibleConnectionStatus = Exclude<
 
 /**
  * The Instagram account object (feat-instagram-dm-sending routes-final § 2.A.6): the `instagram`
- * part of the channel account (1B.6, routes 7, 9–11). Never the token.
+ * part of the channel account (1B.6, routes 7, 9, 10). Never the token.
  *
  * @remarks
  * Snake_case wire keys; no id of its own — the account is named by the channel account's `id`

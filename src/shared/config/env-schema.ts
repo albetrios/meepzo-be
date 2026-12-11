@@ -317,27 +317,6 @@ const BILLING_POLICY_VARS = {
 } satisfies Record<string, EnvVarSpec>;
 
 /**
- * PASSWORD-ROUTES-DISABLED — the switch of the four password routes (owner instruction 2026-11-25,
- * feat-instagram-dm-sending P251, superseding P84's "remove"): `POST /auth/login`,
- * `/auth/password/forgot`, `/auth/password/reset` and `/auth/password/change` are registered only
- * when `PASSWORD_ROUTES_ENABLED` is true; off, they are not registered and answer `404`.
- * Category-A: the static default `false` is the production-safe value and the development value
- * (`false` too — the owner keeps them disabled). Turning it on loosens no other guard: the password
- * routes carry their own (argon2id, the lockout, the per-IP failed-login throttle, captcha and the
- * per-email limit), so no refine pins it. Runtime code reads `env.PASSWORD_ROUTES_ENABLED` alone.
- */
-const PASSWORD_ROUTE_VARS = {
-  PASSWORD_ROUTES_ENABLED: envVar({
-    schema: booleanString('false'),
-    meta: {
-      allowed: 'true | false (or 1 | 0)',
-      description:
-        'Registers the four password routes (POST /auth/login, /auth/password/forgot, /auth/password/reset, /auth/password/change). Off (the default), they are not registered and answer 404; sign-in is the email code, Google, Apple or a passkey.',
-    },
-  }),
-} satisfies Record<string, EnvVarSpec>;
-
-/**
  * The DM engine hardening steps (fix-dm-engine-hardening D9, D22): one switch per build step, each
  * turning on exactly one step's behaviour. Category-A: the static default `false` keeps today's
  * behaviour, the production-safe value; the development value ships active in `.env.example` and the
@@ -358,7 +337,7 @@ const DIRECT_MESSAGE_ENGINE_STEP_VARS = {
     meta: {
       allowed: 'true | false (or 1 | 0)',
       description:
-        'Step 1 of the DM engine hardening: counting the DM quota by billing period, delta counters, the in-memory Meta usage meter and the write-through caches. Off keeps the previous behaviour.',
+        'Step 1 of the DM engine hardening: counting DMs by billing period, delta counters, the in-memory Meta usage meter and the write-through caches. Off keeps the previous behaviour.',
     },
   }),
   SEND_FENCE_ENABLED: envVar({
@@ -953,11 +932,10 @@ const envSchemaBase = z.object({
     .default(100),
   /**
    * Max number of live pending (not accepted, not revoked, not expired) membership invitations allowed
-   * per organization. Parity with `WEBHOOK_MAX_PER_ORG`. Invitations are otherwise only seat-bounded,
-   * and a PERSONAL / free-tier organization has no seat ceiling (null), so without this cap an Admin could
-   * enqueue an unbounded backlog of outstanding invites — each sending an email (amplification) and
-   * growing the table. Default 100 is a generous ceiling for real onboarding while bounding abuse;
-   * raise it deliberately for large organizations bulk-inviting more than 100 people at once.
+   * per organization. Parity with `WEBHOOK_MAX_PER_ORG`. No plan bounds a team's size, so without this
+   * cap an Admin could enqueue an unbounded backlog of outstanding invites — each sending an email
+   * (amplification) and growing the table. Default 100 is a generous ceiling for real onboarding while
+   * bounding abuse; raise it deliberately for large organizations bulk-inviting more than 100 people at once.
    */
   INVITATION_MAX_PENDING_PER_ORG: z.coerce.number().int().min(1).max(1000).default(100),
   /**
@@ -1030,17 +1008,17 @@ const envSchemaBase = z.object({
    */
   STRIPE_WEBHOOK_TOLERANCE_SECONDS: z.coerce.number().int().min(150).max(600).default(150),
   /**
-   * Grace window (days) after a subscription enters a dunning status (PAST_DUE / UNPAID /
-   * INCOMPLETE) during which it retains its full plan seat ceiling. Anchored at
-   * `current_period_end`; once `now > current_period_end + this`, the org's entitlement lapses to
-   * the Free-tier ceiling (F4). Keeps the standard dunning UX (a failed payment does not instantly
-   * revoke collaborators) while preventing indefinite premium headcount on an unpaid subscription.
+   * Grace window (days) after a subscription enters a dunning status (PAST_DUE / UNPAID) during
+   * which the organization keeps its plan's features (`plan_access` `grace`). Anchored at
+   * `current_period_end`; once `now > current_period_end + this`, the organization's entitlement
+   * lapses to Free (F4) and, while `LAPSED_PLAN_READ_ONLY_ENABLED` is on, it turns read-only. Keeps
+   * the standard dunning UX (a failed payment does not instantly switch the paid plan off; the
+   * payment-failed notice names this date) while preventing indefinite paid features on an unpaid
+   * subscription.
    */
   BILLING_DUNNING_GRACE_DAYS: z.coerce.number().int().min(0).max(120).default(14),
   // Read-only mode for unpaid organizations — the BILLING_POLICY_VARS registry.
   ...toSchemaShape(BILLING_POLICY_VARS),
-  // The password routes' switch (PASSWORD-ROUTES-DISABLED) — the PASSWORD_ROUTE_VARS registry.
-  ...toSchemaShape(PASSWORD_ROUTE_VARS),
 
   // Sentry
   SENTRY_DSN: z.url().optional(),
@@ -2376,7 +2354,7 @@ export const envSchema = envSchemaBase
     },
   )
   // sec-B5: production refuses to boot without Stripe. With no secret key the billing domain
-  // records every subscription locally and never charges anyone (a paid plan's seats for free);
+  // records every subscription locally and never charges anyone (a paid plan for free);
   // with no webhook secret the webhook route refuses every Stripe event, so renewals, failed
   // payments and cancellations never reach a subscription. Both keys are required (non-empty) in
   // production — one refine per key, so the error names the missing one. Outside production both
@@ -2481,7 +2459,6 @@ export const envSchema = envSchemaBase
 export const ENV_VAR_REGISTRY: Readonly<Record<string, EnvVarSpec>> = {
   ...SERVER_VARS,
   ...BILLING_POLICY_VARS,
-  ...PASSWORD_ROUTE_VARS,
   ...META_VARS,
   ...SENDING_VARS,
   ...DIRECT_MESSAGE_ENGINE_STEP_VARS,

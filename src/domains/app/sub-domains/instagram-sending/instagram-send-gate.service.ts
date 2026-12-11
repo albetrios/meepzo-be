@@ -16,23 +16,10 @@ import {
   releaseRedisSemaphoreSlot,
 } from '@/infrastructure/cache/redis-semaphore.util.js';
 import { env } from '@/shared/config/env.config.js';
-import {
-  RESOURCE_QUOTA_LOCK_NAMESPACE,
-  acquireResourceQuotaLock,
-} from '@/infrastructure/database/resource-quota-lock.util.js';
 import { runEnqueueAfterCommit } from '@/core/events/event-bus.js';
-import {
-  type MessageMonthNoticeService,
-  decideMessageMonthLine,
-} from './message-month-notice.service.js';
 import { logger } from '@/shared/utils/infrastructure/logger.util.js';
 import { MILLISECONDS_PER_HOUR } from '@/shared/constants/ttl.constants.js';
-import { ChannelAccountRepository } from '@/domains/app/sub-domains/channel-account/channel-account.repository.js';
 import { ContactRepository } from '@/domains/app/sub-domains/contact/contact.repository.js';
-import {
-  CHANNEL_ACCOUNT_CHANNELS,
-  CHANNEL_ACCOUNT_PLAN_STOP_REASON,
-} from '@/domains/app/sub-domains/channel-account/channel-account.constants.js';
 import {
   type InstagramOutgoingMessageKey,
   InstagramOutgoingMessageRepository,
@@ -55,7 +42,6 @@ import {
 import { InstagramSendMinuteCountRepository } from './instagram-send-minute-count.repository.js';
 import { MessageMonthCountRepository } from './message-month-count.repository.js';
 import { settleCachedMessageMonthCountAfterWrite } from './message-month-count.cache.js';
-import type { InstagramSendLaneService } from './instagram-send-lane.service.js';
 import {
   FAST_LANE_SETTINGS,
   INSTAGRAM_SEND_CORE_SETTINGS,
@@ -107,7 +93,8 @@ export interface InstagramGateOneSlot {
  * What the claim's one commit is asked to do (SN3).
  *
  * @remarks
- * Notes: the limits are read before the commit (the lane's settings, billing's plan).
+ * Notes: the limits are read before the commit (the lane's settings). The month reads no limit
+ * (change-flowdm-no-limits IS1): a counted DM is only added to it.
  */
 export interface InstagramSendClaimInput {
   scope: OrganizationPrincipalDatabaseScope;
@@ -119,8 +106,6 @@ export interface InstagramSendClaimInput {
   hourLimit: number;
   /** Her limit an hour (`person_hour_limit`); `null` = not checked (not a DM). */
   personHourLimit: number | null;
-  /** The plan's `message_month_limit`, read before the commit; `null` = no limit. */
-  monthLimit: number | null;
   /** The quota period, read before the commit (fix-dm-engine-hardening R4); absent = the calendar month. */
   monthPeriod?: MessageQuotaPeriodKey | undefined;
   /**
@@ -138,15 +123,13 @@ export interface InstagramSendClaimInput {
  * The claim's answer (SN3): claimed, or why the message stays `waiting`.
  *
  * @remarks
- * Notes: a refusal changed nothing but, for `month_limit`, the plan stop.
+ * Notes: a refusal changed nothing.
  */
 export type InstagramSendClaim =
   | {
       kind: 'claimed';
       message: InstagramOutgoingMessageRow;
       attempt: InstagramSendAttemptKey;
-      /** The month reached the limit with this message (its plan stop started, SN8). */
-      isMonthLimitReached: boolean;
     }
   | {
       kind: 'refused';
@@ -154,8 +137,6 @@ export type InstagramSendClaim =
         | 'gone'
         | 'hour_limit'
         | 'person_limit'
-        | 'month_limit'
-        | 'month_busy'
         | 'person_busy'
         | 'fast_busy'
         /** Her conversation is taken in the team inbox (feat-instagram-inbox CV4, WC-14). */
@@ -165,18 +146,9 @@ export type InstagramSendClaim =
   | { kind: 'skipped'; reason: InstagramOutgoingMessageReason };
 
 /**
- * How the claim guards the month (the hard cap, owner 2026-11-26): not counted or no limit
- * (`unchecked`); far from the limit, lock-free, passing only with room for every lane's claim
- * (`far`, `laneCount` lanes); near it, under the organization's month lock with every lane locked
- * (`near`).
- */
-type MonthGuard = { mode: 'unchecked' } | { mode: 'far'; laneCount: number } | { mode: 'near' };
-
-/**
  * The two gates and the month count of a send (feat-instagram-dm-sending routes-final § 6 SN3, SN8,
- * SNC3, SNC7): gate 1 in Redis (advisory), then one Postgres commit that checks gate 2, her hour
- * limit and the month, adds to the minute and month counts, marks the message `sending` and starts
- * its attempt.
+ * SNC3, SNC7): gate 1 in Redis (advisory), then one Postgres commit that checks gate 2 and her hour
+ * limit, adds to the minute and month counts, marks the message `sending` and starts its attempt.
  *
  * @remarks
  * - **Algorithm:** gate 1 — a sorted set per account and count group of the last hour's claims
@@ -188,17 +160,16 @@ type MonthGuard = { mode: 'unchecked' } | { mode: 'far'; laneCount: number } | {
  *   claims of one account and group never check and add at once), the message still `waiting` in
  *   this lane and channel, the fast places — the account's 20 `sending`, 5 audio, the organization's
  *   25 (S21; else `fast_busy`) — gate 2 (the 61 minute rows of the group against the hour limit), her
- *   sent messages of the last hour, the month's 16 slots against the plan's limit (a DM only — a
- *   hard cap, see {@link InstagramSendGateService.guardMonth}), the
- *   adds, `sending` (a fast one + 1 on `sending_count`), the attempt. A DM that fills the month starts the organization's `plan_limit`
- *   in the same commit (SN8: slow, fast and broadcast lanes stop; the reply lane goes on).
+ *   sent messages of the last hour, the
+ *   adds (a counted DM one more in the month's slot — the month is counted, never refused, locked
+ *   or stopped on: change-flowdm-no-limits IS1, K6), `sending` (a fast one + 1 on `sending_count`),
+ *   the attempt.
  * - **Failure modes:** gate 1 fails open (Postgres decides, P32); database errors roll the claim back
  *   (nothing was sent, the ticket goes back).
  * - **Side effects:** the claim's rows; after commit the month's Redis copy is tombstoned (TTL-only with BILLING_PERIOD_COUNTERS_ENABLED, R6) and gate 1
  *   records the claim.
- * - **Notes:** a counted DM that moves the month over its 80 % or 100 % line tells the organization
- *   after the commit (`monthNotice`, WC-56, ROUTE row R53); the every-minute backup check covers a
- *   lost call.
+ * - **Notes:** the month's 80 % / 100 % notices and the `plan_limit` stop at the limit are gone
+ *   (change-flowdm-no-limits IS1, IS4) — DMs are counted, nothing blocks on the count.
  */
 export class InstagramSendGateService {
   private gateOneTimeoutsInARow = 0;
@@ -206,9 +177,6 @@ export class InstagramSendGateService {
 
   constructor(
     private readonly options: {
-      laneService: Pick<InstagramSendLaneService, 'recordPlanStop'>;
-      /** The month's 80 % / 100 % notice (WC-56), told after the claim that crossed a line. */
-      monthNotice?: Pick<MessageMonthNoticeService, 'tellMonthLineAfterCommit'> | undefined;
       /** Gate 1's Redis (the cache connection); `null` skips gate 1 (Postgres decides). */
       redis?: Redis | null | undefined;
     },
@@ -457,8 +425,8 @@ export class InstagramSendGateService {
   }
 
   /**
-   * The claim's one commit (SN3 (a)–(d), SN8): gate 2, her hour, the month, the adds, `sending` and
-   * the attempt — or why the message stays `waiting`.
+   * The claim's one commit (SN3 (a)–(d), SN8): gate 2, her hour, the adds, `sending` and the
+   * attempt — or why the message stays `waiting`.
    *
    * @remarks
    * Algorithm: as the class says. Failure modes: database errors roll it back. Side effects: the
@@ -473,97 +441,6 @@ export class InstagramSendGateService {
         return this.claimInUnit({ input, databaseHandle });
       },
     });
-  }
-
-  /**
-   * The claim's month step (SN3 (c), WC-56): a counted message over the month's limit starts the
-   * `plan_limit` stop and is refused; else whether this one reaches the limit, and a crossed 80 % /
-   * 100 % line is told after the commit (R53).
-   */
-  private async checkMonth({
-    input,
-    found,
-    month,
-    guard,
-  }: {
-    input: InstagramSendClaimInput;
-    found: { organization_id: number; is_counted_as_direct_message: boolean };
-    month: MessageMonthCountRepository;
-    guard: MonthGuard;
-  }): Promise<'month_limit' | 'month_busy' | { isMonthLimitReached: boolean }> {
-    if (guard.mode === 'unchecked' || input.monthLimit === null) {
-      return { isMonthLimitReached: false };
-    }
-    const used = (await month.readMonth(found.organization_id, input.monthPeriod))?.used ?? 0;
-    if (used >= input.monthLimit) {
-      await this.startPlanLimit({ scope: input.scope, organizationId: found.organization_id });
-      return 'month_limit';
-    }
-    // Far mode passes only with room for every lane's claim in flight; the month moved near the
-    // limit between the free read and this one — the message waits for the next try, which locks.
-    if (guard.mode === 'far' && used + guard.laneCount > input.monthLimit) return 'month_busy';
-    const lineBefore = decideMessageMonthLine({ used, limit: input.monthLimit });
-    const lineAfter = decideMessageMonthLine({ used: used + 1, limit: input.monthLimit });
-    const monthNotice = this.options.monthNotice;
-    if (lineAfter !== lineBefore && monthNotice !== undefined) {
-      await runEnqueueAfterCommit(() =>
-        monthNotice.tellMonthLineAfterCommit({ scope: input.scope }),
-      );
-    }
-    return { isMonthLimitReached: used + 1 >= input.monthLimit };
-  }
-
-  /**
-   * The hard month cap (owner 2026-11-26, superseding D34's soft cap — SN8): decides, before any lock
-   * of the claim, whether the month is near its limit, and near it serializes the organization.
-   *
-   * @remarks
-   * - **Algorithm:** a counted DM under a limit reads the month (lock-free) and the organization's
-   *   send-lane count. Far — `used + lanes <= limit` — it takes no lock: every claim holds its own
-   *   lane row while it checks and adds, so at most `lanes` are in flight, and passing only while
-   *   `used + lanes <= limit` (checked again under the lane, {@link checkMonth}) leaves room for all
-   *   of them. Near, it takes the organization's `pg_advisory_xact_lock` (`MESSAGE_MONTH_LIMIT`, the
-   *   organization's id) and then every lane row of the organization in id order — waiting for every
-   *   claim in flight to commit and holding new ones back — so {@link checkMonth} reads the exact
-   *   month and passes while `used < limit`. The lock is taken in the last `lanes` messages of the
-   *   month only (four lanes an account), so the rest of the month stays lock-free.
-   * - **Failure modes:** the claim's `lock_timeout` (1 s) bounds the waits — a timeout or a deadlock
-   *   with a result save rolls the claim back and the ticket goes back (nothing was sent).
-   * - **Side effects:** near the limit, the advisory lock and the lane row locks until the commit.
-   * - **Notes:** taken before {@link busyRefusal} locks the claim's own lane, so a near claim never
-   *   waits on the advisory lock while it holds a lane another near claim needs.
-   */
-  private async guardMonth({
-    input,
-    found,
-    databaseHandle,
-    lanes,
-  }: {
-    input: InstagramSendClaimInput;
-    found: InstagramOutgoingMessageRow;
-    databaseHandle: RequestScopedPostgresDatabase;
-    lanes: InstagramSendLaneRepository;
-  }): Promise<MonthGuard> {
-    if (!found.is_counted_as_direct_message || input.monthLimit === null) {
-      return { mode: 'unchecked' };
-    }
-    const organizationId = found.organization_id;
-    const used =
-      (
-        await new MessageMonthCountRepository(databaseHandle).readMonth(
-          organizationId,
-          input.monthPeriod,
-        )
-      )?.used ?? 0;
-    const laneCount = await lanes.countOrganizationLanes(organizationId);
-    if (used + laneCount <= input.monthLimit) return { mode: 'far', laneCount };
-    await acquireResourceQuotaLock({
-      namespace: RESOURCE_QUOTA_LOCK_NAMESPACE.MESSAGE_MONTH_LIMIT,
-      key: organizationId,
-      databaseHandle,
-    });
-    await lanes.lockOrganizationLanes(organizationId);
-    return { mode: 'near' };
   }
 
   /**
@@ -633,26 +510,23 @@ export class InstagramSendGateService {
       return { kind: 'refused', reason: 'conversation_taken' };
     }
     const lanes = new InstagramSendLaneRepository(databaseHandle);
-    const guard = await this.guardMonth({ input, found, databaseHandle, lanes });
     const busyRefusal = await this.busyRefusal({ input, found, databaseHandle, lanes, messages });
     if (busyRefusal !== null) return { kind: 'refused', reason: busyRefusal };
     const minutes = new InstagramSendMinuteCountRepository(databaseHandle);
     const hourRefusal = await this.hourLimitRefusal({ input, found, messages, minutes });
     if (hourRefusal !== null) return { kind: 'refused', reason: hourRefusal };
     const isCounted = found.is_counted_as_direct_message;
-    const month = new MessageMonthCountRepository(databaseHandle);
-    const monthCheck = await this.checkMonth({ input, found, month, guard });
-    if (monthCheck === 'month_limit' || monthCheck === 'month_busy') {
-      return { kind: 'refused', reason: monthCheck };
-    }
-    const { isMonthLimitReached } = monthCheck;
     const skipReason = (await input.claimStep?.()) ?? null;
     if (skipReason !== null) return { kind: 'skipped', reason: skipReason };
     if (input.countGroup !== 'none') {
       await minutes.addToMinute({ ...account, countGroup: input.countGroup, count: 1 });
     }
     if (isCounted) {
-      await month.addToMonth({ ...account, count: 1, period: input.monthPeriod });
+      await new MessageMonthCountRepository(databaseHandle).addToMonth({
+        ...account,
+        count: 1,
+        period: input.monthPeriod,
+      });
       await runEnqueueAfterCommit(() =>
         settleCachedMessageMonthCountAfterWrite(input.scope.organizationPublicId),
       );
@@ -674,10 +548,7 @@ export class InstagramSendGateService {
       isCallStarting: input.isCallStarting,
       payloadFingerprint: input.payloadFingerprint,
     });
-    if (isMonthLimitReached) {
-      await this.startPlanLimit({ scope: input.scope, organizationId: found.organization_id });
-    }
-    return { kind: 'claimed', message, attempt, isMonthLimitReached };
+    return { kind: 'claimed', message, attempt };
   }
 
   /**
@@ -739,36 +610,5 @@ export class InstagramSendGateService {
       if (hers >= input.personHourLimit) return 'person_limit';
     }
     return null;
-  }
-
-  /**
-   * The organization's month is full (SN8, D34): `plan_limit` on each of its live accounts that has
-   * no plan stop yet, with its history row — in the caller's unit. A turn reads the account's plan
-   * stop, so the slow, fast and broadcast lanes hold and the reply lane goes on (D62).
-   */
-  private async startPlanLimit({
-    scope,
-    organizationId,
-  }: {
-    scope: OrganizationPrincipalDatabaseScope;
-    organizationId: number;
-  }): Promise<void> {
-    const accounts = new ChannelAccountRepository();
-    const live = await accounts.listLive({ organizationId, channels: CHANNEL_ACCOUNT_CHANNELS });
-    for (const account of live) {
-      if (account.plan_stop_reason !== null) continue;
-      const changed = await accounts.setPlanStop({
-        organizationId,
-        channelAccountId: account.id,
-        reason: CHANNEL_ACCOUNT_PLAN_STOP_REASON.PLAN_LIMIT,
-      });
-      if (changed === null) continue;
-      await this.options.laneService.recordPlanStop({
-        scope,
-        organizationId,
-        channelAccountId: account.id,
-        planStopReason: CHANNEL_ACCOUNT_PLAN_STOP_REASON.PLAN_LIMIT,
-      });
-    }
   }
 }

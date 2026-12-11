@@ -38,8 +38,9 @@ const LINES = ['Sent you a DM', 'Check your inbox', 'Look in your DMs'];
  * The reply lane's rules in the real send core (feat-instagram-dm-sending routes-final § 6.10 WC-6;
  * plan §29; D32, D57, P134; ROUTE row R43 — AC-17.7): "Reply like a person" OFF posts at once, ON by
  * its automation's box and the account's 20-second gap, never its last line, `@username` first; the
- * hide after the reply; a failed hide changes nothing else; a plan without PRO works as OFF with the
- * first line. Meta via nock only.
+ * hide after the reply; a failed hide changes nothing else; a plan without `reply_like_person` (Free)
+ * works as OFF and still rotates its lines on `multiple_public_reply_lines`, a plan without that
+ * switch uses the first line (change-flowdm-no-limits IS10). Meta via nock only.
  */
 describe('InstagramReplyLaneRules (database)', () => {
   let organization: { id: number; public_id: string };
@@ -199,7 +200,7 @@ describe('InstagramReplyLaneRules (database)', () => {
         username: 'riya.k',
       })
     ).id;
-    switches = { reply_like_person: true };
+    switches = { reply_like_person: true, multiple_public_reply_lines: true };
     random = 0;
     harness = buildLaneHarness({
       organization,
@@ -209,6 +210,8 @@ describe('InstagramReplyLaneRules (database)', () => {
           messageService,
           replyStateService: new AutomationReplyStateService(new AutomationReplyStateRepository()),
           canUseReplyLikePerson: async () => switches?.reply_like_person === true,
+          canUseMultiplePublicReplyLines: async () =>
+            switches?.multiple_public_reply_lines === true,
           random: () => random,
         }),
       }),
@@ -392,8 +395,8 @@ describe('InstagramReplyLaneRules (database)', () => {
     });
   });
 
-  it('on a plan without PRO an ON automation works as OFF with its first line only (D57)', async () => {
-    switches = { reply_like_person: false };
+  it('on Free (no `reply_like_person`, `multiple_public_reply_lines` on) an ON automation goes as OFF and its lines still rotate (change-flowdm-no-limits IS10, D57)', async () => {
+    switches = { reply_like_person: false, multiple_public_reply_lines: true };
     random = 0.99;
     const automation = await automationWith({ isLikePerson: true, hourLimit: 10 });
     await setReplyState({ automationId: automation.id, boxStart: null, lastTextNumber: 1 });
@@ -402,10 +405,26 @@ describe('InstagramReplyLaneRules (database)', () => {
     const replied = metaReplies('17900000000000051', bodies);
     await harness.turn('reply');
     expect(replied.isDone()).toBe(true);
-    expect(bodies).toEqual([{ message: '@riya.k Sent you a DM' }]);
+    // Lines 2 and 3 are left (never the last one); 0.99 takes the second of them.
+    expect(bodies).toEqual([{ message: '@riya.k Look in your DMs' }]);
+    expect(await readReplyState(automation.id)).toMatchObject({ last_text_number: 3 });
+    // Sent as OFF: at once, no box, the gap clock untouched.
     expect(
       (await readLaneRow({ organizationId: organization.id, account, lane: 'reply' })).last_sent_at,
     ).toBeNull();
+  });
+
+  it('a plan without `multiple_public_reply_lines` uses the first line only, whatever its `reply_like_person` (change-flowdm-no-limits IS10)', async () => {
+    switches = { reply_like_person: true, multiple_public_reply_lines: false };
+    random = 0.99;
+    const automation = await automationWith({ isLikePerson: false });
+    await setReplyState({ automationId: automation.id, boxStart: null, lastTextNumber: 1 });
+    await waitingReply({ automationId: automation.id, commentId: '17900000000000052' });
+    const bodies: unknown[] = [];
+    const replied = metaReplies('17900000000000052', bodies);
+    await harness.turn('reply');
+    expect(replied.isDone()).toBe(true);
+    expect(bodies).toEqual([{ message: '@riya.k Sent you a DM' }]);
   });
 
   it('settles a claimed reply and hide `skipped` · `contact_deleted` without a Meta call when she is erased mid-send; the reply counted out (plan §29.5 rule 4)', async () => {

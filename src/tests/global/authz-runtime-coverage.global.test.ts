@@ -14,9 +14,13 @@ const RUNTIME_COVERAGE: Readonly<Record<string, string>> = {
   'DELETE /api/v1/auth/me/auth-methods/:auth_method_id':
     'object-ownership: auth methods (step-up gated)',
   'DELETE /api/v1/auth/me/sessions/:session_id': 'object-ownership: sessions (step-up gated)',
+  'DELETE /api/v1/auth/me/trusted-devices/:trusted_device_id':
+    'object-ownership: trusted devices (step-up gated)',
   'DELETE /api/v1/auth/me/mfa/:mfa_method_id': 'object-ownership: MFA methods (step-up gated)',
   'DELETE /api/v1/auth/me/webauthn/credentials/:credential_id':
     'object-ownership: WebAuthn passkeys (step-up gated)',
+  'PATCH /api/v1/auth/me/webauthn/credentials/:credential_id':
+    'object-ownership: WebAuthn passkey rename (no step-up)',
   'DELETE /api/v1/notify/notifications/:notification_id': 'object-ownership: notifications',
   'GET /api/v1/notify/notifications/:notification_id': 'object-ownership: notifications',
   'PATCH /api/v1/notify/notifications/:notification_id/read': 'object-ownership: notifications',
@@ -30,6 +34,8 @@ const RUNTIME_COVERAGE: Readonly<Record<string, string>> = {
     'object-ownership: subscriptions (cross-organization)',
   'GET /api/v1/billing/subscriptions/:subscription_id/payment-setup':
     'object-ownership: subscription payment-setup (cross-organization)',
+  'GET /api/v1/billing/subscriptions/:subscription_id/change-plan/preview':
+    'object-ownership: subscription change-plan preview (cross-organization)',
   'GET /api/v1/notify/webhooks/:webhook_id': 'cross-organization-resource: webhook',
   'GET /api/v1/notify/webhooks/:webhook_id/delivery-attempts':
     'cross-organization-resource: webhook delivery-attempts',
@@ -92,6 +98,18 @@ const RUNTIME_COVERAGE: Readonly<Record<string, string>> = {
     'cross-organization-mutation: saved reply PATCH',
   'DELETE /api/v1/app/saved-replies/:saved_reply_id':
     'cross-organization-mutation: saved reply DELETE',
+  // feat-audience R7: contact-property.integration.test.ts reads, changes and deletes another
+  // organization's property → 404 contact_property_not_found, and reads the row back unchanged.
+  'GET /api/v1/app/contact-properties/:contact_property_id':
+    'cross-organization-resource: contact property',
+  'PATCH /api/v1/app/contact-properties/:contact_property_id':
+    'cross-organization-mutation: contact property PATCH',
+  'DELETE /api/v1/app/contact-properties/:contact_property_id':
+    'cross-organization-mutation: contact property DELETE',
+  // feat-audience R11: contact-export.integration.test.ts reads another organization's export, and
+  // another member's export of the same organization → 404 contact_export_not_found (CE2).
+  'GET /api/v1/app/contact-exports/:contact_export_id':
+    'cross-organization-resource: contact export',
   // feat-instagram-dm-sending R22: broadcast.integration.test.ts reads, edits, sends, cancels and
   // deletes another organization's broadcast → 404 broadcast_not_found, and reads the row back
   // unchanged.
@@ -186,7 +204,7 @@ const RUNTIME_COVERAGE: Readonly<Record<string, string>> = {
     'cross-organization-mutation: channel connect state of another organization',
   'POST /api/v1/app/social/channel-connections/:provider/start':
     'cross-organization-resource: the state is bound to the caller organization',
-  // The channel account (feat-instagram-dm-sending R5, routes 7–11): another organization's account
+  // The channel account (feat-instagram-dm-sending R5, routes 7–10): another organization's account
   // is 404 channel_account_not_found and unchanged (channel-account.integration.test.ts).
   'GET /api/v1/app/social/channel-accounts/:channel_account_id':
     'cross-organization-resource: channel account',
@@ -210,8 +228,6 @@ const RUNTIME_COVERAGE: Readonly<Record<string, string>> = {
     'cross-organization-mutation: channel account pause',
   'POST /api/v1/app/social/channel-accounts/:channel_account_id/resume':
     'cross-organization-mutation: channel account resume',
-  'POST /api/v1/app/social/channel-accounts/:channel_account_id/activate':
-    'cross-organization-mutation: channel account activate',
   // The pickers (feat-instagram-dm-sending R8, routes 13–14): another organization's or a revoked
   // account is 404 channel_account_not_found and Meta is never called
   // (instagram-media.integration.test.ts).

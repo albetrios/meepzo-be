@@ -167,7 +167,8 @@ export const STRICT_PUBLIC_RATE_LIMIT = {
 
 /**
  * Per-identity cap (5 requests / 15 min per normalized email in production) for unauthenticated
- * credential and outbound-email endpoints (email-code request, passkey options).
+ * credential and outbound-email endpoints (email-code request, passkey options) and the signed-in
+ * email-change ask, whose code goes to the body's address.
  * The IP-only {@link STRICT_PUBLIC_RATE_LIMIT} is spoofable, so this complements it by binding the
  * limit to the targeted account/email — blunting credential stuffing, account enumeration, and
  * mailbomb abuse on public auth routes. Lifted when RATE_LIMIT_RELAXED_CAPS is set (development/test)
@@ -366,14 +367,48 @@ export const ORGANIZATION_SCOPED_AUTHED_RATE_LIMIT = {
   },
 } as const;
 
+/** The expensive budget's requests per window — shared by both expensive presets below. */
+const EXPENSIVE_AUTHED_MAX_REQUESTS_PER_WINDOW = 5;
+
+/** The expensive budget's window (5 minutes) — shared by both expensive presets below. */
+const EXPENSIVE_AUTHED_WINDOW_MILLISECONDS = 5 * MILLISECONDS_PER_MINUTE;
+
 /** Expensive operations (5 req / 5 min), keyed by user when possible. */
 export const EXPENSIVE_AUTHED_RATE_LIMIT = {
   config: {
     rateLimit: {
-      max: 5,
-      timeWindow: 5 * MILLISECONDS_PER_MINUTE,
+      max: EXPENSIVE_AUTHED_MAX_REQUESTS_PER_WINDOW,
+      timeWindow: EXPENSIVE_AUTHED_WINDOW_MILLISECONDS,
       hook: 'preHandler' as const,
       keyGenerator: buildRateLimitKeyFromAuthenticatedUserOrIpAddress,
+      onExceeded: recordRouteRateLimitExceeded,
+    },
+  },
+} as const;
+
+/**
+ * Expensive organization-scoped operations that also take an API key (5 req / 5 min, the
+ * {@link EXPENSIVE_AUTHED_RATE_LIMIT} budget), keyed by organization + authenticated actor
+ * (`organization:<id>:actor:<userId|apiKeyPublicId>`) like {@link ORGANIZATION_SCOPED_AUTHED_RATE_LIMIT}
+ * — today the bulk contact erase (`POST /app/contacts/bulk-deletions`) and the contact export start
+ * (`POST /app/contact-exports`).
+ *
+ * @remarks
+ * {@link EXPENSIVE_AUTHED_RATE_LIMIT} keys a user principal on `user:<id>` but puts an API-key
+ * caller in the `ip:<address>` bucket, so two tenants' integrations behind one egress IP (a shared
+ * NAT, one cloud provider's address) would share — and could exhaust — one 5-per-5-minutes budget:
+ * the cross-tenant exhaustion audit #14 fixed for the organization-scoped preset. Keying on
+ * organization + actor gives every API key and every member its own bucket inside its own
+ * organization. Same `preHandler` hook, so the route's permission check rejects an unauthorized
+ * caller before the key is derived. Not lifted by `RATE_LIMIT_RELAXED_CAPS`, as its sibling.
+ */
+export const EXPENSIVE_ORGANIZATION_SCOPED_AUTHED_RATE_LIMIT = {
+  config: {
+    rateLimit: {
+      max: EXPENSIVE_AUTHED_MAX_REQUESTS_PER_WINDOW,
+      timeWindow: EXPENSIVE_AUTHED_WINDOW_MILLISECONDS,
+      hook: 'preHandler' as const,
+      keyGenerator: buildRateLimitKeyFromOrganizationActorOrIpAddress,
       onExceeded: recordRouteRateLimitExceeded,
     },
   },

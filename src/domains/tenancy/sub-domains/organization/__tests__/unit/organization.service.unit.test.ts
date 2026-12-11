@@ -36,6 +36,8 @@ import {
 import type { OrganizationRepository } from '@/domains/tenancy/sub-domains/organization/organization.repository.js';
 import { generatePublicId } from '@/shared/utils/identity/public-id.util.js';
 import { createObjectStoragePortMock } from '@/tests/helpers/object-storage-mock.helper.js';
+import { writeSessionPlaceMmdb } from '@/tests/helpers/session-place-mmdb.helper.js';
+import { createSessionPlaceLookup } from '@/domains/auth/sub-domains/auth-session/session-place.js';
 import {
   PRINCIPAL_SCOPE,
   type OrganizationPrincipalDatabaseScope,
@@ -51,6 +53,7 @@ const organizationRow = {
   stripe_customer_id: null,
   owner_user_id: 10,
   logo_url: null,
+  currency: 'USD',
   created_at: new Date(),
   updated_at: new Date(),
   deleted_at: null,
@@ -150,9 +153,14 @@ describe('OrganizationService', () => {
     vi.mocked(repository.userCanAccessLoadedOrganization).mockResolvedValue(true);
   });
 
-  it('requireOrganizationByPublicId returns billing context', async () => {
+  it('requireOrganizationByPublicId returns billing context, with the currency billing charges in', async () => {
+    vi.mocked(repository.findByPublicId).mockResolvedValueOnce({
+      ...organizationRow,
+      currency: 'INR',
+    } as never);
     const result = await service.requireOrganizationByPublicId(organizationRow.public_id);
     expect(result.public_id).toBe(organizationRow.public_id);
+    expect(result.currency).toBe('INR');
   });
 
   it('requireOrganizationByPublicId throws when missing', async () => {
@@ -192,6 +200,71 @@ describe('OrganizationService', () => {
       expect.objectContaining({ name: 'New Org', slug: 'new-org', type: 'TEAM' }),
     );
     expect(result.name).toBe('Acme');
+  });
+
+  describe('create fixes the currency from the creating address (change-billing-and-team D3)', () => {
+    // The offline IP-to-place file sign-in reads (one network in India, one in Germany).
+    const placeFilePath = writeSessionPlaceMmdb([
+      {
+        network: '203.0.113.0',
+        prefixLength: 24,
+        record: { city: { names: { en: 'Mumbai' } }, country: { iso_code: 'IN' } },
+      },
+      {
+        network: '198.51.100.0',
+        prefixLength: 24,
+        record: { city: { names: { en: 'Berlin' } }, country: { iso_code: 'DE' } },
+      },
+    ]);
+    const placedService = new OrganizationService(repository, objectStorage);
+    placedService.wirePlaceLookup(createSessionPlaceLookup({ databasePath: placeFilePath }));
+
+    it.each([
+      { address: 'an address in India', ipAddress: '203.0.113.7', currency: 'INR' },
+      {
+        address: 'an address in India in IPv4-mapped form',
+        ipAddress: '::ffff:203.0.113.7',
+        currency: 'INR',
+      },
+      { address: 'an address in another country', ipAddress: '198.51.100.7', currency: 'USD' },
+      { address: 'a private address', ipAddress: '10.0.0.1', currency: 'USD' },
+      { address: 'no address', ipAddress: undefined, currency: 'USD' },
+    ])('$address → $currency', async ({ ipAddress, currency }) => {
+      await placedService.create({
+        body: { name: 'New Org' },
+        owner_user_public_id: 'owner_public',
+        ip_address: ipAddress,
+      });
+      expect(provisionOrganizationWithOwnerMock).toHaveBeenCalledWith(
+        expect.objectContaining({ type: 'TEAM', currency }),
+      );
+    });
+
+    it('takes USD when no lookup is wired (no IP-to-place file)', async () => {
+      await service.create({
+        body: { name: 'New Org' },
+        owner_user_public_id: 'owner_public',
+        ip_address: '203.0.113.7',
+      });
+      expect(provisionOrganizationWithOwnerMock).toHaveBeenCalledWith(
+        expect.objectContaining({ currency: 'USD' }),
+      );
+    });
+
+    it('takes USD when the file is configured but cannot be read', async () => {
+      const unreadable = new OrganizationService(repository, objectStorage);
+      unreadable.wirePlaceLookup(
+        createSessionPlaceLookup({ databasePath: '/nonexistent/session-place.mmdb' }),
+      );
+      await unreadable.create({
+        body: { name: 'New Org' },
+        owner_user_public_id: 'owner_public',
+        ip_address: '203.0.113.7',
+      });
+      expect(provisionOrganizationWithOwnerMock).toHaveBeenCalledWith(
+        expect.objectContaining({ currency: 'USD' }),
+      );
+    });
   });
 
   it('getByPublicId returns organization, naming its owner (D81 (4))', async () => {

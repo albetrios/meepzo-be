@@ -8,7 +8,7 @@ import type {
 
 /**
  * The Instagram account object (feat-instagram-dm-sending routes-final § 2.A.6) — the `instagram`
- * part of the channel account that 1B's serializer embeds (routes 7, 9–11).
+ * part of the channel account that 1B's serializer embeds (routes 7, 9, 10).
  *
  * @remarks
  * - **Algorithm:** names every key (no row spread); `is_webhook_subscribed` is

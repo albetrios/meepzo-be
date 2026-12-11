@@ -183,6 +183,7 @@ function setup({
       slug: 'acme',
       type: organizationType,
       stripe_customer_id: null,
+      currency: 'USD' as const,
     })),
     resolveUserInternalIdByPublicId: vi.fn(async () => 21),
     resolveUserPublicIdsByInternalIds: vi.fn(

@@ -43,6 +43,25 @@ import { runInsertWithPublicIdentifierRetry } from '@/shared/utils/infrastructur
 const ALLOWED_AVATAR_CONTENT_TYPES = ['image/png', 'image/jpeg', 'image/webp'] as const;
 
 /**
+ * The shortest gap between two writes of a user's `auth.users.last_active_at`, in seconds.
+ *
+ * @remarks
+ * Rationale: `POST /auth/refresh` writes the time (change-billing-and-team D12) through
+ * {@link UserService.recordLastActive}, a guarded `UPDATE` that matches no row while the stored
+ * time is younger than this, so a burst of refreshes (several tabs, a retry) costs one row write,
+ * not one each. The member list shows the time as `user.last_active_at`; a "last seen" a few
+ * minutes coarse is enough for it. Domain-local: its only reader is this service.
+ *
+ * Consequences of change:
+ * - Decreasing → more writes to the user's row, approaching one per refresh at zero.
+ * - Increasing → "last seen" lags by up to this much more. Nothing else reads the column: no
+ *   retention sweep, sign-in rule or report filters on it.
+ *
+ * Last reviewed: 2026-12-09.
+ */
+export const LAST_ACTIVE_WRITE_INTERVAL_SECONDS = 300;
+
+/**
  * Structural port for the organization-ownership check during user offboarding (route-audit-#2).
  *
  * @remarks
@@ -86,7 +105,7 @@ export type UserOffboardingDependencies = {
   organizationOwnership?: UserOrganizationOwnershipPort | undefined;
   /**
    * Account deletion leaves every organization: team memberships removed as a manager's removal
-   * would (seat count reconciled), the personal organization tombstoned (tenancy).
+   * would, the personal organization tombstoned (tenancy).
    */
   tenancyDeparture?: UserTenancyDeparturePort | undefined;
   /** Erases the user's details from the stored webhook payloads of those organizations (notify). */
@@ -149,7 +168,7 @@ export type UserWebhookPayloadErasurePort = {
  * - **Side effects:** writes `auth.users`; deletes S3 avatar objects; revokes sessions /
  *   credentials via auth services; tombstones uploads; purges data-export rows + S3 objects.
  *   No domain events emitted (offboarding is synchronous; export completion uses direct mail).
- * - **Notes:** password / MFA / email-verification updates run inside `withAppDatabaseContext (user scope)`
+ * - **Notes:** MFA / email-verification updates run inside `withAppDatabaseContext (user scope)`
  *   so RLS policies on user-scoped child tables continue to work; `wireOffboardingServices` is
  *   the only seam for cross-domain dependencies — keep them off the constructor to avoid
  *   circular DI between user, auth, upload, and user-data-export.
@@ -298,9 +317,9 @@ export class UserService {
     //       deletion can no longer mint a session for the soon-to-be-deleted user (sec-U1).
     //   (4) purge data-exports + uploads → now that sessions/tokens are dead, no concurrent
     //       writer can re-introduce rows.
-    //   (4b) leave every organization: team memberships removed (seat counts reconciled), the
+    //   (4b) leave every organization: team memberships removed, the
     //       personal organization tombstoned, and the user's details erased from the webhook
-    //       payloads of each — otherwise the memberships kept their seats and the account could
+    //       payloads of each — otherwise the memberships stayed live and the account could
     //       never be purged (the personal organization references it).
     //   (5) softDelete → flip deleted_at; this is the final DB-state mutation.
     //   (6) clearAvatarStorage → S3 cleanup after soft-delete succeeds.
@@ -428,64 +447,6 @@ export class UserService {
   }
 
   /**
-   * PASSWORD-ROUTES-DISABLED: stores a new password hash for the user under the owner's database
-   * context (the password reset and change routes, registered only when `PASSWORD_ROUTES_ENABLED`).
-   */
-  async updatePassword({
-    public_id,
-    password_hash,
-  }: {
-    public_id: string;
-    password_hash: string;
-  }): Promise<UserAuthRecord | null> {
-    return withAppDatabaseContext({
-      scope: PRINCIPAL_SCOPE.VERIFIED({ userPublicId: public_id }),
-      callback: () => this.repository.updatePassword(public_id, password_hash),
-    });
-  }
-
-  /**
-   * PASSWORD-ROUTES-DISABLED: sets the password-login failure counter and lock window.
-   *
-   * @remarks
-   * Login is pre-session, but the TARGET public_id is known after the email resolver, so it pins
-   * the owner context — the owner WITH CHECK authorizes the lockout-counter write under FORCE RLS.
-   */
-  async updateLoginAttempt({
-    public_id,
-    failed_login_count,
-    account_locked_until,
-  }: {
-    public_id: string;
-    failed_login_count: number;
-    account_locked_until: Date | null;
-  }): Promise<UserAuthRecord | null> {
-    return withAppDatabaseContext({
-      scope: PRINCIPAL_SCOPE.VERIFIED({ userPublicId: public_id }),
-      callback: () =>
-        this.repository.updateLoginAttempt(public_id, failed_login_count, account_locked_until),
-    });
-  }
-
-  /**
-   * PASSWORD-ROUTES-DISABLED: atomically records one failed password login (SQL `count + 1` plus a
-   * conditional lockout once the threshold is reached), so concurrent failures cannot lose
-   * increments; pins the owner database context like {@link UserService.updateLoginAttempt}.
-   */
-  async registerFailedLoginAttempt({
-    public_id,
-    options,
-  }: {
-    public_id: string;
-    options: { maxAttempts: number; lockoutMinutes: number };
-  }): Promise<UserAuthRecord | null> {
-    return withAppDatabaseContext({
-      scope: PRINCIPAL_SCOPE.VERIFIED({ userPublicId: public_id }),
-      callback: () => this.repository.incrementFailedLoginAttempt(public_id, options),
-    });
-  }
-
-  /**
    * Remembers the organization the user just switched to as their login default.
    *
    * @remarks
@@ -510,6 +471,29 @@ export class UserService {
     });
   }
 
+  /**
+   * Records that the user is active now — the "last seen" the member list shows as
+   * `user.last_active_at` (change-billing-and-team D12).
+   *
+   * @remarks
+   * - **Algorithm:** one owner-scoped guarded update of `auth.users.last_active_at`; it matches no
+   *   row while the stored time is younger than {@link LAST_ACTIVE_WRITE_INTERVAL_SECONDS}, so a
+   *   burst of calls writes the row once.
+   * - **Failure modes:** throws on a database error; the caller (`AuthService.refreshToken`) treats
+   *   the write as best-effort and never fails a refresh on it.
+   * - **Side effects:** writes the caller's own `auth.users` row under the verified user context
+   *   (the `users_self_or_admin_access` WITH CHECK); `updated_at` is left alone.
+   * - **Notes:** returns whether the row was written (false inside the window, or for a deleted
+   *   user). Read back for members through `auth.resolve_user_summaries_by_ids`.
+   */
+  async recordLastActive({ userPublicId }: { userPublicId: string }): Promise<boolean> {
+    return withAppDatabaseContext({
+      scope: PRINCIPAL_SCOPE.VERIFIED({ userPublicId }),
+      callback: () =>
+        this.repository.recordLastActive(userPublicId, LAST_ACTIVE_WRITE_INTERVAL_SECONDS),
+    });
+  }
+
   async updateMfaEnabled({
     public_id,
     enabled,
@@ -530,6 +514,36 @@ export class UserService {
       scope: PRINCIPAL_SCOPE.VERIFIED({ userPublicId: public_id }),
       callback: () => this.repository.updateEmailVerified(public_id),
     });
+  }
+
+  /**
+   * Moves the person's sign-in address and marks it verified (change-sign-in EM7).
+   *
+   * @remarks
+   * - **Algorithm:** one owner-scoped UPDATE of `email`, `email_hash` and `is_email_verified`. Called
+   *   inside the email-change confirm's unit of work, the context joins that transaction (the user
+   *   scope reuses a pinned handle), so the write commits or rolls back with the consumed code.
+   * - **Failure modes:** `NotFoundError('User')` when the row is gone; a live account already on
+   *   `email` raises the Postgres unique violation of `idx_users_email_unique` (the caller maps it
+   *   to `409`).
+   * - **Side effects:** writes the person's own `auth.users` row (the `users_self_or_admin_access`
+   *   WITH CHECK); the row's trigger refreshes the person's member display names.
+   * - **Notes:** the caller proved the new address (the emailed code) and checked it is free and
+   *   off the global-admin list; this method only writes.
+   */
+  async updateEmail({
+    public_id,
+    email,
+  }: {
+    public_id: string;
+    email: string;
+  }): Promise<UserAuthRecord> {
+    const user = await withAppDatabaseContext({
+      scope: PRINCIPAL_SCOPE.VERIFIED({ userPublicId: public_id }),
+      callback: () => this.repository.updateEmail(public_id, email),
+    });
+    if (!user) throw new NotFoundError('User');
+    return user;
   }
 
   /**

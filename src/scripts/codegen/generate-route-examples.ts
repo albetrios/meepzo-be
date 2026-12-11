@@ -59,6 +59,12 @@ const SECRET_FIELD_NAMES = new Set([
   'authorization',
   'provisioning_uri',
   'recovery_code',
+  // WebAuthn W3C JSON proofs (camelCase on the wire): signed, challenge-bound blobs, never examples.
+  'clientdatajson',
+  'authenticatordata',
+  'attestationobject',
+  'signature',
+  'userhandle',
 ]);
 
 const SECRET_FIELD_SUFFIXES = ['_token', '_secret', '_password', '_key'];

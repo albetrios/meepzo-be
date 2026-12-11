@@ -141,7 +141,7 @@ describe('the fenced send (database)', () => {
 
   function buildCore({
     laneRules = rules(),
-    gateService = new InstagramSendGateService({ laneService, redis: null }),
+    gateService = new InstagramSendGateService({ redis: null }),
     messages = messageService,
   }: {
     laneRules?: InstagramSendLaneRules;
@@ -181,7 +181,6 @@ describe('the fenced send (database)', () => {
         forgetAttachment: async () => true,
       },
       sendingStateService: new SendingStateService(),
-      readMonthLimit: async () => 1000,
       breakPort: {
         markConnectionBroken: async () => true,
         markAccountBroken: async () => true,
@@ -359,7 +358,7 @@ describe('the fenced send (database)', () => {
 
   it('never calls Meta when the claim’s lease ran out before the call: the message waits again, its counts back (SNM1)', async () => {
     await waitingDirectMessage();
-    const realGate = new InstagramSendGateService({ laneService, redis: null });
+    const realGate = new InstagramSendGateService({ redis: null });
     const core = buildCore({
       gateService: {
         passGateOne: (input) => realGate.passGateOne(input),
@@ -383,7 +382,7 @@ describe('the fenced send (database)', () => {
 
   it('a deploy that begins after the claim but before the call leaves no unknown: the message waits again, its counts back, and the repair keeps it waiting (K6, SNM8, AC-7)', async () => {
     await waitingDirectMessage();
-    const realGate = new InstagramSendGateService({ laneService, redis: null });
+    const realGate = new InstagramSendGateService({ redis: null });
     const core = buildCore({
       gateService: {
         passGateOne: (input) => realGate.passGateOne(input),
@@ -415,7 +414,7 @@ describe('the fenced send (database)', () => {
 
   /** fix-dm-engine-hardening SN7, SN8, AC-13 (`FAIR_SENDING_ENABLED` on in the harness). */
   function gateOneCore(gateAnswer: Awaited<ReturnType<InstagramSendGateService['claimGateOne']>>) {
-    const realGate = new InstagramSendGateService({ laneService, redis: null });
+    const realGate = new InstagramSendGateService({ redis: null });
     const givenBack: unknown[] = [];
     const core = buildCore({
       gateService: {

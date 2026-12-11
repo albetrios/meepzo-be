@@ -17,12 +17,10 @@ import {
   type InstagramSendLaneState,
   type InstagramSendStopReason,
   type InstagramSendWaitReason,
-  MESSAGE_MONTH_NEARLY_SHARE,
 } from './instagram-sending.constants.js';
 import type {
   AppUsageNoticeOutput,
   AppUsageOutput,
-  DirectMessageMeterState,
   InstagramSendingStatusLaneOutput,
   InstagramSendingStatusOutput,
 } from './instagram-sending.types.js';
@@ -162,19 +160,6 @@ export function serializeInstagramSendingStatus({
   };
 }
 
-/** The meter's state (SN15): `reached` at the limit, `nearly` from 80 %, else `ok`. */
-function meterState({
-  used,
-  limit,
-}: {
-  used: number;
-  limit: number | null;
-}): DirectMessageMeterState {
-  if (limit === null) return 'ok';
-  if (used >= limit) return 'reached';
-  return used >= limit * MESSAGE_MONTH_NEARLY_SHARE ? 'nearly' : 'ok';
-}
-
 /** A date's `YYYY-MM-DD` (UTC), or `null`. */
 function dayOrNull(value: Date | null): string | null {
   return value === null ? null : value.toISOString().slice(0, 10);
@@ -184,10 +169,11 @@ function dayOrNull(value: Date | null): string | null {
  * Shapes route 64's App usage (routes-final § 6.A.6, SN15) from the month, the plan and the count.
  *
  * @remarks
- * - `direct_messages.limit` is the plan's `message_month_limit` (`null` with no plan in the catalog);
- *   `state` `nearly` from 80 %, `reached` at 100 %.
- * - Notices, in this order: the limit nearly reached or reached (`ends_on` the reset day);
- *   `payment_failed` during a lapsed paid plan's grace (`ends_on` the grace's end); `plan_ended`
+ * - `direct_messages` is the month's count only — `used` and `resets_on`; no limit, no state and no
+ *   month-limit notice (change-flowdm-no-limits IS5, D9).
+ * - `channel_accounts` is the active accounts' `used` only — no plan caps them, so no `maximum`
+ *   (change-flowdm-no-limits IS5).
+ * - Notices, in this order: `payment_failed` during a lapsed paid plan's grace (`ends_on` the grace's end); `plan_ended`
  *   while read-only; `trial_ending` while the trial ends within
  *   {@link APP_USAGE_TRIAL_ENDING_NOTICE_DAYS} days; `being_set_up` while the organization has no
  *   not-revoked channel account (plan §46 "Workspace being set up", ROUTE row R40). `paused` joins
@@ -195,28 +181,19 @@ function dayOrNull(value: Date | null): string | null {
  */
 export function serializeAppUsage({
   month,
-  limit,
   accounts,
   planAccess,
   hasLiveAccount,
   now,
 }: {
   month: MessageMonthCountRead;
-  limit: number | null;
-  accounts: { used: number; maximum: number };
+  accounts: { used: number };
   planAccess: Pick<PlanAccess, 'state' | 'graceEndsAt' | 'trialEndsAt'>;
   /** Whether the organization has a not-revoked channel account (else `being_set_up`). */
   hasLiveAccount: boolean;
   now: Date;
 }): AppUsageOutput {
-  const state = meterState({ used: month.used, limit });
   const notices: AppUsageNoticeOutput[] = [];
-  if (state === 'nearly') {
-    notices.push({ kind: 'direct_message_limit_nearly', ends_on: month.resetsOn });
-  }
-  if (state === 'reached') {
-    notices.push({ kind: 'direct_message_limit_reached', ends_on: month.resetsOn });
-  }
   if (planAccess.state === 'grace') {
     notices.push({ kind: 'payment_failed', ends_on: dayOrNull(planAccess.graceEndsAt) });
   }
@@ -233,7 +210,7 @@ export function serializeAppUsage({
   }
   if (!hasLiveAccount) notices.push({ kind: 'being_set_up', ends_on: null });
   return {
-    direct_messages: { used: month.used, limit, resets_on: month.resetsOn, state },
+    direct_messages: { used: month.used, resets_on: month.resetsOn },
     channel_accounts: accounts,
     notices,
   };

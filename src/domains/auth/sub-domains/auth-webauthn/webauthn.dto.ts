@@ -71,14 +71,22 @@ const assertionResponseSchema = z.object({
 });
 
 /**
+ * A passkey's owner-facing name: 1–100 characters after trimming, stored trimmed
+ * (`chk_webauthn_credentials_name`, change-sign-in PK1).
+ */
+const passkeyName = trimmedStringMinMax({ min: 1, max: 100 });
+
+/**
  * Zod schema for the `POST /api/v1/auth/me/webauthn/register/verify` request body.
  * The `response` field mirrors `RegistrationResponseJSON` from `@simplewebauthn/server`
  * with explicit bounds on all binary fields, eliminating the need for an unsafe cast
- * in the service layer.
+ * in the service layer. The optional `name` (1–100 characters after trimming) names the new
+ * passkey; without it the server names it from the browser text (change-sign-in PK2, PK11).
  */
 export const webauthnRegisterVerifyDto = z
   .object({
     challenge_token: trimmedStringMinMax({ min: 64, max: 128 }),
+    name: passkeyName.optional(),
     response: z.object({
       id: base64URLString,
       rawId: base64URLString,
@@ -91,7 +99,8 @@ export const webauthnRegisterVerifyDto = z
   .strict();
 
 /**
- * Zod schema for the `POST /api/v1/auth/webauthn/authenticate/verify` request body.
+ * Zod schema for the `POST /api/v1/auth/webauthn/authenticate/verify` request body — reused as is
+ * by the passkey re-sign-in `POST /api/v1/auth/me/webauthn/step-up/verify` (change-sign-in PK8).
  * The `response` field mirrors `AuthenticationResponseJSON` from `@simplewebauthn/server`
  * with explicit bounds on all binary fields, eliminating the need for an unsafe cast
  * in the service layer.
@@ -111,8 +120,26 @@ export const webauthnAuthenticateVerifyDto = z
   .strict();
 
 /**
+ * Zod schema for the `PATCH /api/v1/auth/me/webauthn/credentials/{credential_id}` request body —
+ * the new `name` (1–100 characters after trimming, change-sign-in PK4).
+ */
+export const webauthnCredentialRenameDto = z
+  .object({
+    name: passkeyName,
+  })
+  .strict();
+/** Inferred input type of {@link webauthnCredentialRenameDto}. */
+export type WebauthnCredentialRenameInput = z.infer<typeof webauthnCredentialRenameDto>;
+
+/**
+ * Zod schema for the `POST /api/v1/auth/me/webauthn/step-up/options` request body — empty and
+ * strict, like the registration options (change-sign-in PK7).
+ */
+export const webauthnStepUpOptionsDto = z.object({}).strict();
+
+/**
  * Zod schema for the `:credential_id` path param on the passkey-management routes
- * (`DELETE /api/v1/auth/me/webauthn/credentials/{credential_id}`). The value is the opaque
+ * (`PATCH` and `DELETE /api/v1/auth/me/webauthn/credentials/{credential_id}`). The value is the opaque
  * `wac_`-prefixed public id returned by `GET /auth/me/webauthn/credentials`, never the raw
  * WebAuthn credential blob or the sequential DB id.
  */

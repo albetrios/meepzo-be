@@ -23,7 +23,11 @@ import {
 } from '@/domains/tenancy/sub-domains/organization/organization.repository.js';
 import { organizations } from '@/domains/tenancy/sub-domains/organization/organization.schema.js';
 import type { Organization } from '@/domains/tenancy/sub-domains/organization/organization.types.js';
-import type { OrganizationLogoColor } from '@/domains/tenancy/sub-domains/organization/organization.constants.js';
+import {
+  ORGANIZATION_DEFAULT_CURRENCY,
+  type OrganizationCurrency,
+  type OrganizationLogoColor,
+} from '@/domains/tenancy/sub-domains/organization/organization.constants.js';
 import { invalidateOrganizationPermissions } from '@/domains/tenancy/sub-domains/permission/permission-cache.service.js';
 import {
   MAINTENANCE_SCOPE,
@@ -193,7 +197,7 @@ type AppGrantedDefaultTeamRole = 'EDITOR' | 'VIEWER';
  * (the `channel-account:*` pair of TN12 among them) reaches Editor and Viewer through provisioning
  * and {@link reconcileDefaultTeamRoles} — the reconcile, run on every deploy after the migrations,
  * adds each missing grant to every existing team. Connecting and managing Instagram, the Instagram
- * webhook-event list and erasing a contact stay with Owner and Admin.
+ * webhook-event list, erasing a contact and exporting contacts stay with Owner and Admin.
  */
 const APP_PERMISSION_DEFAULT_TEAM_GRANTS = {
   [APP_PERMISSIONS.CHANNEL_ACCOUNT_READ]: ['EDITOR', 'VIEWER'],
@@ -209,6 +213,8 @@ const APP_PERMISSION_DEFAULT_TEAM_GRANTS = {
   [APP_PERMISSIONS.CONTACT_READ]: ['EDITOR', 'VIEWER'],
   [APP_PERMISSIONS.CONTACT_UPDATE]: ['EDITOR'],
   [APP_PERMISSIONS.CONTACT_DELETE]: [],
+  // feat-audience CE2 (AU-D18): the contact CSV export — Owner and Admin only.
+  [APP_PERMISSIONS.CONTACT_EXPORT]: [],
 } as const satisfies Record<AppPermissionCode, readonly AppGrantedDefaultTeamRole[]>;
 
 /** The app codes {@link APP_PERMISSION_DEFAULT_TEAM_GRANTS} gives `role`. */
@@ -292,6 +298,12 @@ export interface ProvisionOrganizationInput {
   ownerUserId: number;
   /** The chosen tile colour; absent → the name's colour ({@link organizationLogoColorFromName}). */
   logoColor?: OrganizationLogoColor | undefined;
+  /**
+   * The currency, fixed here for good (change-billing-and-team D3, D4) — the service picks it from
+   * the creating address's country; absent → {@link ORGANIZATION_DEFAULT_CURRENCY} (a personal
+   * organization).
+   */
+  currency?: OrganizationCurrency | undefined;
 }
 
 /** Result of {@link provisionOrganizationWithOwner}. */
@@ -386,6 +398,7 @@ async function provisionOrganization(
           slug: input.slug,
           type: input.type,
           logo_color: input.logoColor ?? organizationLogoColorFromName(input.name),
+          currency: input.currency ?? ORGANIZATION_DEFAULT_CURRENCY,
           owner_user_id: input.ownerUserId,
           created_by_user_id: input.ownerUserId,
           updated_by_user_id: input.ownerUserId,

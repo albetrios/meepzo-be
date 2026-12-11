@@ -163,18 +163,13 @@ export function automationRoutes({
         config: {
           ...ORGANIZATION_SCOPED_AUTHED_RATE_LIMIT.config,
           planGate: {
-            gates: [
-              'read_only',
-              ...AUTOMATION_PRO_FEATURE_GATES,
-              'feature:starter_questions',
-              'limit:message_month_limit',
-            ],
+            gates: ['read_only', ...AUTOMATION_PRO_FEATURE_GATES, 'feature:starter_questions'],
           },
         },
         schema: {
           summary: 'Go live',
           description:
-            "Turns a draft or paused automation live after the full check: the account connected, the month limit not reached, the name, the way to start complete, keywords, starter questions (the account's live total at most 4), a free link name, one live first-message and default-reply automation per account, the hello (a 'sends your next step' button in every version), a comment start without a hello sending one plain text, the follow, email and phone asks, the message list (1–10, each complete — every version of it, 1–3 versions (count) and never versions beside a body (versions_and_body) —, the first never no_reply (no_reply_first), waits up to 23 hours, files uploaded and checked), on a live_comment automation a first DM that does not wait (live_wait_not_allowed: the hello's wait now, or with no hello or ask a first message without a wait), public reply lines (3 or more with Reply like a person), tags, and every part through the account's feature check (message_versions for a second version; card_images, a card picture, answers feature_not_offered until Meta's test passes). Every problem is listed at once as 409 automation_not_ready with errors[] (field, reason, message); when the month limit is reached its month_limit_reached item names the day sending resumes and the body carries it as resets_on. 403 organization_read_only while the plan has ended. A live automation answers as it is. Every go-live, a resume included, sets published_at: when live automations match the same event, the newest go-live answers. meta.warnings lists the other live automations with the same way to start that share a keyword or have none (each naming the one that now answers) and a private account on a comment kind — never a refusal. 409 automation_recently_changed (with retry_after_seconds and a Retry-After header) when its status changed under 10 seconds ago; already live answers 200 unchanged. A next_live automation starts waiting for the account's next Live. Strictly empty body. Team organizations only. Requires AUTOMATION_UPDATE permission.",
+            "Turns a draft or paused automation live after the full check: the account connected, the name, the way to start complete, keywords, starter questions (the account's live total at most 4), a free link name, one live first-message and default-reply automation per account, the hello (a 'sends your next step' button in every version), a comment start without a hello sending one plain text, the follow, email and phone asks, the message list (1–10, each complete — every version of it, 1–3 versions (count) and never versions beside a body (versions_and_body) —, the first never no_reply (no_reply_first), waits up to 23 hours, files uploaded and checked), on a live_comment automation a first DM that does not wait (live_wait_not_allowed: the hello's wait now, or with no hello or ask a first message without a wait), public reply lines (3 or more with Reply like a person), tags, and every part through the account's feature check (message_versions for a second version; card_images, a card picture, answers feature_not_offered until Meta's test passes). Every problem is listed at once as 409 automation_not_ready with errors[] (field, reason, message). 403 organization_read_only while the plan has ended. A live automation answers as it is. Every go-live, a resume included, sets published_at: when live automations match the same event, the newest go-live answers. meta.warnings lists the other live automations with the same way to start that share a keyword or have none (each naming the one that now answers) and a private account on a comment kind — never a refusal. 409 automation_recently_changed (with retry_after_seconds and a Retry-After header) when its status changed under 10 seconds ago; already live answers 200 unchanged. A next_live automation starts waiting for the account's next Live. Strictly empty body. Team organizations only. Requires AUTOMATION_UPDATE permission.",
           tags: ['Automation'],
           params: automationIdParamsDto,
           body: emptyAutomationActionDto,
@@ -269,7 +264,7 @@ export function automationRoutes({
         config: {
           idempotencyRequired: true,
           ...ORGANIZATION_SCOPED_AUTHED_RATE_LIMIT.config,
-          planGate: { gates: ['limit:message_month_limit'] },
+          planGate: { open: PLAN_GATE_OPEN_REASON.SENDING },
         },
         schema: {
           summary: "Retry an automation's failed messages",

@@ -71,13 +71,7 @@ export const tenancyRouteResponses: Record<string, ResponseDefinition> = {
   },
   'POST /api/v1/tenancy/organization/api-keys': {
     statusCode: 200,
-    schema: wrapSuccess(
-      {
-        ...schemas.apiKeySchema,
-        properties: { ...schemas.apiKeySchema.properties, key: { type: 'string' } },
-      },
-      schemas.apiKeyCreatedExample,
-    ),
+    schema: wrapSuccess(schemas.apiKeyWithSecretSchema, schemas.apiKeyWithSecretExample),
     example: null,
   },
   'PATCH /api/v1/tenancy/organization/api-keys/{api_key_id}': {
@@ -92,13 +86,7 @@ export const tenancyRouteResponses: Record<string, ResponseDefinition> = {
   },
   'POST /api/v1/tenancy/organization/api-keys/{api_key_id}/rotate': {
     statusCode: 200,
-    schema: wrapSuccess(
-      {
-        ...schemas.apiKeySchema,
-        properties: { ...schemas.apiKeySchema.properties, key: { type: 'string' } },
-      },
-      schemas.apiKeyCreatedExample,
-    ),
+    schema: wrapSuccess(schemas.apiKeyWithSecretSchema, schemas.apiKeyWithSecretExample),
     example: null,
   },
 

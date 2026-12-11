@@ -23,6 +23,7 @@ What it does not own: credentials (lives in [auth](src/domains/auth/)), organiza
 - **Soft delete preserves history**: setting `deleted_at` removes the user from API queries; foreign-key references in audit, billing, and tenancy remain intact for forensic value.
 - **GDPR export caps**: `GDPR_EXPORT_MAX_ROWS_PER_TABLE = 1 000` per table per export. Exceeding the cap truncates with a metadata note rather than failing.
 - **GDPR export uses cross-domain services**: `user-data-export` calls `list*ForUserDataExport` on auth, tenancy, notify, and audit services (wired post-construction). See [Dependency Rules in CLAUDE.md](CLAUDE.md).
+- **Last activity (change-billing-and-team D12)**: `users.last_active_at` is written only by `UserService.recordLastActive`, which `POST /auth/refresh` calls — a guarded owner-scoped update, at most once per `LAST_ACTIVE_WRITE_INTERVAL_SECONDS` (300), best-effort. Members read it through `auth.resolve_user_summaries_by_ids` (the member list's `user.last_active_at`).
 - **Settings / preferences default-on**: a missing row implies the platform default (server returns the default in serialization), not "feature disabled".
 
 ## Sub-domains
@@ -30,7 +31,7 @@ What it does not own: credentials (lives in [auth](src/domains/auth/)), organiza
 | Sub-domain | Purpose |
 | --- | --- |
 | [user-settings](src/domains/user/sub-domains/user-settings/) | Per-user feature toggles and presentation preferences. |
-| [user-notification-preferences](src/domains/user/sub-domains/user-notification-preferences/) | A person's choices per notification kind × channel (nine kinds; email, in-app, push), read by the notify dispatch before each send. |
+| [user-notification-preferences](src/domains/user/sub-domains/user-notification-preferences/) | A person's choices per notification kind × channel (eight kinds; email, in-app, push), read by the notify dispatch before each send. |
 | [user-data-export](src/domains/user/sub-domains/user-data-export/) | GDPR export: bundle every row this user owns into an S3 object, presign a 15-minute download URL (sec-U6), deliver via email. |
 | [user-bug-report](src/domains/user/sub-domains/user-bug-report/) | Bug reports from the frontend's "Report a bug" (textbox + native voice); the reporter's id, name and email are stamped from the session. |
 
@@ -88,3 +89,4 @@ See [src/POLICIES.md](src/POLICIES.md):
 
 - `GDPR_EXPORT_MAX_ROWS_PER_TABLE = 1 000`
 - `USER_DATA_EXPORT_PRESIGNED_DOWNLOAD_EXPIRY_SECONDS = 900` (15 minutes — sec-U6)
+- `LAST_ACTIVE_WRITE_INTERVAL_SECONDS = 300` (the last-activity write on refresh, D12)

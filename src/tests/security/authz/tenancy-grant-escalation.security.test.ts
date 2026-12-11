@@ -80,16 +80,18 @@ describe('Security: tenancy grant escalation (API-key scopes, role assignment, o
       organizationId: organization.id,
       permissionCodes,
     });
-    await createMembership({
+    const membership = await createMembership({
       userId: actor.id,
       organizationId: organization.id,
       roleId: role.id,
     });
+    // A strong re-sign-in on this session: minting an API key needs one (change-sign-in AK1).
     const token = await generateTestToken({
       userId: actor.public_id,
       organizationPublicId: organization.public_id,
+      stepUp: true,
     });
-    return { owner, organization, actor, role, token };
+    return { owner, organization, actor, role, membership, token };
   }
 
   describe('API-key scopes cannot exceed the caller permission set', () => {
@@ -181,10 +183,15 @@ describe('Security: tenancy grant escalation (API-key scopes, role assignment, o
       });
 
       expect(response.statusCode).toBe(200);
-      // The serializer deliberately drops `scopes` (they are a server-side capability, not a
-      // display field), so the key's existence is asserted through the list route instead.
-      const body = response.json() as { data: { api_key: { id: string }; raw_key: string } };
+      // The answer carries the granted scopes (change-sign-in AK5); the list proves it was stored.
+      const body = response.json() as {
+        data: { api_key: { id: string; scopes: string[] }; raw_key: string };
+      };
       expect(body.data.raw_key).toBeTruthy();
+      expect(body.data.api_key.scopes).toEqual([
+        TENANCY_PERMISSIONS.ORGANIZATION_READ,
+        TENANCY_PERMISSIONS.MEMBERSHIP_READ,
+      ]);
 
       const list = await injectAuthenticated(app, {
         method: 'GET',
@@ -195,6 +202,36 @@ describe('Security: tenancy grant escalation (API-key scopes, role assignment, o
       const keys = (list.json() as { data: { id: string; name: string }[] }).data;
       expect(keys).toHaveLength(1);
       expect(keys[0]?.name).toBe('legitimate-key');
+    });
+  });
+
+  describe('a key created without scopes never holds a code its creator lacks (change-sign-in AK4)', () => {
+    it('defaults to exactly what the creator may grant — none of the codes it does not hold', async () => {
+      const heldCodes = [
+        TENANCY_PERMISSIONS.API_KEY_MANAGE,
+        TENANCY_PERMISSIONS.API_KEY_READ,
+        TENANCY_PERMISSIONS.MEMBERSHIP_READ,
+      ];
+      const { token } = await createMemberHolding(heldCodes);
+
+      const response = await injectAuthenticated(app, {
+        method: 'POST',
+        url: testApiPath('/tenancy/organization/api-keys'),
+        token,
+        payload: { name: 'defaulted-key' },
+      });
+
+      expect(response.statusCode, response.body).toBe(200);
+      const granted = (response.json() as { data: { api_key: { scopes: string[] } } }).data.api_key
+        .scopes;
+      expect(granted).toEqual([...heldCodes].sort((left, right) => left.localeCompare(right)));
+      for (const notHeld of [
+        TENANCY_PERMISSIONS.ORGANIZATION_DELETE,
+        TENANCY_PERMISSIONS.MEMBERSHIP_UPDATE,
+        TENANCY_PERMISSIONS.ROLE_UPDATE,
+      ]) {
+        expect(granted).not.toContain(notHeld);
+      }
     });
   });
 
@@ -419,6 +456,32 @@ describe('Security: tenancy grant escalation (API-key scopes, role assignment, o
         token: context.token,
       });
       expect(removed.statusCode, removed.body).toBe(204);
+    });
+  });
+
+  describe('a member cannot change their own roles (change-billing-and-team D11)', () => {
+    it('refuses a manager re-roling itself even to a role it fully holds (403 own_role_fixed)', async () => {
+      // Without the rule the grant guard alone would pass: the narrower role is a subset of the
+      // caller's own codes. A member's roles are changed by another admin, never by themselves.
+      const context = await createMemberHolding([
+        TENANCY_PERMISSIONS.MEMBERSHIP_UPDATE,
+        TENANCY_PERMISSIONS.MEMBERSHIP_READ,
+      ]);
+      const narrowerRole = await createRoleWithPermissions({
+        organizationId: context.organization.id,
+        permissionCodes: [TENANCY_PERMISSIONS.MEMBERSHIP_READ],
+      });
+
+      const refused = await injectAuthenticated(app, {
+        method: 'PATCH',
+        url: testApiPath(`/tenancy/organization/memberships/${context.membership.public_id}`),
+        token: context.token,
+        payload: { role_ids: [narrowerRole.public_id] },
+      });
+      expect(refused.statusCode, refused.body).toBe(403);
+      expect((refused.json() as { error: { reason?: string } }).error.reason).toBe(
+        'own_role_fixed',
+      );
     });
   });
 

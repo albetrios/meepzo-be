@@ -116,10 +116,6 @@
     "model": "organization",
     "verifyNoMutation": true
   },
-  "POST /api/v1/app/social/channel-accounts/:channel_account_id/activate": {
-    "model": "organization",
-    "verifyNoMutation": true
-  },
   "GET /api/v1/app/social/instagram/accounts/:channel_account_id/media": {
     "model": "organization"
   },
@@ -161,11 +157,19 @@
     "model": "user",
     "verifyNoMutation": true
   },
+  "DELETE /api/v1/auth/me/trusted-devices/:trusted_device_id": {
+    "model": "user",
+    "verifyNoMutation": true
+  },
   "DELETE /api/v1/auth/me/mfa/:mfa_method_id": {
     "model": "user",
     "verifyNoMutation": true
   },
   "DELETE /api/v1/auth/me/webauthn/credentials/:credential_id": {
+    "model": "user",
+    "verifyNoMutation": true
+  },
+  "PATCH /api/v1/auth/me/webauthn/credentials/:credential_id": {
     "model": "user",
     "verifyNoMutation": true
   },
@@ -190,6 +194,9 @@
   "POST /api/v1/billing/subscriptions/:subscription_id/change-plan": {
     "model": "organization",
     "verifyNoMutation": true
+  },
+  "GET /api/v1/billing/subscriptions/:subscription_id/change-plan/preview": {
+    "model": "organization"
   },
   "POST /api/v1/billing/subscriptions/:subscription_id/resume": {
     "model": "organization",
@@ -372,6 +379,20 @@
   "DELETE /api/v1/app/saved-replies/:saved_reply_id": {
     "model": "organization",
     "verifyNoMutation": true
+  },
+  "GET /api/v1/app/contact-properties/:contact_property_id": {
+    "model": "organization"
+  },
+  "PATCH /api/v1/app/contact-properties/:contact_property_id": {
+    "model": "organization",
+    "verifyNoMutation": true
+  },
+  "DELETE /api/v1/app/contact-properties/:contact_property_id": {
+    "model": "organization",
+    "verifyNoMutation": true
+  },
+  "GET /api/v1/app/contact-exports/:contact_export_id": {
+    "model": "organization"
   },
   "GET /api/v1/app/contacts/:contact_id/activity": {
     "model": "organization"

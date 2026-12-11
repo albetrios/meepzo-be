@@ -39,6 +39,7 @@ describe('WebauthnCredentialRepository.updateCounter — monotonicity (database)
       device_type: 'singleDevice',
       backed_up: false,
       transports: ['internal'],
+      name: 'Passkey',
     });
 
     // Cloned authenticator / racing verify presents a lower counter -> must be rejected,
@@ -65,6 +66,7 @@ describe('WebauthnCredentialRepository.updateCounter — monotonicity (database)
       device_type: 'multiDevice',
       backed_up: true,
       transports: ['internal'],
+      name: 'Passkey',
     });
 
     const previousUse = new Date('2020-01-01T00:00:00.000Z');
@@ -94,6 +96,7 @@ describe('WebauthnCredentialRepository.updateCounter — monotonicity (database)
       device_type: 'singleDevice',
       backed_up: false,
       transports: ['internal'],
+      name: 'Passkey',
     });
     await database
       .update(webauthn_credentials)

@@ -5,7 +5,7 @@ import type {
   AutomationChannelAccount,
   ChannelFeatureCheckResult,
 } from '@/domains/app/sub-domains/channel-account/channel-account.types.js';
-import type { SegmentConditions } from '@/domains/app/sub-domains/broadcast/broadcast-segment/broadcast-segment.dto.js';
+import type { SegmentConditions } from '@/domains/app/sub-domains/broadcast/broadcast-segment/broadcast-segment-condition.dto.js';
 import type { BroadcastMode, BroadcastSortField } from './broadcast.constants.js';
 import type { BroadcastMessages } from './broadcast.dto.js';
 
@@ -46,6 +46,11 @@ export interface BroadcastWritableInput {
   messages?: BroadcastMessages | undefined;
   /** `aut_…`, or `null` to clear. */
   startAutomationPublicId?: string | null | undefined;
+  /**
+   * Whether people in an automation are skipped at a `now` or `scheduled` audience build
+   * (feat-audience BC1); left out on route 71 → `true`.
+   */
+  skipInAutomation?: boolean | undefined;
 }
 
 /** Route 71's body as the service reads it. */
@@ -91,6 +96,11 @@ export interface BroadcastOutput {
   messages: BroadcastMessages;
   /** `aut_…` of the automation its button starts, or `null` (BC8). */
   start_automation_id: string | null;
+  /**
+   * Whether a `now` or `scheduled` audience build skips people who hold an open automation run
+   * (feat-audience BC1); `when_chat_opens` waits for her runs to end whatever it says (BC3).
+   */
+  skip_in_automation: boolean;
   scheduled_at: string | null;
   ends_at: string | null;
   started_at: string | null;
@@ -144,20 +154,6 @@ export type BroadcastAccountRead = (options: {
   account: { channelAccountPublicId: string } | { channelAccountId: number };
 }) => Promise<AutomationChannelAccount | null>;
 
-/**
- * Sub-domain 6's month count as route 75 asks it (BC10): this month's numbers when the
- * organization's DMs are used up, else `null` — `MessageMonthCountService.readMonthLimitReached`
- * (R18), reading the ceiling from the request's entitlement snapshot (change-plan-gates AP4, P6).
- */
-export interface BroadcastMonthLimitPort {
-  readMonthLimitReached(input: {
-    scope: OrganizationPrincipalDatabaseScope;
-    organizationId: number;
-    /** The route guard's snapshot (K2); without one the month count resolves once. */
-    entitlement?: EntitlementSnapshot | undefined;
-  }): Promise<{ limit: number; used: number; resetsOn: string } | null>;
-}
-
 /** The upload domain's usable-file read (R12) — a message's file at send (BC10, D58). */
 export interface BroadcastMessageFilePort {
   findUsableMessageFile(input: {
@@ -210,15 +206,14 @@ export interface BroadcastAudienceResumeQueuePort {
 }
 
 /**
- * The ports the broadcast service reads (KICKOFF build-order rule): the month count (R18), the
- * usable-file read (R12) and the send's background work (R46).
+ * The ports the broadcast service reads (KICKOFF build-order rule): the usable-file read (R12) and
+ * the send's background work (R46).
  *
  * @remarks
- * Notes: all optional — no month count checks no month limit, no file read checks no file, no send
- * queue starts no background work (a unit test passes none).
+ * Notes: all optional — no file read checks no file, no send queue starts no background work (a
+ * unit test passes none).
  */
 export interface BroadcastServicePorts {
-  monthLimit?: BroadcastMonthLimitPort | undefined;
   messageFilePort?: BroadcastMessageFilePort | undefined;
   sendQueue?: BroadcastSendQueuePort | undefined;
 }

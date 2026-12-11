@@ -1,10 +1,6 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { env } from '@/shared/config/env.config.js';
-import {
-  isDunningEntitlementLapsed,
-  requiresFreeSeatCeiling,
-  resolvePlanAccess,
-} from '@/domains/billing/sub-domains/subscription/subscription-entitlement.util.js';
+import { resolvePlanAccess } from '@/domains/billing/sub-domains/subscription/subscription-entitlement.util.js';
 import type {
   PlanAccessPlan,
   PlanAccessSubject,
@@ -26,20 +22,16 @@ const FREE_PLAN: PlanAccessPlan = {
   public_id: 'pln_free',
   name: 'Free',
   is_active: true,
-  price_monthly: '0.00',
-  price_yearly: '0.00',
+  prices: [],
   features: FREE_PLAN_FEATURES,
-  included_seats: null,
   defaulted_keys: [],
 };
 const CREATOR_PLAN: PlanAccessPlan = {
   public_id: 'pln_creator',
   name: 'Creator',
   is_active: true,
-  price_monthly: '29.00',
-  price_yearly: '276.00',
+  prices: [{ amount: '29.00' }, { amount: '276.00' }],
   features: CREATOR_PLAN_FEATURES,
-  included_seats: null,
   defaulted_keys: [],
 };
 /** A switched-off old row: paid, but its features are Free's (P80). */
@@ -47,10 +39,8 @@ const GROWTH_PLAN: PlanAccessPlan = {
   public_id: 'pln_growth',
   name: 'Growth',
   is_active: false,
-  price_monthly: '30.00',
-  price_yearly: '300.00',
+  prices: [{ amount: '30.00' }, { amount: '300.00' }],
   features: FREE_PLAN_FEATURES,
-  included_seats: null,
   defaulted_keys: [],
 };
 
@@ -111,7 +101,6 @@ describe('resolvePlanAccess — the plan entitlement (D3, BL2, BL3)', () => {
     graceEndsAt: null,
     trialEndsAt,
     ...entitlement,
-    seatLimit: null,
     defaultedKeys: [],
     overrides: [],
     isPlanChoiceRequired: false,
@@ -176,7 +165,6 @@ describe('resolvePlanAccess — the plan entitlement (D3, BL2, BL3)', () => {
         graceEndsAt: daysAfter(daysAgo(4), LAPSE_GRACE_DAYS),
         trialEndsAt: null,
         ...ON_CREATOR,
-        seatLimit: null,
         defaultedKeys: [],
         overrides: [],
         isPlanChoiceRequired: false,
@@ -193,7 +181,6 @@ describe('resolvePlanAccess — the plan entitlement (D3, BL2, BL3)', () => {
       graceEndsAt: daysAfter(daysAgo(30), LAPSE_GRACE_DAYS),
       trialEndsAt: null,
       ...ON_FREE,
-      seatLimit: null,
       defaultedKeys: [],
       overrides: [],
       isPlanChoiceRequired: false,
@@ -214,7 +201,6 @@ describe('resolvePlanAccess — the plan entitlement (D3, BL2, BL3)', () => {
       graceEndsAt: daysAgo(1),
       trialEndsAt: null,
       ...ON_FREE,
-      seatLimit: null,
       defaultedKeys: [],
       overrides: [],
       isPlanChoiceRequired: false,
@@ -239,7 +225,6 @@ describe('resolvePlanAccess — the plan entitlement (D3, BL2, BL3)', () => {
         plan: { publicId: 'pln_growth', name: 'Growth' },
         features: FREE_PLAN_FEATURES,
       }),
-      seatLimit: null,
       defaultedKeys: [],
       overrides: [],
       isPlanChoiceRequired: true,
@@ -270,7 +255,6 @@ describe('resolvePlanAccess — the plan entitlement (D3, BL2, BL3)', () => {
       trialEndsAt: null,
       plan: null,
       features: null,
-      seatLimit: null,
       defaultedKeys: [],
       overrides: [],
       isPlanChoiceRequired: false,
@@ -295,58 +279,9 @@ describe('resolvePlanAccess — the plan entitlement (D3, BL2, BL3)', () => {
       trialEndsAt: null,
       plan: null,
       features: null,
-      seatLimit: null,
       defaultedKeys: [],
       overrides: [],
       isPlanChoiceRequired: false,
     });
-  });
-});
-
-describe('subscription entitlement helpers', () => {
-  const originalLapseGrace = env.BILLING_DUNNING_GRACE_DAYS;
-  beforeAll(() => {
-    env.BILLING_DUNNING_GRACE_DAYS = LAPSE_GRACE_DAYS;
-  });
-  afterAll(() => {
-    env.BILLING_DUNNING_GRACE_DAYS = originalLapseGrace;
-  });
-
-  it('isDunningEntitlementLapsed: only a dunning status past period end + grace', () => {
-    const lapsedEnd = daysAgo(LAPSE_GRACE_DAYS + 1);
-    const withinEnd = daysAgo(LAPSE_GRACE_DAYS - 1);
-    expect(
-      isDunningEntitlementLapsed({ status: 'PAST_DUE', currentPeriodEnd: lapsedEnd, now: NOW }),
-    ).toBe(true);
-    expect(
-      isDunningEntitlementLapsed({ status: 'UNPAID', currentPeriodEnd: withinEnd, now: NOW }),
-    ).toBe(false);
-    expect(
-      isDunningEntitlementLapsed({ status: 'ACTIVE', currentPeriodEnd: lapsedEnd, now: NOW }),
-    ).toBe(false);
-  });
-
-  it('requiresFreeSeatCeiling: no row, an unpaid status or a lapsed dunning one', () => {
-    expect(requiresFreeSeatCeiling({ seatState: null, now: NOW })).toBe(true);
-    for (const status of ['INCOMPLETE', 'PAUSED']) {
-      expect(
-        requiresFreeSeatCeiling({
-          seatState: { status, current_period_end: daysAgo(-10) },
-          now: NOW,
-        }),
-      ).toBe(true);
-    }
-    expect(
-      requiresFreeSeatCeiling({
-        seatState: { status: 'PAST_DUE', current_period_end: daysAgo(LAPSE_GRACE_DAYS + 1) },
-        now: NOW,
-      }),
-    ).toBe(true);
-    expect(
-      requiresFreeSeatCeiling({
-        seatState: { status: 'ACTIVE', current_period_end: daysAgo(-10) },
-        now: NOW,
-      }),
-    ).toBe(false);
   });
 });

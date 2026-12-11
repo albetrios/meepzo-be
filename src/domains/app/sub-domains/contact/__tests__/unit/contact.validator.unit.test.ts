@@ -5,6 +5,7 @@ import {
   normalizeContactEmail,
   normalizeContactPhone,
   normalizeContactTag,
+  readStoredContactFilter,
   validateContactBulkActionBody,
   validateListContactTagsQuery,
   validateListContactsQuery,
@@ -112,6 +113,14 @@ describe('validateListContactsQuery (route 18)', () => {
     });
   });
 
+  it("reads conditions as its text, 2 to 4,000 characters; the tree is the service's (CT1)", () => {
+    expect(listQuery({ conditions: '{}' }).conditionsText).toBe('{}');
+    expect(listQuery({ conditions: 'x'.repeat(4000) }).conditionsText).toHaveLength(4000);
+    expect(listQuery().conditionsText).toBeUndefined();
+    expect(refusedFields({ conditions: 'x' })).toEqual(['conditions']);
+    expect(refusedFields({ conditions: 'x'.repeat(4001) })).toEqual(['conditions']);
+  });
+
   it.each(['last_message_received_at', 'first_seen_at', 'username'])('accepts sort=%s', (sort) => {
     expect(listQuery({ sort }).sort).toBe(sort);
   });
@@ -136,6 +145,19 @@ describe('validateListContactsQuery (route 18)', () => {
     [{ first_seen_to: '2026-11-01T00:00:00' }, 'first_seen_to'],
     [{ automation_id: 'con_k7x9m2pqr4w8n1v3a1b2c' }, 'automation_id'],
     [{ automation_id: 'aut_short' }, 'automation_id'],
+    [{ is_unread: 'yes' }, 'is_unread'],
+    [{ is_window_open: '1' }, 'is_window_open'],
+    [{ assignee: 'someone' }, 'assignee'],
+    [{ assignee: 'ME' }, 'assignee'],
+    [{ assignee: 'mem_k7x9m2pqr4w8n1v3a1b2c' }, 'assignee'],
+    [{ tags: 'vip', tags_match: 'some' }, 'tags_match'],
+    [{ tags: 'vip', tags_match: 'ALL' }, 'tags_match'],
+    [{ followers_min: '-1' }, 'followers_min'],
+    [{ followers_min: '' }, 'followers_min'],
+    [{ followers_min: 'many' }, 'followers_min'],
+    [{ followers_min: '1e3' }, 'followers_min'],
+    [{ followers_max: '1.5' }, 'followers_max'],
+    [{ followers_max: '2147483648' }, 'followers_max'],
   ])('refuses %j naming %s', (query, field) => {
     expect(refusedFields(query)).toContain(field);
   });
@@ -148,6 +170,67 @@ describe('validateListContactsQuery (route 18)', () => {
     expect(listQuery({ automation_id: 'aut_k7x9m2pqr4w8n1v3a1b2c' }).automationPublicId).toBe(
       'aut_k7x9m2pqr4w8n1v3a1b2c',
     );
+  });
+
+  it.each([
+    ['me', 'true', 'false', { assignee: 'me', isUnread: true, isWindowOpen: false }],
+    ['none', 'false', 'true', { assignee: 'none', isUnread: false, isWindowOpen: true }],
+  ] as const)(
+    'reads assignee=%s, is_unread=%s and is_window_open=%s (feat-audience CT4, CT9)',
+    (assignee, isUnread, isWindowOpen, expected) => {
+      expect(
+        listQuery({ assignee, is_unread: isUnread, is_window_open: isWindowOpen }),
+      ).toMatchObject(expected);
+    },
+  );
+
+  it.each(['all', 'any', 'none'] as const)(
+    'reads tags_match=%s beside tags (feat-audience CT5)',
+    (tagsMatch) => {
+      expect(listQuery({ tags: 'vip,giveaway', tags_match: tagsMatch })).toMatchObject({
+        tags: ['vip', 'giveaway'],
+        tagsMatch,
+      });
+    },
+  );
+
+  it('leaves tags_match unset without one — the twin reads it as all, today (feat-audience CT5)', () => {
+    expect(listQuery({ tags: 'vip' }).tagsMatch).toBeUndefined();
+  });
+
+  it('refuses tags_match without tags (feat-audience CT5, AC-9)', () => {
+    expect(refusedFields({ tags_match: 'any' })).toEqual(['tags_match']);
+  });
+
+  it('reads followers_min and followers_max as whole numbers, both inclusive, 0 to 2,147,483,647 (feat-audience CT6)', () => {
+    expect(listQuery({ followers_min: '100', followers_max: '5000' })).toMatchObject({
+      followersMin: 100,
+      followersMax: 5000,
+    });
+    expect(listQuery({ followers_min: '0', followers_max: '2147483647' })).toMatchObject({
+      followersMin: 0,
+      followersMax: 2147483647,
+    });
+    expect(listQuery({ followers_min: '100', followers_max: '100' })).toMatchObject({
+      followersMin: 100,
+      followersMax: 100,
+    });
+    const unset = listQuery();
+    expect(unset.followersMin).toBeUndefined();
+    expect(unset.followersMax).toBeUndefined();
+  });
+
+  it('refuses followers_min above followers_max at followers_min (feat-audience CT6, AC-8)', () => {
+    expect(refusedFields({ followers_min: '101', followers_max: '100' })).toEqual([
+      'followers_min',
+    ]);
+  });
+
+  it('leaves assignee, is_unread and is_window_open unset when absent', () => {
+    const query = listQuery();
+    expect(query.assignee).toBeUndefined();
+    expect(query.isUnread).toBeUndefined();
+    expect(query.isWindowOpen).toBeUndefined();
   });
 
   it('refuses the unknown parameters search and instagram_account_id (strict)', () => {
@@ -244,7 +327,93 @@ describe('validateContactBulkActionBody (route 21)', () => {
       filter: { tags: 'vip', is_opted_out: 'false' },
     });
     expect(paused.tag).toBeNull();
-    expect(paused.filter).toMatchObject({ tags: ['vip'], isOptedOut: false });
+    // The filter as sent: stored and queued verbatim, re-read in each piece (feat-audience CB1).
+    expect(paused.filter).toEqual({ tags: 'vip', is_opted_out: 'false' });
+  });
+
+  it('accepts conditions in the filter, within the list query bounds (feat-audience CB1)', () => {
+    const conditions = '{"op":"and","items":[{"field":"has_email","value":true}]}';
+    expect(
+      validateContactBulkActionBody({
+        channel_account_id: ACCOUNT_ID,
+        action: 'add_tag',
+        tag: 'vip',
+        filter: { tags: 'lead', conditions },
+      }).filter,
+    ).toEqual({ tags: 'lead', conditions });
+    expect(
+      refusedFieldsOf(() =>
+        validateContactBulkActionBody({
+          channel_account_id: ACCOUNT_ID,
+          action: 'add_tag',
+          tag: 'vip',
+          filter: { conditions: 'x'.repeat(4001) },
+        }),
+      ),
+    ).toContain('filter');
+  });
+
+  it('keeps assignee, is_unread and is_window_open in the filter as sent (feat-audience CB2)', () => {
+    const filter = { assignee: 'me', is_unread: 'true', is_window_open: 'false' };
+    expect(
+      validateContactBulkActionBody({
+        channel_account_id: ACCOUNT_ID,
+        action: 'add_tag',
+        tag: 'vip',
+        filter,
+      }).filter,
+    ).toEqual(filter);
+    expect(
+      refusedFieldsOf(() =>
+        validateContactBulkActionBody({
+          channel_account_id: ACCOUNT_ID,
+          action: 'add_tag',
+          tag: 'vip',
+          filter: { assignee: 'everyone' },
+        }),
+      ),
+    ).toContain('filter');
+  });
+
+  it('keeps tags_match and the follower range in the filter, and a stored copy reads back the same (feat-audience CT5, CT6, CB1)', () => {
+    const filter = validateContactBulkActionBody({
+      channel_account_id: ACCOUNT_ID,
+      action: 'add_tag',
+      tag: 'vip',
+      filter: { tags: 'lead', tags_match: 'none', followers_min: '10', followers_max: 2000 },
+    }).filter;
+    expect(filter).toEqual({
+      tags: 'lead',
+      tags_match: 'none',
+      followers_min: 10,
+      followers_max: 2000,
+    });
+    // The job and the action row carry the parsed filter; each piece re-reads it strictly.
+    expect(readStoredContactFilter(JSON.parse(JSON.stringify(filter)))).toMatchObject({
+      tags: ['lead'],
+      tagsMatch: 'none',
+      followersMin: 10,
+      followersMax: 2000,
+    });
+  });
+
+  it.each<[Record<string, unknown>, string]>([
+    [{ tags_match: 'any' }, 'tags_match without tags'],
+    [{ followers_min: 11, followers_max: 10 }, 'a minimum above the maximum'],
+    [{ followers_min: null }, 'a null bound'],
+    [{ followers_max: -1 }, 'a negative bound'],
+  ])('refuses a filter of %j — %s (feat-audience CT5, CT6)', (filter) => {
+    expect(
+      refusedFieldsOf(() =>
+        validateContactBulkActionBody({
+          channel_account_id: ACCOUNT_ID,
+          action: 'add_tag',
+          tag: 'vip',
+          filter,
+        }),
+      ),
+    ).toContain('filter');
+    expect(readStoredContactFilter(filter)).toBeNull();
   });
 
   it.each([

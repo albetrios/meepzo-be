@@ -27,8 +27,9 @@ export type OwnerProblemKind = (typeof OWNER_PROBLEM_KINDS)[number];
 /**
  * The problem kind told at once for a stop reason (WC-57); a reason not listed is told as
  * `long_stop` after {@link OWNER_PROBLEM_LONG_STOP_MINUTES}. `login_expired` is the reconnect
- * notice's (IA9 — the account breaks and its holders are told), and `plan_limit` the month's own
- * 100 % notice (WC-56), so neither is told here.
+ * notice's (IA9 — the account breaks and its holders are told), so it is not told here; nor is
+ * `plan_limit` — nothing writes it any more (change-flowdm-no-limits IS8) and a row still open at
+ * the deploy, drained by the month wake within a minute, must not be mailed as `long_stop`.
  */
 export const OWNER_PROBLEM_KIND_BY_STOP_REASON: Readonly<Record<string, OwnerProblemKind>> = {
   blocked: 'blocked',

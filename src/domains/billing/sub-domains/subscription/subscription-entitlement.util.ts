@@ -16,7 +16,7 @@ const DUNNING_STATUSES = new Set<string>(['PAST_DUE', 'UNPAID']);
 
 /**
  * Unpaid states that never earned the plan: INCOMPLETE (first payment pending) and PAUSED (trial
- * ended without a payment method). Both hold the Free ceiling until payment lands.
+ * ended without a payment method). Both hold Free's features until payment lands.
  */
 export const UNPAID_ENTITLEMENT_STATUSES: ReadonlySet<string> = new Set<string>([
   'INCOMPLETE',
@@ -36,61 +36,16 @@ export function entitlementGraceEndsAt({ currentPeriodEnd }: { currentPeriodEnd:
   );
 }
 
-/**
- * F4: true when the subscription is in dunning (PAST_DUE / UNPAID) and its grace
- * ({@link entitlementGraceEndsAt}) has passed, so its entitlement has lapsed to the Free tier.
- * ACTIVE / TRIALING and within-grace dunning keep the full plan.
- */
-export function isDunningEntitlementLapsed({
-  status,
-  currentPeriodEnd,
-  now,
-}: {
-  status: string;
-  currentPeriodEnd: Date;
-  now: Date;
-}): boolean {
-  if (!DUNNING_STATUSES.has(status)) return false;
-  return now.getTime() > entitlementGraceEndsAt({ currentPeriodEnd }).getTime();
-}
-
-/**
- * Whether an organization's live subscription row leaves it on the Free-tier seat ceiling: no live
- * subscription, an unpaid one ({@link UNPAID_ENTITLEMENT_STATUSES}) or a dunning one past its grace.
- *
- * @remarks
- * The REQ-4 seat decision `SubscriptionService` makes for the subscription response's `seats_total`
- * and the add-member seat check. `seatState` is the organization's non-terminal row, or `null`.
- */
-export function requiresFreeSeatCeiling({
-  seatState,
-  now,
-}: {
-  seatState: { status: string; current_period_end: Date } | null;
-  now: Date;
-}): boolean {
-  return (
-    !seatState ||
-    UNPAID_ENTITLEMENT_STATUSES.has(seatState.status) ||
-    isDunningEntitlementLapsed({
-      status: seatState.status,
-      currentPeriodEnd: seatState.current_period_end,
-      now,
-    })
-  );
-}
-
 function planEntitlement(
   plan: PlanAccessPlan | null,
-): Pick<PlanAccess, 'plan' | 'features' | 'seatLimit' | 'defaultedKeys'> {
+): Pick<PlanAccess, 'plan' | 'features' | 'defaultedKeys'> {
   return plan
     ? {
         plan: { publicId: plan.public_id, name: plan.name },
         features: plan.features,
-        seatLimit: plan.included_seats,
         defaultedKeys: [...plan.defaulted_keys],
       }
-    : { plan: null, features: null, seatLimit: null, defaultedKeys: [] };
+    : { plan: null, features: null, defaultedKeys: [] };
 }
 
 /**
@@ -167,7 +122,7 @@ function resolvePlanEntitlement({
     entitlement,
     trialEndsAt = null,
   }: {
-    entitlement: Pick<PlanAccess, 'plan' | 'features' | 'seatLimit' | 'defaultedKeys'>;
+    entitlement: Pick<PlanAccess, 'plan' | 'features' | 'defaultedKeys'>;
     trialEndsAt?: Date | null;
   }): Omit<PlanAccess, 'isPlanChoiceRequired' | 'overrides'> => ({
     state: PLAN_ACCESS_STATE.ACTIVE,

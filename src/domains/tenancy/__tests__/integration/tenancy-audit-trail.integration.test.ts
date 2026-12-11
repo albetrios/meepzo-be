@@ -510,7 +510,7 @@ describe('tenancy audit trail — organization governance changes reach the audi
       expect.objectContaining({
         actor_user_public_id: owner.public_id,
         organization_public_id: organization.public_id,
-        metadata: { api_key_id: keyId },
+        metadata: { api_key_id: keyId, scopes_defaulted: false },
       }),
     ]);
     await expectEveryStagedRowToDrain();
@@ -520,6 +520,28 @@ describe('tenancy audit trail — organization governance changes reach the audi
     expect(listed.statusCode).toBe(200);
     const actions = (listed.json() as { data: { action: string }[] }).data.map((row) => row.action);
     expect(actions).toContain('organization.api_key.create');
+  });
+
+  it('marks an API key created without scopes as defaulted in its audit row (change-sign-in AK4)', async () => {
+    const { token, organization, owner } = await createOrganizationContext();
+
+    const minted = await send({
+      token,
+      method: 'POST',
+      path: '/tenancy/organization/api-keys',
+      payload: { name: 'audit-defaulted' },
+    });
+    expect(minted.statusCode, minted.body).toBe(200);
+    const keyId = (minted.json() as { data: { api_key: { id: string } } }).data.api_key.id;
+
+    expect(await stagedRows('organization.api_key.create')).toEqual([
+      expect.objectContaining({
+        actor_user_public_id: owner.public_id,
+        organization_public_id: organization.public_id,
+        metadata: { api_key_id: keyId, scopes_defaulted: true },
+      }),
+    ]);
+    await expectEveryStagedRowToDrain();
   });
 
   it("records an organization's creation in its own log, and its deletion at WARNING", async () => {

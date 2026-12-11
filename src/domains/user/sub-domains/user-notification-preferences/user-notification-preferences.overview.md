@@ -7,11 +7,14 @@ Parent: [user](../../user.overview.md)
 ## Purpose
 
 A person's notification choices per **kind × channel** (feat-instagram-dm-sending UN9, UN10, P87):
-`GET /users/me/notification-preferences` (route 135) answers the nine kinds of `NOTIFICATION_KINDS`
-(`src/shared/constants/notification.constants.ts`) — automation problem, direct message limit,
-contact details left, team change, billing, weekly summary, broadcast or past comments done — each
-with its types and its `EMAIL`, `IN_APP`, `WEB_PUSH` channels (`is_enabled`, `is_default`,
-`is_locked`). `PUT` (route 136) saves 1–27 `{ kind, channel, is_enabled }` items. The notify dispatch
+`GET /users/me/notification-preferences` (route 135) answers the eight kinds of `NOTIFICATION_KINDS`
+(`src/shared/constants/notification.constants.ts`) — automation problem, contact details left, team
+change, billing, weekly summary, broadcast or past comments done, team inbox new message, team inbox
+reply window closing — each with its types and its `EMAIL`, `IN_APP`, `WEB_PUSH` channels
+(`is_enabled`, `is_default`, `is_locked`). `PUT` (route 136) saves 1–24 `{ kind, channel, is_enabled }`
+items; the retired kind `direct_message_limit` (`RETIRED_NOTIFICATION_KIND_NAMES`) is accepted and
+dropped before the save for one release (change-flowdm-no-limits D32) — its type
+`billing.usage_threshold` is in no kind, and its stored rows are no longer read. The notify dispatch
 reads the same rows before each send (`notification-dispatch.service.ts`, UN11).
 
 ## Key invariants
@@ -39,4 +42,4 @@ stateDiagram-v2
 ## Failure modes
 
 - **Billing email set off** → `422` with reason `notification_preference_locked`; nothing is written.
-- **Empty list, over 27 items, a repeated kind × channel, an unknown kind or channel (`SMS`)** → `400`.
+- **Empty list, over 24 items, a repeated kind × channel, an unknown kind or channel (`SMS`)** → `400`.

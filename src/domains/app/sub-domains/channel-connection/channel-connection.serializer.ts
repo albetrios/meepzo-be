@@ -9,7 +9,6 @@ import {
 } from './channel-connection.constants.js';
 import type { ChannelConnectionProvider } from './channel-connection-state.js';
 import type {
-  ChannelAccountPlanRoomOutput,
   ChannelConnectionAccount,
   ChannelConnectionAccountOutput,
   ChannelConnectionOutput,
@@ -86,21 +85,6 @@ export function serializeChannelConnection({
     channel_accounts: accounts.map(serializeChannelConnectionAccount),
     created_at: connection.created_at.toISOString(),
     updated_at: connection.updated_at.toISOString(),
-  };
-}
-
-/** The plan's room for channel accounts (1.6 `plan_room`). */
-export function serializeChannelAccountPlanRoom({
-  accounts_max,
-  accounts_used,
-}: {
-  accounts_max: number;
-  accounts_used: number;
-}): ChannelAccountPlanRoomOutput {
-  return {
-    accounts_max,
-    accounts_used,
-    accounts_free: Math.max(0, accounts_max - accounts_used),
   };
 }
 

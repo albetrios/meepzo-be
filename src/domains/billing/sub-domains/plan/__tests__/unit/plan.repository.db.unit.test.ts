@@ -4,6 +4,8 @@ import { createTestPlan } from '@/tests/factories/plan.factory.js';
 import { PlanRepository } from '@/domains/billing/sub-domains/plan/plan.repository.js';
 import { database } from '@/infrastructure/database/connection.js';
 import { plans } from '@/domains/billing/sub-domains/plan/plan.schema.js';
+import { plan_prices } from '@/domains/billing/sub-domains/plan/plan-price.schema.js';
+import { getOperatorDatabase } from '@/tests/helpers/operator-database.js';
 import { eq } from 'drizzle-orm';
 import { FREE_PLAN_FEATURES } from '@/domains/billing/sub-domains/plan/seed/plan.reference.seed.js';
 import { generatePublicId } from '@/shared/utils/identity/public-id.util.js';
@@ -50,25 +52,41 @@ describe('PlanRepository (database)', () => {
   });
 
   // sec-B7: findByStripePriceId is the price→plan lookup the webhook uses to map a
-  // Dashboard-driven plan change back to the local plan. It must match EITHER the monthly
-  // or the yearly price column, and must never resolve an inactive (decommissioned) plan.
-  it('findByStripePriceId matches the yearly price column and excludes inactive plans (sec-B7)', async () => {
-    const plan = await createTestPlan({ name: 'Stripe-Linked Plan' });
-    // The factory does not set Stripe price ids; set them directly (same pattern as is_active above).
-    await database
-      .update(plans)
-      .set({
-        stripe_price_monthly_id: 'price_monthly_live',
-        stripe_price_yearly_id: 'price_yearly_live',
-      })
-      .where(eq(plans.id, plan.id));
+  // Dashboard-driven plan change back to the local plan. It matches the Stripe price of ANY
+  // `billing.plan_prices` row — either interval, any currency — hands back the matched row (the
+  // interval and currency the subscription is billed in, change-billing-and-team D1), and must
+  // never resolve an inactive (decommissioned) plan.
+  it('findByStripePriceId matches a price row of any interval and currency and excludes inactive plans (sec-B7)', async () => {
+    const plan = await createTestPlan({
+      name: 'Stripe-Linked Plan',
+      stripePriceMonthlyId: 'price_monthly_live',
+      stripePriceYearlyId: 'price_yearly_live',
+      otherCurrencyPrices: [
+        {
+          currency: 'INR',
+          priceMonthly: '2499.00',
+          priceYearly: '23988.00',
+          stripePriceMonthlyId: 'price_monthly_live_inr',
+        },
+      ],
+    });
 
-    // Resolves via the YEARLY column, not only the monthly one — the `or(...)` covers both.
+    // Resolves via the yearly row, not only the monthly one, and says which row matched.
     const byYearly = await repository.findByStripePriceId('price_yearly_live');
     expect(byYearly?.public_id).toBe(plan.public_id);
-    // …and via the monthly column.
+    expect(byYearly?.matchedPrice).toMatchObject({ currency: 'USD', billing_cycle: 'YEARLY' });
+    // …and via the monthly row.
     const byMonthly = await repository.findByStripePriceId('price_monthly_live');
-    expect(byMonthly?.public_id).toBe(plan.public_id);
+    expect(byMonthly?.matchedPrice).toMatchObject({ currency: 'USD', billing_cycle: 'MONTHLY' });
+    // …and via a price in another currency, with every price of the plan attached.
+    const byInr = await repository.findByStripePriceId('price_monthly_live_inr');
+    expect(byInr?.public_id).toBe(plan.public_id);
+    expect(byInr?.matchedPrice).toMatchObject({
+      currency: 'INR',
+      billing_cycle: 'MONTHLY',
+      amount: '2499.00',
+    });
+    expect(byInr?.prices).toHaveLength(4);
 
     // A retired plan whose price id still matches must NOT resolve: the `is_active = true` guard
     // stops the webhook from re-pinning a subscription onto a decommissioned plan.
@@ -79,30 +97,61 @@ describe('PlanRepository (database)', () => {
     expect(await repository.findByStripePriceId('price_unknown')).toBeNull();
   });
 
-  // findFreePlanSeatCeiling drives the entitlement floor for organizations with no active subscription:
-  // the cheapest ACTIVE plan's included_seats (served by idx_plans_active_price). A cheaper
-  // INACTIVE plan must be ignored, and an unlimited (null) cheapest plan means "no ceiling".
-  it('findFreePlanSeatCeiling returns the cheapest ACTIVE plan seat ceiling, ignoring cheaper inactive plans', async () => {
-    // Cheapest row overall is inactive → must be skipped despite the lowest price.
-    const cheapInactive = await createTestPlan({
-      name: 'Cheap Retired',
-      priceMonthly: '1.00',
-      includedSeats: 99,
+  it('keeps a retired price beside its replacement and still maps a subscription on it (review RV-8)', async () => {
+    const plan = await createTestPlan({
+      name: 'Repriced Plan',
+      stripePriceMonthlyId: 'price_monthly_old',
     });
-    await database.update(plans).set({ is_active: false }).where(eq(plans.id, cheapInactive.id));
-    // Cheapest ACTIVE plan → its included_seats (2) is the ceiling.
-    await createTestPlan({ name: 'Entry Active', priceMonthly: '5.00', includedSeats: 2 });
-    await createTestPlan({ name: 'Pro Active', priceMonthly: '20.00', includedSeats: 25 });
+    const newMonthlyPrice = (stripe_price_id: string) => ({
+      public_id: generatePublicId('planPrice'),
+      plan_id: plan.id,
+      currency: 'USD' as const,
+      billing_cycle: 'MONTHLY' as const,
+      amount: '39.00',
+      stripe_price_id,
+      is_active: true,
+    });
 
-    expect(await repository.findFreePlanSeatCeiling()).toBe(2);
+    // A second active price for the same plan, currency and interval is refused…
+    await expect(
+      getOperatorDatabase().insert(plan_prices).values(newMonthlyPrice('price_monthly_clash')),
+    ).rejects.toMatchObject({
+      cause: expect.objectContaining({ constraint: 'idx_plan_prices_plan_currency_billing_cycle' }),
+    });
+    // …but a price change switches the old row off and adds the new one beside it.
+    await getOperatorDatabase()
+      .update(plan_prices)
+      .set({ is_active: false })
+      .where(eq(plan_prices.stripe_price_id, 'price_monthly_old'));
+    await getOperatorDatabase().insert(plan_prices).values(newMonthlyPrice('price_monthly_new'));
+
+    // A subscription still billed on the retired price maps to its plan and interval.
+    const byOld = await repository.findByStripePriceId('price_monthly_old');
+    expect(byOld?.public_id).toBe(plan.public_id);
+    expect(byOld?.matchedPrice).toMatchObject({ billing_cycle: 'MONTHLY', is_active: false });
+    const byNew = await repository.findByStripePriceId('price_monthly_new');
+    expect(byNew?.matchedPrice).toMatchObject({ amount: '39.00', is_active: true });
   });
 
-  it('findFreePlanSeatCeiling returns null when the cheapest active plan grants unlimited seats', async () => {
-    // Cheapest active plan has included_seats = null (unlimited) → no Free-tier ceiling to enforce.
-    await createTestPlan({ name: 'Unlimited Entry', priceMonthly: '5.00', includedSeats: null });
-    await createTestPlan({ name: 'Higher Tier', priceMonthly: '20.00', includedSeats: 25 });
+  it('reads each plan with its prices, and a plan without a price above zero as Free', async () => {
+    const paid = await createTestPlan({
+      name: 'Paid',
+      otherCurrencyPrices: [{ currency: 'INR', priceMonthly: '2499.00', priceYearly: '23988.00' }],
+    });
+    await createTestPlan({ name: 'Free', priceMonthly: '0.00', priceYearly: '0.00' });
 
-    expect(await repository.findFreePlanSeatCeiling()).toBeNull();
+    const byId = await repository.findById(paid.id);
+    expect(
+      byId?.prices.map((price) => [price.currency, price.billing_cycle, price.amount]).sort(),
+    ).toEqual([
+      ['INR', 'MONTHLY', '2499.00'],
+      ['INR', 'YEARLY', '23988.00'],
+      ['USD', 'MONTHLY', '9.99'],
+      ['USD', 'YEARLY', '99.99'],
+    ]);
+    const free = await repository.findFreePlan();
+    expect(free?.name).toBe('Free');
+    expect(free?.prices).toEqual([]);
   });
 
   it('findAllActive answers the active plans cheapest first (route 100)', async () => {
@@ -112,7 +161,17 @@ describe('PlanRepository (database)', () => {
 
     const activePlans = await repository.findAllActive();
     expect(activePlans.map((row) => row.name)).toEqual(['Zero', 'Middle', 'Dear']);
-    expect(activePlans[0]?.features).toEqual(FREE_PLAN_FEATURES);
+    // Read as stored without the two limits (PL3, PLC3, PLC4), plus the core switch the row lacks
+    // filled off (change-flowdm-no-limits PL4).
+    const {
+      message_month_limit: _storedMonthLimit,
+      channel_accounts_max: _storedAccountsMax,
+      ...freeFeaturesAsRead
+    } = FREE_PLAN_FEATURES;
+    expect(activePlans[0]?.features).toEqual({
+      ...freeFeaturesAsRead,
+      feature_switches: { ...FREE_PLAN_FEATURES.feature_switches, audit_log: false },
+    });
   });
 
   // AC-11.2 (write half): `chk_plans_features` refuses a row whose features miss a key, carry an

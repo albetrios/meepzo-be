@@ -47,6 +47,7 @@ The catalog's `O` column (backed by [`route-organization-scope.json`](../../../t
 | Set up payment method | `POST /api/v1/billing/payment-methods/setup` | `BILLING` |
 | Create subscription | `POST /api/v1/billing/subscriptions` | `BILLING` |
 | Change plan | `POST /api/v1/billing/subscriptions/{subscription_id}/change-plan` | `BILLING` |
+| Preview a plan or interval change | `GET /api/v1/billing/subscriptions/{subscription_id}/change-plan/preview` | `BILLING` |
 | Cancel subscription | `POST /api/v1/billing/subscriptions/{subscription_id}/cancel` | `BILLING` |
 | Resume subscription | `POST /api/v1/billing/subscriptions/{subscription_id}/resume` | `BILLING` |
 
@@ -109,9 +110,12 @@ MFA and WebAuthn routes split by **who the caller already is**:
   - `DELETE /api/v1/auth/me/mfa/:mfa_method_id`
   - `POST /api/v1/auth/me/mfa/enroll`
   - `POST /api/v1/auth/me/mfa/enroll/confirm`
+  - `POST /api/v1/auth/me/mfa/recovery-codes`
   - `POST /api/v1/auth/me/mfa/verify`
   - `POST /api/v1/auth/me/webauthn/register/options`
   - `POST /api/v1/auth/me/webauthn/register/verify`
+  - `POST /api/v1/auth/me/webauthn/step-up/options`
+  - `POST /api/v1/auth/me/webauthn/step-up/verify`
 - **Public login flow (unauthenticated)** — used **during login**, before a session exists; these stayed at the top level:
   - `POST /api/v1/auth/mfa/login`
   - `POST /api/v1/auth/webauthn/authenticate/options`

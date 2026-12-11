@@ -175,7 +175,7 @@ export async function generateTestTokenAndSession(options: {
  * Generate a test token for a super admin user.
  *
  * @remarks A-2: the account gets an enrolled MFA factor, the token's session has proved it
- * (`amr: ['mfa']`, which `requireRole` demands of a super_admin) and holds a recent password
+ * (`amr: ['mfa']`, which `requireRole` demands of a super_admin) and holds a recent 2FA (`mfa`)
  * step-up (the admin delete / suspend routes demand a strong one). A test of either refusal mints
  * its own token with {@link generateTestToken}.
  */

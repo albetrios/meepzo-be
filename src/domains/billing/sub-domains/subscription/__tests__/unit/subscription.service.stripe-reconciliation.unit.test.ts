@@ -9,14 +9,6 @@ import type { PlanService } from '@/domains/billing/sub-domains/plan/plan.servic
 import type { SubscriptionRepository } from '@/domains/billing/sub-domains/subscription/subscription.repository.js';
 import type { PaymentProvider } from '@/domains/billing/sub-domains/subscription/payment-provider.port.js';
 
-// REQ-4: stub the seat-sync producer queue so changePlan's best-effort enqueue never opens Redis.
-vi.mock(
-  '@/domains/billing/sub-domains/subscription/queues/subscription-seat-sync.queue.js',
-  () => ({
-    enqueueSubscriptionSeatSyncBestEffort: vi.fn(),
-  }),
-);
-
 // audit-#B4: run the create critical section transparently — the lock itself is covered in
 // redis-lock.util.unit.test.ts; here it must not open a real Redis connection.
 vi.mock('@/infrastructure/cache/redis-lock.util.js', () => ({
@@ -80,8 +72,8 @@ describe('SubscriptionService — Stripe reconciliation (sec-B1+B2+B3+B4)', () =
     features: {},
     is_active: true,
     metadata: {},
-    stripe_price_id_monthly: 'price_mo',
-    stripe_price_id_yearly: 'price_yr',
+    // No price rows: the provider's price pick is mocked (`getProviderPriceId` → 'price_mo').
+    prices: [],
   };
   const subscription = {
     id: 9,
@@ -205,6 +197,60 @@ describe('SubscriptionService — Stripe reconciliation (sec-B1+B2+B3+B4)', () =
     });
     const updatePayload = vi.mocked(repository.update).mock.calls[0]![2];
     expect(updatePayload.last_stripe_event_created_at).toEqual(fixedNow);
+  });
+
+  // ── change-billing-and-team review RV-6 ─────────────────────────────────────────────
+  const pricedPlan = (options: { id: number; public_id: string; monthly: string }) => ({
+    ...plan,
+    ...options,
+    prices: [
+      { currency: 'USD', billing_cycle: 'MONTHLY', amount: options.monthly, is_active: true },
+      { currency: 'USD', billing_cycle: 'YEARLY', amount: '100.00', is_active: true },
+    ],
+  });
+
+  it('changePlan() to yearly does not swap Stripe back when the local write fails (review RV-6)', async () => {
+    const pro = pricedPlan({ id: plan.id, public_id: 'plan_pro', monthly: '10.00' });
+    vi.mocked(planService.requireActivePlanByPublicId).mockResolvedValueOnce(pro as never);
+    vi.mocked(planService.requirePlanRecordByInternalId).mockResolvedValueOnce(pro as never);
+    vi.mocked(repository.update).mockRejectedValueOnce(new Error('write failed'));
+
+    await expect(
+      service.changePlan({
+        scope,
+        subscription_public_id: 'sub_public',
+        body: { plan_id: 'plan_pro', billing_cycle: 'yearly' },
+      }),
+    ).rejects.toThrow('write failed');
+
+    // Stripe has billed the new year: a swap back would bill again; the webhook syncs the row.
+    expect(paymentProvider.updateSubscriptionPrice).toHaveBeenCalledTimes(1);
+    expect(paymentProvider.compensatePlanChange).not.toHaveBeenCalled();
+  });
+
+  it('changePlan() up on the same interval still swaps Stripe back when the local write fails', async () => {
+    const cheaper = pricedPlan({ id: plan.id, public_id: 'plan_pro', monthly: '10.00' });
+    const dearer = pricedPlan({ id: plan.id + 1, public_id: 'plan_max', monthly: '20.00' });
+    vi.mocked(organizationService.requireOrganizationByPublicId).mockResolvedValueOnce({
+      ...organization,
+      currency: 'USD',
+    } as never);
+    vi.mocked(planService.requireActivePlanByPublicId).mockResolvedValueOnce(dearer as never);
+    vi.mocked(planService.requirePlanRecordByInternalId).mockResolvedValueOnce(cheaper as never);
+    vi.mocked(repository.update).mockRejectedValueOnce(new Error('write failed'));
+
+    await expect(
+      service.changePlan({
+        scope,
+        subscription_public_id: 'sub_public',
+        body: { plan_id: 'plan_max' },
+      }),
+    ).rejects.toThrow('write failed');
+
+    expect(paymentProvider.compensatePlanChange).toHaveBeenCalledWith({
+      providerSubscriptionId: 'sub_xxx',
+      previousProviderPriceId: 'price_mo',
+    });
   });
 
   // ── sec-B4 ──────────────────────────────────────────────────────────────────────────

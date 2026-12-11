@@ -7,20 +7,6 @@ import {
   SUPPORTED_OAUTH_PROVIDERS,
 } from '@/domains/auth/sub-domains/auth-method/oauth/oauth.types.js';
 
-/**
- * PASSWORD-ROUTES-DISABLED — Zod schema for the `POST /api/v1/auth/login` request body (email +
- * password). The route is registered only when `PASSWORD_ROUTES_ENABLED` is true (owner
- * 2026-11-25, P251).
- */
-export const LoginDto = z
-  .object({
-    email: trimmedEmail(),
-    password: trimmedStringMinMax({ min: 1, max: 128 }),
-  })
-  .strict();
-/** Inferred input type of {@link LoginDto} (PASSWORD-ROUTES-DISABLED). */
-export type LoginInput = z.infer<typeof LoginDto>;
-
 /** Zod schema for the `POST /api/v1/auth/email/send-code` request body. */
 export const EmailSendCodeDto = z
   .object({
@@ -64,6 +50,31 @@ export const EmailConfirmDto = z
 /** Inferred input type of {@link EmailConfirmDto}. */
 export type EmailConfirmInput = z.infer<typeof EmailConfirmDto>;
 
+/**
+ * Zod schema for the `POST /api/v1/auth/me/email-change` request body (change-sign-in route 13,
+ * EM2): the new sign-in address — trimmed, lower-cased, at most 255 characters, no `+` in a Gmail
+ * address (`trimmedEmail`).
+ */
+export const EmailChangeRequestDto = z
+  .object({
+    email: trimmedEmail(),
+  })
+  .strict();
+/** Inferred input type of {@link EmailChangeRequestDto}. */
+export type EmailChangeRequestInput = z.infer<typeof EmailChangeRequestDto>;
+
+/**
+ * Zod schema for the `POST /api/v1/auth/me/email-change/confirm` request body (change-sign-in
+ * route 14, EM6): the six-digit code emailed to the new address — the same field as the step-up.
+ */
+export const EmailChangeConfirmDto = z
+  .object({
+    code: emailVerificationCodeField(),
+  })
+  .strict();
+/** Inferred input type of {@link EmailChangeConfirmDto}. */
+export type EmailChangeConfirmInput = z.infer<typeof EmailChangeConfirmDto>;
+
 /** Zod schema for the `POST /api/v1/users/me/email-confirmation` request body — none: the signed-in person is the subject (UN6). */
 export const RequestEmailConfirmationDto = z.object({}).strict();
 /** Inferred input type of {@link RequestEmailConfirmationDto}. */
@@ -97,69 +108,6 @@ export const CreateAuthMethodDto = z
   .strict();
 /** Inferred input type of {@link CreateAuthMethodDto}. */
 export type CreateAuthMethodInput = z.infer<typeof CreateAuthMethodDto>;
-
-// Password (PASSWORD-ROUTES-DISABLED — only while PASSWORD_ROUTES_ENABLED is true)
-
-/** Minimum / maximum length and character-class requirements for a NEW password. */
-const PASSWORD_MIN_LENGTH = 12;
-const PASSWORD_MAX_LENGTH = 128;
-const PASSWORD_MIN_CHARACTER_CLASSES = 3;
-
-/** Counts how many of {lowercase, uppercase, digit, symbol} appear in `value`. */
-function countPasswordCharacterClasses(value: string): number {
-  let classes = 0;
-  if (/[a-z]/.test(value)) classes += 1;
-  if (/[A-Z]/.test(value)) classes += 1;
-  if (/\d/.test(value)) classes += 1;
-  if (/[^a-z\d]/i.test(value)) classes += 1;
-  return classes;
-}
-
-/**
- * PASSWORD-ROUTES-DISABLED — shared strength policy for every password-set entry point (reset,
- * change) so the rule cannot drift between them: trimmed, 12–128 chars, and at least 3 of 4
- * character classes (lowercase, uppercase, digit, symbol).
- *
- * @remarks
- * Login and `current_password` verify an EXISTING credential and intentionally keep
- * `trimmedStringMinMax({ min: 1, max: 128 })` — applying a strength policy there would lock out
- * users whose password predates the policy.
- */
-export function passwordPolicy(): z.ZodType<string> {
-  return trimmedStringMinMax({ min: PASSWORD_MIN_LENGTH, max: PASSWORD_MAX_LENGTH }).refine(
-    (value) => countPasswordCharacterClasses(value) >= PASSWORD_MIN_CHARACTER_CLASSES,
-    { message: 'errors:validation.passwordComplexity' },
-  );
-}
-
-/** PASSWORD-ROUTES-DISABLED — Zod schema for the `POST /api/v1/auth/password/forgot` request body. */
-export const ForgotPasswordDto = z
-  .object({
-    email: trimmedEmail(),
-  })
-  .strict();
-/** Inferred input type of {@link ForgotPasswordDto} (PASSWORD-ROUTES-DISABLED). */
-export type ForgotPasswordInput = z.infer<typeof ForgotPasswordDto>;
-
-/** PASSWORD-ROUTES-DISABLED — Zod schema for the `POST /api/v1/auth/password/reset` request body (reset token + a policy-compliant new password). */
-export const ResetPasswordDto = z
-  .object({
-    token: trimmedStringMinMax({ min: 1, max: 512 }),
-    password: passwordPolicy(),
-  })
-  .strict();
-/** Inferred input type of {@link ResetPasswordDto} (PASSWORD-ROUTES-DISABLED). */
-export type ResetPasswordInput = z.infer<typeof ResetPasswordDto>;
-
-/** PASSWORD-ROUTES-DISABLED — Zod schema for the authenticated `POST /api/v1/auth/password/change` request body. */
-export const ChangePasswordDto = z
-  .object({
-    current_password: trimmedStringMinMax({ min: 1, max: 128 }),
-    new_password: passwordPolicy(),
-  })
-  .strict();
-/** Inferred input type of {@link ChangePasswordDto} (PASSWORD-ROUTES-DISABLED). */
-export type ChangePasswordInput = z.infer<typeof ChangePasswordDto>;
 
 /**
  * Zod schema for the `POST /api/v1/auth/step-up` request body — re-authentication by the 6-digit
@@ -204,6 +152,15 @@ export const MfaEnrollConfirmDto = z
   .strict();
 /** Inferred input type of {@link MfaEnrollConfirmDto}. */
 export type MfaEnrollConfirmInput = z.infer<typeof MfaEnrollConfirmDto>;
+
+/**
+ * Zod schema for the authenticated `POST /api/v1/auth/me/mfa/recovery-codes` request body — none:
+ * the signed-in person's codes are replaced (change-sign-in route 12, MF1). `{}` is accepted; any
+ * field is a `400`.
+ */
+export const MfaRecoveryCodesRegenerateDto = z.object({}).strict();
+/** Inferred input type of {@link MfaRecoveryCodesRegenerateDto}. */
+export type MfaRecoveryCodesRegenerateInput = z.infer<typeof MfaRecoveryCodesRegenerateDto>;
 
 /** Public login MFA step after the first factor (email code, OAuth or passkey) — no JWT yet. */
 export const MfaLoginVerifyDto = z

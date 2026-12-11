@@ -192,6 +192,7 @@ describe('rate-limit-presets', () => {
       STRICT_PUBLIC_RATE_LIMIT,
       STRICT_AUTHED_RATE_LIMIT,
       ORGANIZATION_SCOPED_AUTHED_RATE_LIMIT,
+      EXPENSIVE_ORGANIZATION_SCOPED_AUTHED_RATE_LIMIT,
       STRICT_PUBLIC_PER_EMAIL_RATE_LIMIT_OPTIONS,
     } = await import('@/shared/middlewares/rate-limit/rate-limit-presets.constants.js');
     const request = { ip: '2001:db8:1:2:aaaa:bbbb:cccc:dddd', body: {}, auth: null } as never;
@@ -199,6 +200,7 @@ describe('rate-limit-presets', () => {
       STRICT_PUBLIC_RATE_LIMIT.config.rateLimit.keyGenerator,
       STRICT_AUTHED_RATE_LIMIT.config.rateLimit.keyGenerator,
       ORGANIZATION_SCOPED_AUTHED_RATE_LIMIT.config.rateLimit.keyGenerator,
+      EXPENSIVE_ORGANIZATION_SCOPED_AUTHED_RATE_LIMIT.config.rateLimit.keyGenerator,
       STRICT_PUBLIC_PER_EMAIL_RATE_LIMIT_OPTIONS.keyGenerator,
     ];
     for (const keyGenerator of keyGenerators) {
@@ -259,6 +261,41 @@ describe('rate-limit-presets', () => {
     } as never);
     expect(unauthenticated).toBe('ip:203.0.113.7');
   });
+  it('the expensive organization-scoped preset keeps the expensive budget (5 / 5 min) on the preHandler hook', async () => {
+    mockEnv.RATE_LIMIT_RELAXED_CAPS = false;
+    const { EXPENSIVE_AUTHED_RATE_LIMIT, EXPENSIVE_ORGANIZATION_SCOPED_AUTHED_RATE_LIMIT } =
+      await import('@/shared/middlewares/rate-limit/rate-limit-presets.constants.js');
+    const expensive = EXPENSIVE_ORGANIZATION_SCOPED_AUTHED_RATE_LIMIT.config.rateLimit;
+
+    expect(expensive.max).toBe(5);
+    expect(expensive.timeWindow).toBe(5 * 60_000);
+    expect(expensive.hook).toBe('preHandler');
+    expect(expensive.max).toBe(EXPENSIVE_AUTHED_RATE_LIMIT.config.rateLimit.max);
+    expect(expensive.timeWindow).toBe(EXPENSIVE_AUTHED_RATE_LIMIT.config.rateLimit.timeWindow);
+  });
+
+  it('the expensive organization-scoped preset gives two tenants’ API keys behind one IP their own buckets (audit #14)', async () => {
+    const { EXPENSIVE_AUTHED_RATE_LIMIT, EXPENSIVE_ORGANIZATION_SCOPED_AUTHED_RATE_LIMIT } =
+      await import('@/shared/middlewares/rate-limit/rate-limit-presets.constants.js');
+    const keyGenerator =
+      EXPENSIVE_ORGANIZATION_SCOPED_AUTHED_RATE_LIMIT.config.rateLimit.keyGenerator;
+    const firstTenant = {
+      ip: '203.0.113.7',
+      auth: { kind: 'apiKey', apiKeyPublicId: 'apikey-1', organizationPublicId: 'organization-1' },
+    } as never;
+    const secondTenant = {
+      ip: '203.0.113.7',
+      auth: { kind: 'apiKey', apiKeyPublicId: 'apikey-2', organizationPublicId: 'organization-2' },
+    } as never;
+
+    expect(await keyGenerator(firstTenant)).toBe('organization:organization-1:actor:apikey-1');
+    expect(await keyGenerator(secondTenant)).toBe('organization:organization-2:actor:apikey-2');
+    // The user-or-IP preset puts both in the one `ip:` bucket — why the contact routes left it.
+    const userOrIpKeyGenerator = EXPENSIVE_AUTHED_RATE_LIMIT.config.rateLimit.keyGenerator;
+    expect(await userOrIpKeyGenerator(firstTenant)).toBe('ip:203.0.113.7');
+    expect(await userOrIpKeyGenerator(secondTenant)).toBe('ip:203.0.113.7');
+  });
+
   /*
    * Regression (same defect as the global limiter's): `@fastify/rate-limit` calls `onExceeding`
    * on every request it ALLOWS — `if (!isExceeded) { …; params.onExceeding(req, key); return }` —

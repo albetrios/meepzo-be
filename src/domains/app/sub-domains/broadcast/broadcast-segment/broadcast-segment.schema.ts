@@ -18,7 +18,7 @@ import { organizations } from '@/domains/tenancy/sub-domains/organization/organi
 import { channel_accounts } from '@/domains/app/sub-domains/channel-account/channel-account.schema.js';
 import { CHANNEL_ACCOUNT_CHANNELS } from '@/domains/app/sub-domains/channel-account/channel-account.constants.js';
 import { SEGMENT_NAME_MAX_LENGTH } from './broadcast-segment.constants.js';
-import type { SegmentConditions } from './broadcast-segment.dto.js';
+import type { SegmentConditions } from './broadcast-segment-condition.dto.js';
 
 /**
  * `app.segments` — a saved audience of one channel account (feat-instagram-dm-sending routes-final

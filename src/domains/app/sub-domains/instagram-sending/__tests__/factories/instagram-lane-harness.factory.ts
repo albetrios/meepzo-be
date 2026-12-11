@@ -131,7 +131,7 @@ export function buildLaneHarness({
   const core = new InstagramSendCoreService({
     laneService,
     messageService,
-    gateService: new InstagramSendGateService({ laneService, redis: null }),
+    gateService: new InstagramSendGateService({ redis: null }),
     accessService: {
       readSendAccess: async () => access,
       readSendPace: async () => pace.value,
@@ -142,7 +142,6 @@ export function buildLaneHarness({
       forgetAttachment: async () => true,
     },
     sendingStateService: new SendingStateService(),
-    readMonthLimit: async () => 1000,
     breakPort: {
       markConnectionBroken: async () => true,
       markAccountBroken: async () => true,

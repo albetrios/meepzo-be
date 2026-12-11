@@ -3,10 +3,12 @@ import { NotFoundError } from '@/shared/errors/index.js';
 import { resetPlanCatalogMemoForTests } from '@/domains/billing/sub-domains/plan/plan-catalog-memo.js';
 import {
   PlanService,
+  findActivePlanPrice,
   isPaidPlan,
   supportsPlanBillingCycle,
   yearlyPricePerMonth,
 } from '@/domains/billing/sub-domains/plan/plan.service.js';
+import { buildTestPlanPrices } from '@/tests/factories/plan-price.factory.js';
 import type { PlanRepository } from '@/domains/billing/sub-domains/plan/plan.repository.js';
 import {
   CREATOR_PLAN_FEATURES,
@@ -25,6 +27,8 @@ const planRow = {
   // BL12 (P83): the typed features flow through toOutput.
   features: CREATOR_PLAN_FEATURES,
   included_seats: null,
+  // change-billing-and-team D1: amounts come from the price rows, not the columns above.
+  prices: buildTestPlanPrices({ priceMonthly: '10.00', priceYearly: '100.00' }),
   created_at: new Date(),
   updated_at: new Date(),
 };
@@ -50,12 +54,44 @@ describe('PlanService', () => {
       stripe_price_yearly_id: null,
       created_by_user_id: null,
       updated_by_user_id: null,
+      prices: [],
     });
     const output = await service.getByPublicId('plan_public');
     expect(output.price_monthly).toBe('0.00');
     expect(output.price_yearly).toBeNull();
     expect(output.price_yearly_per_month).toBeNull();
     expect(output.billing_cycles).toEqual(['monthly']);
+    expect(output.prices).toEqual([]);
+  });
+
+  it('change-billing-and-team D6: lists every active price, INR before USD, monthly before yearly; the single fields stay USD', async () => {
+    vi.mocked(repository.findByPublicId).mockResolvedValueOnce({
+      ...planRow,
+      price_monthly: '1.00',
+      price_yearly: '2.00',
+      prices: [
+        ...buildTestPlanPrices({ priceMonthly: '29.00', priceYearly: '276.00' }),
+        ...buildTestPlanPrices({
+          currency: 'INR',
+          priceMonthly: '2499.00',
+          priceYearly: '23988.00',
+        }),
+        { ...buildTestPlanPrices({ currency: 'INR', priceMonthly: '1.00' })[0]!, is_active: false },
+      ].reverse(),
+    } as never);
+    const output = await service.getByPublicId('plan_public');
+    expect(output.prices).toEqual([
+      { currency: 'INR', billing_cycle: 'monthly', amount: '2499.00', amount_per_month: '2499.00' },
+      { currency: 'INR', billing_cycle: 'yearly', amount: '23988.00', amount_per_month: '1999.00' },
+      { currency: 'USD', billing_cycle: 'monthly', amount: '29.00', amount_per_month: '29.00' },
+      { currency: 'USD', billing_cycle: 'yearly', amount: '276.00', amount_per_month: '23.00' },
+    ]);
+    // The old columns are not read: the single fields come from the USD price rows.
+    expect(output.price_monthly).toBe('29.00');
+    expect(output.price_yearly).toBe('276.00');
+    expect(output.price_yearly_per_month).toBe('23.00');
+    expect(output.currency).toBe('USD');
+    expect(output.billing_cycles).toEqual(['monthly', 'yearly']);
   });
 
   beforeEach(() => {
@@ -104,8 +140,7 @@ describe('PlanService', () => {
   it('BL13: answers the yearly price per month — price_yearly ÷ 12, two decimals', async () => {
     vi.mocked(repository.findByPublicId).mockResolvedValue({
       ...planRow,
-      price_monthly: '29.00',
-      price_yearly: '276.00',
+      prices: buildTestPlanPrices({ priceMonthly: '29.00', priceYearly: '276.00' }),
     } as never);
     const plan = await service.getByPublicId('plan_public');
     expect(plan.price_yearly_per_month).toBe('23.00');
@@ -172,16 +207,55 @@ describe('PlanService', () => {
 });
 
 describe('isPaidPlan — the one definition of a paid plan', () => {
-  it('is a price above zero on either cycle; zero on both is the Free plan', () => {
-    expect(isPaidPlan({ plan: { price_monthly: '1999.00', price_yearly: '0.00' } })).toBe(true);
-    expect(isPaidPlan({ plan: { price_monthly: '0.00', price_yearly: '19990.00' } })).toBe(true);
-    expect(isPaidPlan({ plan: { price_monthly: '0.00', price_yearly: '0.00' } })).toBe(false);
+  it('is a price above zero in any currency and cycle; no price above zero is the Free plan', () => {
+    expect(isPaidPlan({ plan: { prices: [{ amount: '1999.00' }, { amount: '0.00' }] } })).toBe(
+      true,
+    );
+    expect(isPaidPlan({ plan: { prices: [{ amount: '0.00' }, { amount: '19990.00' }] } })).toBe(
+      true,
+    );
+    expect(isPaidPlan({ plan: { prices: [{ amount: '0.00' }] } })).toBe(false);
+    expect(isPaidPlan({ plan: { prices: [] } })).toBe(false);
   });
 
   it('decides annual billing: the Free plan renews monthly only', () => {
-    const free = { price_monthly: '0', price_yearly: '0' };
+    const free = { prices: [] };
     expect(supportsPlanBillingCycle({ plan: free, billingCycle: 'yearly' })).toBe(false);
     expect(supportsPlanBillingCycle({ plan: free, billingCycle: 'monthly' })).toBe(true);
     expect(supportsPlanBillingCycle({ plan: planRow, billingCycle: 'yearly' })).toBe(true);
+  });
+});
+
+describe('findActivePlanPrice — the one price pick (change-billing-and-team R1)', () => {
+  const prices = [
+    ...buildTestPlanPrices({
+      priceMonthly: '29.00',
+      priceYearly: '276.00',
+      stripePriceMonthlyId: 'price_usd_month',
+    }),
+    ...buildTestPlanPrices({ currency: 'INR', priceMonthly: '2499.00', priceYearly: '23988.00' }),
+  ];
+
+  it('picks the active row of the currency and cycle', () => {
+    expect(
+      findActivePlanPrice({ plan: { prices }, currency: 'USD', billingCycle: 'monthly' }),
+    ).toMatchObject({
+      currency: 'USD',
+      billing_cycle: 'MONTHLY',
+      stripe_price_id: 'price_usd_month',
+    });
+    expect(
+      findActivePlanPrice({ plan: { prices }, currency: 'INR', billingCycle: 'yearly' }),
+    ).toMatchObject({ currency: 'INR', billing_cycle: 'YEARLY', amount: '23988.00' });
+  });
+
+  it('answers null for a retired price or a currency the plan is not priced in', () => {
+    const retired = prices.map((price) => ({ ...price, is_active: false }));
+    expect(
+      findActivePlanPrice({ plan: { prices: retired }, currency: 'USD', billingCycle: 'monthly' }),
+    ).toBeNull();
+    expect(
+      findActivePlanPrice({ plan: { prices: [] }, currency: 'INR', billingCycle: 'monthly' }),
+    ).toBeNull();
   });
 });

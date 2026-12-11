@@ -37,7 +37,7 @@ import {
 import { channel_accounts } from '@/domains/app/sub-domains/channel-account/channel-account.schema.js';
 import { automations } from '@/domains/app/sub-domains/automation/automation.schema.js';
 import { segments } from '@/domains/app/sub-domains/broadcast/broadcast-segment/broadcast-segment.schema.js';
-import type { SegmentConditions } from '@/domains/app/sub-domains/broadcast/broadcast-segment/broadcast-segment.dto.js';
+import type { SegmentConditions } from '@/domains/app/sub-domains/broadcast/broadcast-segment/broadcast-segment-condition.dto.js';
 import {
   BROADCAST_ACTIVE_STATUSES,
   BROADCAST_CANCELLABLE_STATUSES,
@@ -141,13 +141,15 @@ export interface BroadcastKey {
   broadcastId: number;
 }
 
-/** The draft fields route 73 writes (BC8). */
+/** The draft fields routes 71 and 73 write (BC8; feat-audience BC1 — `skip_in_automation`). */
 export interface BroadcastDraftValues {
   name?: string;
   segment_id?: number | null;
   conditions?: SegmentConditions | null;
   messages?: BroadcastMessages;
   start_automation_id?: number | null;
+  /** Left out on an insert → the column default `true`. */
+  skip_in_automation?: boolean;
 }
 
 /** What route 75's send writes on the draft (BC10). */
@@ -338,7 +340,7 @@ export class BroadcastRepository {
     return rows[0]?.id ?? null;
   }
 
-  /** Saves a new draft (route 71). */
+  /** Saves a new draft (route 71); `skip_in_automation` left out takes the column default `true`. */
   async insert({
     organizationId,
     channelAccount,
@@ -366,6 +368,9 @@ export class BroadcastRepository {
             conditions: values.conditions ?? null,
             messages: values.messages ?? [],
             start_automation_id: values.start_automation_id ?? null,
+            ...(values.skip_in_automation === undefined
+              ? {}
+              : { skip_in_automation: values.skip_in_automation }),
             created_by_user_id: createdByUserId,
             updated_by_user_id: createdByUserId,
           })
@@ -638,13 +643,18 @@ export class BroadcastRepository {
   }
 
   /**
-   * Cancels a live active broadcast whose conditions name an automation that no longer resolves
-   * (fix-broadcast-missing-automation B-08): `scheduled`, `sending` or `waiting_for_chats` becomes
-   * `cancelled` · `automation_gone`; the end duty then settles what already waits. Answers what its
-   * notice names (the organization's public id, its own, its name and who made it), or `null` when
-   * it moved meanwhile — so only the call that cancelled it tells anyone.
+   * Cancels a live active broadcast whose audience can no longer be built: its conditions name an
+   * automation that no longer resolves (`automation_gone`, fix-broadcast-missing-automation B-08) or
+   * no longer read (`audience_invalid`, feat-audience BC5). `scheduled`, `sending` or
+   * `waiting_for_chats` becomes `cancelled` with that reason; the end duty then settles what already
+   * waits. Answers what its notice names (the organization's public id, its own, its name and who
+   * made it), or `null` when it moved meanwhile — so only the call that cancelled it tells anyone.
    */
-  async cancelForAutomationGone({ organizationId, broadcastId }: BroadcastKey): Promise<{
+  async cancelForAudienceProblem({
+    organizationId,
+    broadcastId,
+    reason,
+  }: BroadcastKey & { reason: 'automation_gone' | 'audience_invalid' }): Promise<{
     organizationPublicId: string;
     broadcastPublicId: string;
     name: string;
@@ -655,7 +665,7 @@ export class BroadcastRepository {
       .set({
         status: 'cancelled',
         cancelled_at: sql`now()`,
-        cancel_reason: 'automation_gone',
+        cancel_reason: reason,
         updated_at: broadcastUpdatedAtTimestamp,
       })
       .where(

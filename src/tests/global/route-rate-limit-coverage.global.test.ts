@@ -71,6 +71,8 @@ const GLOBAL_LIMITER_ONLY_ALLOWLIST = new Set<string>([
   'src/domains/app/sub-domains/contact/contact.routes.ts → GET /contacts',
   // The tag list (feat-instagram-dm-sending R10, route 22): a plain authenticated read.
   'src/domains/app/sub-domains/contact/contact.routes.ts → GET /contact-tags',
+  // The property list (feat-audience R7, RC-1): a plain authenticated read.
+  'src/domains/app/sub-domains/contact/contact-property/contact-property.routes.ts → GET /contact-properties',
   // The automation reads (launch R9): plain authenticated reads of the organization's automations.
   'src/domains/app/sub-domains/automation/automation.routes.ts → GET /automations',
   'src/domains/app/sub-domains/automation/automation.routes.ts → GET /automations/:automation_id',

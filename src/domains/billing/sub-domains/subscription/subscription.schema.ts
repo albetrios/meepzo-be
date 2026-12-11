@@ -56,6 +56,9 @@ export const subscriptions = billingSchema
         { onDelete: 'restrict' },
       ),
       scheduled_change_at: timestamp('scheduled_change_at', { withTimezone: true }),
+      // change-billing-and-team D7, D10: the interval a scheduled change moves to (a yearly → monthly
+      // move waits for the end of the paid year) — set only with `scheduled_plan_id`, cleared with it.
+      scheduled_billing_cycle: varchar('scheduled_billing_cycle', { length: 20 }),
       downgrade_keep: jsonb('downgrade_keep').$type<string[]>(),
       last_stripe_event_created_at: timestamp('last_stripe_event_created_at', {
         withTimezone: true,
@@ -124,6 +127,12 @@ export const subscriptions = billingSchema
       check(
         'chk_subs_scheduled_change',
         sql`(${table.scheduled_plan_id} IS NULL) = (${table.scheduled_change_at} IS NULL)`,
+      ),
+      // change-billing-and-team D10: a scheduled interval only beside a scheduled plan. The
+      // migration's expand-phase trigger clears it when the previous release clears the plan alone.
+      check(
+        'chk_subs_scheduled_billing_cycle',
+        sql`${table.scheduled_billing_cycle} IS NULL OR (${table.scheduled_plan_id} IS NOT NULL AND ${table.scheduled_billing_cycle} IN ('MONTHLY', 'YEARLY'))`,
       ),
       check(
         'chk_subs_downgrade_keep',

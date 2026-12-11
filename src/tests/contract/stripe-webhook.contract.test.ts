@@ -97,6 +97,7 @@ describe('Stripe webhook ingestion contract (`constructStripeWebhookEvent` + Str
       compensatePlanChange: async () => {},
       schedulePriceChangeAtPeriodEnd: async () => {},
       releaseScheduledPriceChange: async () => {},
+      previewPriceChange: async () => null,
       detachPaymentMethod: async () => {},
       setDefaultPaymentMethod: async () => {},
     },

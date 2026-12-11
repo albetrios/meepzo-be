@@ -1,5 +1,9 @@
 import type { OrganizationBillingContext } from '@/domains/tenancy/sub-domains/organization/organization.types.js';
-import type { PlanRecord } from '@/domains/billing/sub-domains/plan/plan.service.js';
+import {
+  findActivePlanPrice,
+  type PlanRecord,
+} from '@/domains/billing/sub-domains/plan/plan.service.js';
+import type { PlanPriceCurrency } from '@/domains/billing/sub-domains/plan/plan.constants.js';
 import type { OrganizationService } from '@/domains/tenancy/sub-domains/organization/organization.service.js';
 import type { PaymentProvider, PaymentProviderCreateResult } from './payment-provider.port.js';
 import { omitUndefined } from '@/shared/utils/validation/omit-undefined.util.js';
@@ -12,6 +16,7 @@ import {
   updateStripeSubscription,
   scheduleStripeSubscriptionPriceChange,
   releaseStripeSubscriptionSchedule,
+  previewStripeSubscriptionPriceChange,
   detachStripePaymentMethod,
   setStripeCustomerDefaultPaymentMethod,
 } from '@/infrastructure/payment/stripe.client.js';
@@ -20,6 +25,12 @@ import { AppError, ConfigurationError } from '@/shared/errors/index.js';
 import { toClientFacingOutboundError } from '@/infrastructure/outbound/outbound-error.js';
 import { env } from '@/shared/config/env.config.js';
 import { STRIPE_SUBSCRIPTION_QUANTITY } from './subscription.constants.js';
+
+/**
+ * Stripe's `payment_behavior` on a plan-change swap: an invoice the swap makes at once must be paid,
+ * or Stripe refuses the swap and changes nothing (a declined card → 422 `payment_declined`).
+ */
+const PLAN_CHANGE_PAYMENT_BEHAVIOR = 'error_if_incomplete';
 
 /**
  * The error a failed Stripe mutation surfaces as — the status it means rather than a blanket 503.
@@ -80,6 +91,13 @@ function buildStripeCustomerEmail(organizationPublicId: string): string {
   return `billing+${organizationPublicId}@${fromAddress.slice(atIndex + 1)}`;
 }
 
+/** Whether Stripe answered a request from its idempotency cache (`Idempotent-Replayed: true`). */
+function wasIdempotentReplay(response: unknown): boolean {
+  const headers = (response as { lastResponse?: { headers?: Record<string, string | undefined> } })
+    ?.lastResponse?.headers;
+  return headers?.['idempotent-replayed'] === 'true';
+}
+
 /**
  * Stripe implementation of {@link PaymentProvider}.
  *
@@ -91,7 +109,10 @@ function buildStripeCustomerEmail(organizationPublicId: string): string {
  * not succeed. Compensation
  * helpers (`compensateFailedCreate`, `compensatePlanChange`) intentionally swallow
  * their own errors because they run on an already-failing path where the
- * Stripe webhook remains the reconciliation source of truth.
+ * Stripe webhook remains the reconciliation source of truth. A price swap that
+ * Stripe answers as an idempotent replay is applied once more without the key:
+ * after a compensation, the same-key retry would otherwise record a price Stripe
+ * no longer bills (change-billing-and-team review).
  */
 export class StripePaymentProvider implements PaymentProvider {
   constructor(private readonly organizationService: OrganizationService) {}
@@ -102,19 +123,20 @@ export class StripePaymentProvider implements PaymentProvider {
 
   getProviderPriceId({
     plan,
+    currency,
     billingCycle,
   }: {
-    plan: PlanRecord;
+    plan: Pick<PlanRecord, 'prices'>;
+    currency: PlanPriceCurrency;
     billingCycle: 'monthly' | 'yearly';
   }): string | null {
-    const priceId =
-      billingCycle === 'yearly' ? plan.stripe_price_yearly_id : plan.stripe_price_monthly_id;
-    return priceId ?? null;
+    return findActivePlanPrice({ plan, currency, billingCycle })?.stripe_price_id ?? null;
   }
 
   async createSubscription(input: {
     organization: OrganizationBillingContext;
     plan: PlanRecord;
+    currency: PlanPriceCurrency;
     billingCycle: 'monthly' | 'yearly';
     quantity?: number;
     idempotencyKey?: string;
@@ -123,6 +145,7 @@ export class StripePaymentProvider implements PaymentProvider {
 
     const stripePriceId = this.getProviderPriceId({
       plan: input.plan,
+      currency: input.currency,
       billingCycle: input.billingCycle,
     });
     if (!stripePriceId) {
@@ -256,6 +279,26 @@ export class StripePaymentProvider implements PaymentProvider {
     }
   }
 
+  async previewPriceChange({
+    providerSubscriptionId,
+    providerPriceId,
+  }: {
+    providerSubscriptionId: string;
+    providerPriceId: string;
+  }): Promise<{ amountDueInMinorUnits: number } | null> {
+    if (!isStripeConfigured()) return null;
+    try {
+      const invoice = await previewStripeSubscriptionPriceChange({
+        subscriptionId: providerSubscriptionId,
+        priceId: providerPriceId,
+      });
+      return { amountDueInMinorUnits: invoice.amount_due };
+    } catch (error) {
+      logger.error({ error }, 'stripe.subscription.preview_change.failed');
+      throw toPaymentProviderFailure(error);
+    }
+  }
+
   async releaseScheduledPriceChange({
     providerSubscriptionId,
     idempotencyKey,
@@ -329,13 +372,27 @@ export class StripePaymentProvider implements PaymentProvider {
   }): Promise<void> {
     if (!isStripeConfigured()) return;
     try {
-      await updateStripeSubscription({
+      // A swap Stripe invoices at once (a change of interval restarts the period) is paid now or
+      // refused: Stripe's default would keep the new price on an unpaid invoice (review RV-5).
+      const updated = await updateStripeSubscription({
         subscriptionId: providerSubscriptionId,
         options: omitUndefined({
           priceId: providerPriceId,
+          paymentBehavior: PLAN_CHANGE_PAYMENT_BEHAVIOR,
           idempotencyKey,
         }),
       });
+      if (wasIdempotentReplay(updated)) {
+        // Stripe answered this key's first response without applying the swap again. A failed
+        // local write may have moved the subscription back since (compensatePlanChange) and
+        // released the client's key, so the replay proves nothing about the price Stripe bills
+        // now: set it once more, under no replayed key, before the caller writes the row.
+        logger.warn({ providerSubscriptionId }, 'stripe.subscription.change_plan.replay_reapplied');
+        await updateStripeSubscription({
+          subscriptionId: providerSubscriptionId,
+          options: { priceId: providerPriceId, paymentBehavior: PLAN_CHANGE_PAYMENT_BEHAVIOR },
+        });
+      }
     } catch (error) {
       logger.error({ error }, 'stripe.subscription.change_plan.failed');
       throw toPaymentProviderFailure(error);

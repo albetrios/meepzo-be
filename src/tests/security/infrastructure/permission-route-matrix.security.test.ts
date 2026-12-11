@@ -27,9 +27,6 @@ import { invalidatePermissions } from '@/domains/tenancy/sub-domains/permission/
 import { loadOrganizationPermissionRoutesFromCatalog } from '@/tests/helpers/route-catalog-registry.js';
 import type { FastifyInstance } from 'fastify';
 import { TENANCY_PERMISSIONS } from '@/domains/tenancy/tenancy.permissions.js';
-import { eq } from 'drizzle-orm';
-import { getOperatorDatabase } from '@/tests/helpers/operator-database.js';
-import { plans } from '@/domains/billing/sub-domains/plan/plan.schema.js';
 
 // Keep provider responses deterministic: this suite proves permission dispatch,
 // while signed webhook/provider transport contracts are exercised separately.
@@ -115,6 +112,10 @@ function materializeOrganizationScopedPath(
     /\/app\/(contacts|contact-tags|contact-properties|segments|broadcasts)$/.test(route.path)
   ) {
     return `${path}?channel_account_id=${publicIdPlaceholderFor('channelAccount')}`;
+  }
+  // The change preview names its target plan (change-billing-and-team SB3).
+  if (route.method === 'GET' && route.path.endsWith('/change-plan/preview')) {
+    return `${path}?plan_id=${publicIdPlaceholderFor('plan')}`;
   }
   // The inbox's changes poll needs its cursor (feat-instagram-inbox route 157).
   if (route.method === 'GET' && route.path.endsWith('/social/instagram/conversations/changes')) {
@@ -293,16 +294,11 @@ function routeNeedsExistingPlan(route: (typeof organizationPermissionRoutes)[num
 }
 
 async function createPermissionMatrixPlan() {
-  const plan = await createTestPlan();
   // The authorized half needs a configured billing fixture; missing prices now fail closed.
-  await getOperatorDatabase()
-    .update(plans)
-    .set({
-      stripe_price_monthly_id: 'price_permission_matrix',
-      stripe_price_yearly_id: 'price_permission_matrix_yearly',
-    })
-    .where(eq(plans.id, plan.id));
-  return plan;
+  return createTestPlan({
+    stripePriceMonthlyId: 'price_permission_matrix',
+    stripePriceYearlyId: 'price_permission_matrix_yearly',
+  });
 }
 
 function idempotencyHeadersForPermissionRoute(

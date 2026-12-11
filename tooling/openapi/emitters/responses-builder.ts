@@ -225,6 +225,20 @@ const GET_ROUTE_KEYS_ANSWERING_CONFLICT = new Set<string>([
 ]);
 
 /**
+ * The GET routes that answer 422 (response-codes.md: 422 is for mutating routes) — a read that
+ * previews a write and refuses what the write refuses.
+ *
+ * @remarks
+ * `GET /billing/subscriptions/{subscription_id}/change-plan/preview` runs change-plan's own checks
+ * (change-billing-and-team routes-final § 3, D9): a personal organization, a terminal subscription,
+ * `plan_not_available_for_billing_cycle` and `subscription_required` are its 422s too. Keyed by
+ * `"<METHOD> <openapi-path>"`.
+ */
+const GET_ROUTE_KEYS_ANSWERING_UNPROCESSABLE = new Set<string>([
+  'GET /api/v1/billing/subscriptions/{subscription_id}/change-plan/preview',
+]);
+
+/**
  * Derives this route's own per-field 400 `errors` array — body fields first
  * (from the request schema map), then path params (with their exact id
  * pattern), then query fields — so every fallback 400 example names fields the
@@ -427,10 +441,11 @@ export function buildResponses(
       },
     };
   }
-  if (isMutating) {
-    // 422 covers business-rule rejections (UnprocessableEntityError) and the
-    // idempotency middleware's key-reuse-with-different-payload fingerprint check,
-    // which guards every mutating route accepting X-Idempotency-Key.
+  if (isMutating || GET_ROUTE_KEYS_ANSWERING_UNPROCESSABLE.has(routeKey)) {
+    // 422 covers business-rule rejections (UnprocessableEntityError) and, on a mutating
+    // route, the idempotency middleware's key-reuse-with-different-payload fingerprint check
+    // (X-Idempotency-Key). A GET in GET_ROUTE_KEYS_ANSWERING_UNPROCESSABLE takes no key: its
+    // 422 is the business rule alone.
     responses['422'] = {
       description: translate('unprocessableEntity', 'Unprocessable Entity'),
       content: {
@@ -439,7 +454,9 @@ export function buildResponses(
           example: errorExample(
             'request_error',
             'unprocessable_entity',
-            'Business rule violation or X-Idempotency-Key reused with a different payload',
+            isMutating
+              ? 'Business rule violation or X-Idempotency-Key reused with a different payload'
+              : 'Business rule violation',
           ),
         }),
       },

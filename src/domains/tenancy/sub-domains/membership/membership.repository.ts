@@ -101,6 +101,7 @@ export interface MembershipOrganizationUserDataExportRow {
 /**
  * Raw user summary from {@link MembershipRepository.resolveUserSummariesByInternalIds}. `avatar_url`
  * is the RAW stored object key (or absolute provider URL) — the service presigns it before serializing.
+ * `last_active_at` is the user's last sign-in refresh (null = never; change-billing-and-team D12).
  */
 export interface MembershipUserSummaryRow {
   public_id: string;
@@ -108,6 +109,7 @@ export interface MembershipUserSummaryRow {
   first_name: string | null;
   last_name: string | null;
   avatar_url: string | null;
+  last_active_at: Date | null;
 }
 
 /** Raw role summary from {@link MembershipRepository.resolveRoleSummariesByInternalIds}. */
@@ -292,11 +294,12 @@ export class MembershipRepository {
   }
 
   /**
-   * Maps internal user ids to display SUMMARIES (public id + email + name + raw avatar key) for the
-   * membership serializer's embedded `user` object. `auth.users` is FORCE RLS (self-scoped) and
-   * these reads run under organization-only context, so a plain join would match zero rows under the app
-   * role — delegate to the SECURITY DEFINER batch resolver (RLS bypass by ownership). Batched to
-   * avoid an N+1 per list page; `avatar_url` is the RAW stored key — the service presigns it.
+   * Maps internal user ids to display SUMMARIES (public id + email + name + raw avatar key + last
+   * activity time) for the membership serializer's embedded `user` object. `auth.users` is FORCE
+   * RLS (self-scoped) and these reads run under organization-only context, so a plain join would
+   * match zero rows under the app role — delegate to the SECURITY DEFINER batch resolver (RLS
+   * bypass by ownership). Batched to avoid an N+1 per list page; `avatar_url` is the RAW stored
+   * key — the service presigns it.
    */
   async resolveUserSummariesByInternalIds(
     userInternalIds: readonly number[],
@@ -309,7 +312,7 @@ export class MembershipRepository {
       sql`, `,
     );
     const result = await getContextFreeDatabase().execute(
-      sql`SELECT id, public_id, email, first_name, last_name, avatar_url FROM auth.resolve_user_summaries_by_ids(ARRAY[${userIdValues}]::bigint[])`,
+      sql`SELECT id, public_id, email, first_name, last_name, avatar_url, last_active_at FROM auth.resolve_user_summaries_by_ids(ARRAY[${userIdValues}]::bigint[])`,
     );
     const rows = (
       Array.isArray(result) ? result : ((result as { rows?: unknown[] }).rows ?? [])
@@ -320,6 +323,7 @@ export class MembershipRepository {
       first_name: string | null;
       last_name: string | null;
       avatar_url: string | null;
+      last_active_at: Date | string | null;
     }[];
     return new Map(
       rows.map((row) => [
@@ -330,6 +334,7 @@ export class MembershipRepository {
           first_name: row.first_name,
           last_name: row.last_name,
           avatar_url: row.avatar_url,
+          last_active_at: row.last_active_at === null ? null : new Date(row.last_active_at),
         },
       ]),
     );

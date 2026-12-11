@@ -357,7 +357,9 @@ export async function resumeStripeSubscription({
 /**
  * Updates a Stripe subscription's price and/or metadata. When `priceId` is set the
  * current subscription item is retrieved first so the swap targets the existing line
- * item (avoids creating a second item alongside the original).
+ * item (avoids creating a second item alongside the original). `paymentBehavior` is Stripe's
+ * `payment_behavior` for an invoice the update makes at once: `error_if_incomplete` (a plan
+ * change) refuses the update, changing nothing, when that invoice cannot be paid.
  */
 export async function updateStripeSubscription({
   subscriptionId,
@@ -367,6 +369,7 @@ export async function updateStripeSubscription({
   options: {
     priceId?: string;
     metadata?: Record<string, string>;
+    paymentBehavior?: Stripe.SubscriptionUpdateParams.PaymentBehavior;
     requestId?: string;
     idempotencyKey?: string;
   };
@@ -391,6 +394,10 @@ export async function updateStripeSubscription({
 
         if (options.metadata) {
           params.metadata = options.metadata;
+        }
+
+        if (options.paymentBehavior) {
+          params.payment_behavior = options.paymentBehavior;
         }
 
         return stripe.subscriptions.update(
@@ -550,6 +557,63 @@ export async function releaseStripeSubscriptionSchedule(options: {
           }),
         );
         return true;
+      },
+    }),
+  );
+}
+
+/**
+ * Previews the invoice a subscription's price swap would make now, without making it — the change
+ * preview of change-billing-and-team (routes-final § 3, D9): Stripe's `invoices.createPreview` with
+ * the subscription's line item moved to `priceId`, prorated as {@link updateStripeSubscription}'s
+ * swap is (Stripe's default proration, dated now).
+ *
+ * @remarks
+ * - **Algorithm:** retrieves the subscription for its line item, then asks for the preview with
+ *   that item on the new price. A swap that changes the interval (monthly → yearly) restarts the
+ *   billing period, so the preview is the invoice Stripe makes at once — the unused time credited.
+ * - **Failure modes:** a Stripe error is rethrown for the caller's mapping; a subscription with no
+ *   line item is an `Error`.
+ * - **Side effects:** none — a read and a preview (`createPreview` is a POST that creates nothing),
+ *   so no idempotency key; both calls are bounded by `STRIPE_HTTP_TIMEOUT_MS` and not retried by the
+ *   SDK, so a slow Stripe holds this read for two timeouts at most.
+ */
+export async function previewStripeSubscriptionPriceChange(options: {
+  subscriptionId: string;
+  priceId: string;
+  requestId?: string;
+}): Promise<Stripe.Invoice> {
+  return outboundCall(
+    buildOutboundCallOptions({
+      name: 'stripe',
+      requestId: options.requestId,
+      enforceAbortTimeout: false,
+      rethrowIf: (error) => error instanceof Stripe.errors.StripeError,
+      operation: async () => {
+        const stripe = getStripeClient();
+        const subscription = await stripe.subscriptions.retrieve(
+          options.subscriptionId,
+          undefined,
+          {
+            timeout: env.STRIPE_HTTP_TIMEOUT_MS,
+            maxNetworkRetries: 0,
+          },
+        );
+        const itemId = subscription.items.data[0]?.id;
+        if (!itemId) {
+          throw new Error(`stripe.subscription.${options.subscriptionId}: no item to preview`);
+        }
+        return stripe.invoices.createPreview(
+          {
+            subscription: options.subscriptionId,
+            subscription_details: {
+              items: [{ id: itemId, price: options.priceId }],
+              proration_behavior: 'create_prorations',
+              proration_date: Math.floor(Date.now() / 1000),
+            },
+          },
+          { timeout: env.STRIPE_HTTP_TIMEOUT_MS, maxNetworkRetries: 0 },
+        );
       },
     }),
   );

@@ -1,3 +1,4 @@
+import type { ChangePlanDirection } from './subscription-plan-change.util.js';
 import type { PlanFeatures } from '@/domains/billing/sub-domains/plan/plan.types.js';
 import type { PlanSwitchKey } from '@/domains/billing/sub-domains/plan/plan.constants.js';
 import type { EntitlementOverrideEntry } from '@/domains/billing/sub-domains/entitlement/entitlement-override.util.js';
@@ -30,6 +31,11 @@ export interface StripeSubscriptionPriorState extends SubscriptionPublicState {
   billing_cycle: string;
   trial_end: Date | null;
   scheduled_plan_id: number | null;
+  /**
+   * The interval the scheduled change moves to (change-billing-and-team D10); `null` with no
+   * scheduled change, or on one scheduled before the column (read as the row's `billing_cycle`).
+   */
+  scheduled_billing_cycle: string | null;
 }
 
 /** Repository-level input for {@link SubscriptionRepository.create} — already-resolved numeric IDs. */
@@ -85,6 +91,11 @@ export interface SubscriptionUpdateData {
   scheduled_plan_id?: number | null;
   /** When the scheduled change applies (the period end); set exactly with `scheduled_plan_id`. */
   scheduled_change_at?: Date | null;
+  /**
+   * The interval the scheduled change moves to (`MONTHLY` | `YEARLY`, change-billing-and-team D10);
+   * set only with `scheduled_plan_id`, `null` clears it with the plan.
+   */
+  scheduled_billing_cycle?: 'MONTHLY' | 'YEARLY' | null;
   /**
    * BL6: the `cha_…` ids kept active after the move down — only ever written `null` since
    * change-flowdm-no-limits SB1 (a move down keeps every account); the column goes in release 2.
@@ -184,8 +195,11 @@ export interface PlanAccessPlan {
   name: string;
   /** `false` for a switched-off row (Starter, Growth, Pro — BL24). */
   is_active: boolean;
-  price_monthly: string;
-  price_yearly: string;
+  /**
+   * The amount of every one of the plan's prices (`billing.plan_prices`, every currency, interval
+   * and state) — what `isPaidPlan` decides "paid" from; empty for Free.
+   */
+  prices: { amount: string }[];
   features: PlanFeatures;
   /**
    * The feature switches the stored row lacked, filled with their registry default (off) before the
@@ -218,4 +232,38 @@ export interface PlanAccessSubject {
    * read in the same query; `resolvePlanAccess` keeps those in force.
    */
   overrides: EntitlementOverrideEntry[];
+}
+
+/**
+ * What a plan or interval change would do, computed without making it (change-billing-and-team D9,
+ * routes-final § 3.6) — `SubscriptionService.previewChangePlan`'s answer, before serialization.
+ */
+export interface ChangePlanPreview {
+  /** The target plan's public id. */
+  planPublicId: string;
+  /** The interval the change moves to. */
+  billingCycle: 'monthly' | 'yearly';
+  /** The workspace currency every amount is in (K2). */
+  currency: string;
+  direction: ChangePlanDirection;
+  /** `now` for a move up or a take-back; `period_end` for a move down. */
+  takesEffect: 'now' | 'period_end';
+  /** When it takes effect: the preview's own time (`now`) or the current period's end. */
+  takesEffectAt: Date;
+  /** What the provider charges at once, in the currency's minor unit (cents, paise); `0` when nothing is. */
+  amountDueNowInMinorUnits: number;
+  /** The target plan's price per interval, a two-place decimal string (`0.00` for Free). */
+  recurringAmount: string;
+}
+
+/** The public body of the change preview (routes-final § 3.6) — snake_case, amounts as decimal strings (K1). */
+export interface ChangePlanPreviewOutput {
+  plan_id: string;
+  billing_cycle: 'monthly' | 'yearly';
+  currency: string;
+  direction: ChangePlanDirection;
+  takes_effect: 'now' | 'period_end';
+  takes_effect_at: string;
+  amount_due_now: string;
+  recurring_amount: string;
 }

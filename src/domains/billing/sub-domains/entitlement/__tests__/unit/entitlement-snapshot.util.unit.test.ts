@@ -41,8 +41,7 @@ const FREE_PLAN_LACKING_MARK_SEEN: PlanAccessPlan = {
   public_id: 'pln_free',
   name: 'Free',
   is_active: true,
-  price_monthly: '0.00',
-  price_yearly: '0.00',
+  prices: [],
   features: FREE_READ.features,
   defaulted_keys: FREE_READ.defaultedKeys,
 };

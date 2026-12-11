@@ -80,7 +80,7 @@ describe('Security: tenancy grant escalation (API-key scopes, role assignment, o
       organizationId: organization.id,
       permissionCodes,
     });
-    await createMembership({
+    const membership = await createMembership({
       userId: actor.id,
       organizationId: organization.id,
       roleId: role.id,
@@ -91,7 +91,7 @@ describe('Security: tenancy grant escalation (API-key scopes, role assignment, o
       organizationPublicId: organization.public_id,
       stepUp: true,
     });
-    return { owner, organization, actor, role, token };
+    return { owner, organization, actor, role, membership, token };
   }
 
   describe('API-key scopes cannot exceed the caller permission set', () => {
@@ -456,6 +456,32 @@ describe('Security: tenancy grant escalation (API-key scopes, role assignment, o
         token: context.token,
       });
       expect(removed.statusCode, removed.body).toBe(204);
+    });
+  });
+
+  describe('a member cannot change their own roles (change-billing-and-team D11)', () => {
+    it('refuses a manager re-roling itself even to a role it fully holds (403 own_role_fixed)', async () => {
+      // Without the rule the grant guard alone would pass: the narrower role is a subset of the
+      // caller's own codes. A member's roles are changed by another admin, never by themselves.
+      const context = await createMemberHolding([
+        TENANCY_PERMISSIONS.MEMBERSHIP_UPDATE,
+        TENANCY_PERMISSIONS.MEMBERSHIP_READ,
+      ]);
+      const narrowerRole = await createRoleWithPermissions({
+        organizationId: context.organization.id,
+        permissionCodes: [TENANCY_PERMISSIONS.MEMBERSHIP_READ],
+      });
+
+      const refused = await injectAuthenticated(app, {
+        method: 'PATCH',
+        url: testApiPath(`/tenancy/organization/memberships/${context.membership.public_id}`),
+        token: context.token,
+        payload: { role_ids: [narrowerRole.public_id] },
+      });
+      expect(refused.statusCode, refused.body).toBe(403);
+      expect((refused.json() as { error: { reason?: string } }).error.reason).toBe(
+        'own_role_fixed',
+      );
     });
   });
 

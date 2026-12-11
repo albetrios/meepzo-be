@@ -13,5 +13,7 @@ describe('PaymentProvider port', () => {
     expect(typeof provider.updateSubscriptionPrice).toBe('function');
     expect(typeof provider.compensateFailedCreate).toBe('function');
     expect(typeof provider.compensatePlanChange).toBe('function');
+    // change-billing-and-team SB3: the change preview's one provider read.
+    expect(typeof provider.previewPriceChange).toBe('function');
   });
 });

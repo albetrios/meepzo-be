@@ -1250,6 +1250,7 @@ src/
     │   │   │   ├── logout-revokes-token.integration.test.ts
     │   │   │   ├── organization-mfa-enforcement.integration.test.ts
     │   │   │   ├── refresh-preserves-active-organization.integration.test.ts
+    │   │   │   ├── refresh-records-last-active.integration.test.ts
     │   │   │   ├── refresh-reuse-detection.integration.test.ts
     │   │   │   ├── refresh-rotates-token-hash.integration.test.ts
     │   │   │   ├── refresh-session-lifetime.integration.test.ts
@@ -1566,6 +1567,7 @@ src/
     │   │   │   │   └── plan.reference.seed.ts
     │   │   │   ├── plan-catalog-memo.ts
     │   │   │   ├── plan-features.util.ts
+    │   │   │   ├── plan-price.schema.ts
     │   │   │   ├── plan.constants.ts
     │   │   │   ├── plan.controller.ts
     │   │   │   ├── plan.dto.ts
@@ -1642,6 +1644,7 @@ src/
     │   │   │   ├── __tests__/
     │   │   │       ├── integration/
     │   │   │       │   ├── subscription-happy.integration.test.ts
+    │   │   │       │   ├── subscription-interval-switch.integration.test.ts
     │   │   │       │   ├── subscription-lifecycle.integration.test.ts
     │   │   │       │   ├── subscription-payment-method.integration.test.ts
     │   │   │       │   ├── subscription-plan-state-check.integration.test.ts
@@ -1652,12 +1655,14 @@ src/
     │   │   │       │   ├── billing-account.serializer.unit.test.ts
     │   │   │       │   ├── payment-provider.port.unit.test.ts
     │   │   │       │   ├── stripe-payment-provider.email.unit.test.ts
+    │   │   │       │   ├── stripe-payment-provider.replay.unit.test.ts
     │   │   │       │   ├── subscription-entitlement.util.unit.test.ts
     │   │   │       │   ├── subscription-period.util.unit.test.ts
     │   │   │       │   ├── subscription-plan-change.util.unit.test.ts
     │   │   │       │   ├── subscription-plan-state.util.unit.test.ts
     │   │   │       │   ├── subscription-quota-period.db.unit.test.ts
     │   │   │       │   ├── subscription-routes-rate-limit.policy.unit.test.ts
+    │   │   │       │   ├── subscription-scheduled-billing-cycle.db.unit.test.ts
     │   │   │       │   ├── subscription-trial.service.unit.test.ts
     │   │   │       │   ├── subscription.controller.auth-matrix.unit.test.ts
     │   │   │       │   ├── subscription.controller.unit.test.ts
@@ -2078,6 +2083,7 @@ src/
     │   │   │   ├── __tests__/
     │   │   │   │   ├── integration/
     │   │   │   │   │   ├── organization-audit-logs.integration.test.ts
+    │   │   │   │   │   ├── organization-currency.integration.test.ts
     │   │   │   │   │   ├── organization-profile-fields.integration.test.ts
     │   │   │   │   │   ├── organization-slug-logo-color.integration.test.ts
     │   │   │   │   │   ├── organization-status.integration.test.ts
@@ -2085,6 +2091,7 @@ src/
     │   │   │   │   └── unit/
     │   │   │   │   │   ├── default-active-organization.db.unit.test.ts
     │   │   │   │   │   ├── organization-capability.unit.test.ts
+    │   │   │   │   │   ├── organization-currency-migration.db.unit.test.ts
     │   │   │   │   │   ├── organization-logo-color.db.unit.test.ts
     │   │   │   │   │   ├── organization-membership-lookups.db.unit.test.ts
     │   │   │   │   │   ├── organization-offboarding-reconcile.processor.unit.test.ts
@@ -3174,6 +3181,7 @@ src/
     │   │   │   ├── customer.create.response.json
     │   │   │   ├── customer.retrieve.default-pm.response.json
     │   │   │   ├── customer.update.default-pm.response.json
+    │   │   │   ├── invoice.create-preview.response.json
     │   │   │   ├── invoices.list.response.json
     │   │   │   ├── payment-method.detach.response.json
     │   │   │   ├── payment-method.retrieve.response.json
@@ -3232,6 +3240,7 @@ src/
     │   ├── organization-api-key.factory.ts
     │   ├── organization-notification-policy.factory.ts
     │   ├── organization.factory.ts
+    │   ├── plan-price.factory.ts
     │   ├── plan.factory.ts
     │   ├── user-data-export.factory.ts
     │   ├── user.factory.ts
@@ -3600,6 +3609,7 @@ src/
     │   │   ├── tenant-rls-concurrency.security.test.ts
     │   │   ├── upload-rls.security.test.ts
     │   │   ├── uploads-offboarding-rls.security.test.ts
+    │   │   ├── user-last-active.security.test.ts
     │   │   ├── user-public-id-resolver.security.test.ts
     │   │   ├── worker-context-rls-backstop.security.test.ts
     │   │   ├── worker-rls-context.security.test.ts

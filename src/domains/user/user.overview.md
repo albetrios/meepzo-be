@@ -23,6 +23,7 @@ What it does not own: credentials (lives in [auth](src/domains/auth/)), organiza
 - **Soft delete preserves history**: setting `deleted_at` removes the user from API queries; foreign-key references in audit, billing, and tenancy remain intact for forensic value.
 - **GDPR export caps**: `GDPR_EXPORT_MAX_ROWS_PER_TABLE = 1 000` per table per export. Exceeding the cap truncates with a metadata note rather than failing.
 - **GDPR export uses cross-domain services**: `user-data-export` calls `list*ForUserDataExport` on auth, tenancy, notify, and audit services (wired post-construction). See [Dependency Rules in CLAUDE.md](CLAUDE.md).
+- **Last activity (change-billing-and-team D12)**: `users.last_active_at` is written only by `UserService.recordLastActive`, which `POST /auth/refresh` calls — a guarded owner-scoped update, at most once per `LAST_ACTIVE_WRITE_INTERVAL_SECONDS` (300), best-effort. Members read it through `auth.resolve_user_summaries_by_ids` (the member list's `user.last_active_at`).
 - **Settings / preferences default-on**: a missing row implies the platform default (server returns the default in serialization), not "feature disabled".
 
 ## Sub-domains
@@ -88,3 +89,4 @@ See [src/POLICIES.md](src/POLICIES.md):
 
 - `GDPR_EXPORT_MAX_ROWS_PER_TABLE = 1 000`
 - `USER_DATA_EXPORT_PRESIGNED_DOWNLOAD_EXPIRY_SECONDS = 900` (15 minutes — sec-U6)
+- `LAST_ACTIVE_WRITE_INTERVAL_SECONDS = 300` (the last-activity write on refresh, D12)

@@ -478,6 +478,7 @@ describe('Billing — no new trial, the move down and the plan in the context (R
       expect(body.scheduled_change).toStrictEqual({
         plan_id: creator.public_id,
         change_at: subscription.current_period_end,
+        billing_cycle: 'monthly',
       });
       expect(await downgradeKeepOf(subscription.id)).toBeNull();
       expect(paymentProviderCalls).toContainEqual(
@@ -615,6 +616,7 @@ describe('Billing — no new trial, the move down and the plan in the context (R
       expect(subscriptionOf(moved).scheduled_change).toStrictEqual({
         plan_id: creator.public_id,
         change_at: subscription.current_period_end,
+        billing_cycle: 'monthly',
       });
       expect(await downgradeKeepOf(subscription.id)).toBeNull();
 
@@ -654,6 +656,7 @@ describe('Billing — no new trial, the move down and the plan in the context (R
       expect(subscriptionOf(moved).scheduled_change).toStrictEqual({
         plan_id: creator.public_id,
         change_at: subscription.current_period_end,
+        billing_cycle: 'monthly',
       });
     });
   });

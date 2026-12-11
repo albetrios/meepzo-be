@@ -6,11 +6,10 @@ import { cleanupDatabase } from '@/tests/helpers/test-database.js';
 import { createDomainContainers } from '@/worker-containers.js';
 import type { StripeWebhookService } from '@/domains/billing/sub-domains/stripe-webhook/stripe-webhook.service.js';
 import { subscriptions } from '@/domains/billing/sub-domains/subscription/subscription.schema.js';
-import { plans } from '@/domains/billing/sub-domains/plan/plan.schema.js';
 import { createTestUser } from '@/tests/factories/user.factory.js';
 import { createTestOrganization } from '@/tests/factories/organization.factory.js';
+import { createTestPlan } from '@/tests/factories/plan.factory.js';
 import { generatePublicId } from '@/shared/utils/identity/public-id.util.js';
-import { FREE_PLAN_FEATURES } from '@/domains/billing/sub-domains/plan/seed/plan.reference.seed.js';
 
 /**
  * audit-#1 (CRITICAL): an out-of-order `customer.subscription.deleted` delivered
@@ -124,19 +123,12 @@ describe('Stripe Webhook — out-of-order cancellation (audit-#1)', () => {
     const user = await createTestUser();
     const organization = await createTestOrganization({ ownerUserId: user.id });
     organizationPublicId = organization.public_id;
-    const [plan] = await getOperatorDatabase()
-      .insert(plans)
-      .values({
-        public_id: generatePublicId('plan'),
-        name: `OOO Plan ${generatePublicId('plan')}`,
-        price_monthly: '9.99',
-        price_yearly: '99.99',
-        currency: 'USD',
-        features: FREE_PLAN_FEATURES,
-        stripe_price_monthly_id: stripePriceId,
-      })
-      .returning();
-    planId = plan!.id;
+    // The webhook resolves the Stripe price through the plan's price row (change-billing-and-team D1).
+    const plan = await createTestPlan({
+      name: `OOO Plan ${generatePublicId('plan')}`,
+      stripePriceMonthlyId: stripePriceId,
+    });
+    planId = plan.id;
     expect(planId).toBeGreaterThan(0);
   });
 

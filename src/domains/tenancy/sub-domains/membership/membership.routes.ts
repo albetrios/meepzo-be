@@ -64,7 +64,7 @@ export function membershipRoutes(deps: MembershipRoutesDeps): FastifyPluginAsync
         schema: {
           summary: 'List memberships',
           description:
-            "The team list — every status, with roles and the pending invite. Filters: q (name or email), status, role_id (main or extra role); include_ended=true adds ended members. Sort by created_at (default) or name. meta.counts_by_role lists each role that is a live member's main role with how many hold it (Owner first), whatever the filters. Requires membership:read.",
+            "The team list — every status, with roles, the pending invite and each member's last activity (user.last_active_at, null = never). Filters: q (name or email), status, role_id (main or extra role); include_ended=true adds ended members. Sort by created_at (default) or name. meta.counts_by_role lists each role that is a live member's main role with how many hold it (Owner first), whatever the filters. Requires membership:read.",
           tags: ['Membership'],
         },
       },
@@ -78,7 +78,7 @@ export function membershipRoutes(deps: MembershipRoutesDeps): FastifyPluginAsync
         schema: {
           summary: 'Get membership',
           description:
-            'One member — live or ended — with the login summary, roles and staff profile. Requires membership:read.',
+            'One member — live or ended — with the login summary (and its last_active_at), roles and staff profile. Requires membership:read.',
           tags: ['Membership'],
           params: membershipIdParamsDto,
         },
@@ -135,7 +135,7 @@ export function membershipRoutes(deps: MembershipRoutesDeps): FastifyPluginAsync
         schema: {
           summary: 'Update membership',
           description:
-            "Changes a live member's status (active or suspended), roles (role_ids, main first — replaces the list) and staff profile; an ended member takes display_name only. The owner's status and roles cannot change. expected_updated_at refuses a stale save. Requires membership:update.",
+            "Changes a live member's status (active or suspended), roles (role_ids, main first — replaces the list) and staff profile; an ended member takes display_name only. The owner's status and main role cannot change (403 owner_membership_fixed); the owner may set their own extra roles. Any other member cannot change their own roles (403 own_role_fixed) — sending their current roles unchanged with other fields passes. expected_updated_at refuses a stale save. Requires membership:update.",
           tags: ['Membership'],
           params: membershipIdParamsDto,
           body: updateMembershipDto,

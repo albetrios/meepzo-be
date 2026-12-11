@@ -26,6 +26,12 @@ export const PUBLIC_ID_PREFIXES = {
   notification: 'ntf',
   webhook: 'whk',
   plan: 'pln',
+  /**
+   * One price of one plan in one currency for one interval (`billing.plan_prices`,
+   * change-billing-and-team routes-final § 1.3) — never on the wire: the plan read lists prices
+   * without ids.
+   */
+  planPrice: 'pprc',
   subscription: 'sub',
   upload: 'upl',
   userDataExport: 'exp',

@@ -3,7 +3,11 @@ import type {
   PaymentProvider,
   PaymentProviderCreateResult,
 } from '@/domains/billing/sub-domains/subscription/payment-provider.port.js';
-import type { PlanRecord } from '@/domains/billing/sub-domains/plan/plan.service.js';
+import {
+  findActivePlanPrice,
+  type PlanRecord,
+} from '@/domains/billing/sub-domains/plan/plan.service.js';
+import type { PlanPriceCurrency } from '@/domains/billing/sub-domains/plan/plan.constants.js';
 
 /** One call the subscription service made to the payment provider, as the test reads it back. */
 export type PaymentProviderCall =
@@ -19,6 +23,7 @@ export type PaymentProviderCall =
       providerPriceId: string;
     }
   | { method: 'releaseScheduledPriceChange'; providerSubscriptionId: string }
+  | { method: 'previewPriceChange'; providerSubscriptionId: string; providerPriceId: string }
   | { method: 'detachPaymentMethod'; paymentMethodId: string }
   | {
       method: 'setDefaultPaymentMethod';
@@ -40,6 +45,12 @@ export type PaymentProviderCall =
       providerSubscriptionId: string;
       previousProviderPriceId: string;
     };
+
+/**
+ * What {@link FakePaymentProvider.previewPriceChange} answers is charged at once, in the minor unit
+ * (4,200 → `42.00`) — a fixed amount a test can tell from the plan prices.
+ */
+export const FAKE_PREVIEW_AMOUNT_DUE_IN_MINOR_UNITS = 4200;
 
 /** Every call made to any {@link FakePaymentProvider} since the last {@link resetPaymentProviderCalls}. */
 export const paymentProviderCalls: PaymentProviderCall[] = [];
@@ -68,19 +79,19 @@ export class FakePaymentProvider implements PaymentProvider {
 
   getProviderPriceId({
     plan,
+    currency,
     billingCycle,
   }: {
-    plan: PlanRecord;
+    plan: Pick<PlanRecord, 'prices'>;
+    currency: PlanPriceCurrency;
     billingCycle: 'monthly' | 'yearly';
   }): string | null {
-    return (
-      (billingCycle === 'yearly' ? plan.stripe_price_yearly_id : plan.stripe_price_monthly_id) ??
-      null
-    );
+    return findActivePlanPrice({ plan, currency, billingCycle })?.stripe_price_id ?? null;
   }
 
   async createSubscription(input: {
     plan: PlanRecord;
+    currency: PlanPriceCurrency;
     billingCycle: 'monthly' | 'yearly';
     quantity?: number;
   }): Promise<PaymentProviderCreateResult> {
@@ -88,6 +99,7 @@ export class FakePaymentProvider implements PaymentProvider {
       method: 'createSubscription',
       providerPriceId: this.getProviderPriceId({
         plan: input.plan,
+        currency: input.currency,
         billingCycle: input.billingCycle,
       }),
       billingCycle: input.billingCycle,
@@ -151,6 +163,21 @@ export class FakePaymentProvider implements PaymentProvider {
       providerSubscriptionId,
       providerPriceId,
     });
+  }
+
+  async previewPriceChange({
+    providerSubscriptionId,
+    providerPriceId,
+  }: {
+    providerSubscriptionId: string;
+    providerPriceId: string;
+  }): Promise<{ amountDueInMinorUnits: number }> {
+    paymentProviderCalls.push({
+      method: 'previewPriceChange',
+      providerSubscriptionId,
+      providerPriceId,
+    });
+    return { amountDueInMinorUnits: FAKE_PREVIEW_AMOUNT_DUE_IN_MINOR_UNITS };
   }
 
   async releaseScheduledPriceChange({

@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { ValidationError } from '@/shared/errors/index.js';
 import {
   validateChangePlan,
+  validateChangePlanPreviewQuery,
   validateCreateSubscription,
 } from '@/domains/billing/sub-domains/subscription/subscription.validator.js';
 
@@ -15,6 +16,32 @@ describe('subscription.validator', () => {
 
   it('validateChangePlan accepts plan_id', () => {
     expect(validateChangePlan({ plan_id: 'plan-pro' })).toEqual({ plan_id: 'plan-pro' });
+  });
+
+  it('validateChangePlan accepts an optional billing_cycle and refuses any other interval (change-billing-and-team SB2)', () => {
+    expect(validateChangePlan({ plan_id: 'plan-pro', billing_cycle: 'yearly' })).toEqual({
+      plan_id: 'plan-pro',
+      billing_cycle: 'yearly',
+    });
+    expect(() => validateChangePlan({ plan_id: 'plan-pro', billing_cycle: 'weekly' })).toThrow(
+      ValidationError,
+    );
+  });
+
+  it('validateChangePlanPreviewQuery takes plan_id and an optional billing_cycle, nothing else (change-billing-and-team SB3)', () => {
+    expect(validateChangePlanPreviewQuery({ plan_id: 'plan-pro' })).toEqual({
+      plan_id: 'plan-pro',
+    });
+    expect(
+      validateChangePlanPreviewQuery({ plan_id: 'plan-pro', billing_cycle: 'monthly' }),
+    ).toEqual({ plan_id: 'plan-pro', billing_cycle: 'monthly' });
+    expect(() => validateChangePlanPreviewQuery({})).toThrow(ValidationError);
+    expect(() =>
+      validateChangePlanPreviewQuery({ plan_id: 'plan-pro', billing_cycle: 'weekly' }),
+    ).toThrow(ValidationError);
+    expect(() => validateChangePlanPreviewQuery({ plan_id: 'plan-pro', extra: '1' })).toThrow(
+      ValidationError,
+    );
   });
 
   it('validateCreateSubscription throws for invalid billing_cycle', () => {
@@ -39,9 +66,7 @@ describe('subscription.validator', () => {
     });
 
     it('validateChangePlan still refuses any other unknown field', () => {
-      expect(() => validateChangePlan({ plan_id: 'p', billing_cycle: 'yearly' })).toThrow(
-        ValidationError,
-      );
+      expect(() => validateChangePlan({ plan_id: 'p', trial_days: 7 })).toThrow(ValidationError);
     });
   });
 });

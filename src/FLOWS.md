@@ -263,7 +263,7 @@ sequenceDiagram
 Two paths:
 
 - **Inbound (authoritative)**: Stripe sends `customer.subscription.updated` → `POST /api/v1/billing/webhook`.
-- **User-initiated**: organization admin calls `POST /api/v1/billing/subscriptions/:subscription_id/change-plan` (active organization from the JWT `org` claim). The service calls Stripe; the inbound webhook lands shortly after and reconciles state.
+- **User-initiated**: organization admin calls `POST /api/v1/billing/subscriptions/:subscription_id/change-plan` (active organization from the JWT `org` claim). The service calls Stripe; the inbound webhook lands shortly after and reconciles state. An optional `billing_cycle` switches the interval (change-billing-and-team D7): monthly → yearly swaps the price at once (Stripe invoices it at once, prorated); yearly → monthly is a Stripe schedule at the end of the paid year, recorded as `scheduled_plan_id` + `scheduled_billing_cycle` until the webhook applies it. `GET …/change-plan/preview` answers what the change would do and charge now (Stripe `invoices.createPreview` for monthly → yearly) and changes nothing (D9).
 
 A plan change or cancel writes the local row right after Stripe accepts the call (stamping `last_stripe_event_created_at` so an older webhook cannot roll it back); the webhook that follows is authoritative and reconciles anything that drifted. Plan changes to one subscription run one at a time (a Redis lock per subscription; a concurrent one gets `409 subscription_change_in_progress`), and a plan change never writes the billing period — that is Stripe's, synced by the webhook.
 
@@ -305,7 +305,7 @@ sequenceDiagram
 ### Side effects
 
 - `stripe_webhook_events` row keyed by Stripe `event.id` (idempotent inbound).
-- `subscriptions` table updated with the latest Stripe state.
+- `subscriptions` table updated with the latest Stripe state — the plan and the interval (`billing_cycle`) both read from Stripe's price row, in any currency; a scheduled change Stripe has applied is cleared (change-billing-and-team WC-1).
 - `subscription.updated` (or `subscription.cancelled` once the status is `CANCELED`) to the organization's subscribed webhooks — see `organization-resource-webhook-flow`.
 
 ### Failure modes

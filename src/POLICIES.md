@@ -194,6 +194,16 @@ The canonical exports live under [src/shared/constants/](src/shared/constants/) 
   - Increasing → the dashboard's "last used" column lags by that much. Nothing else reads the field; there is no retention sweep, audit report or query that filters on it.
 - **Last reviewed**: 2026-09-21
 
+## LAST_ACTIVE_WRITE_INTERVAL_SECONDS
+
+- **Value**: 300 seconds (5 minutes)
+- **Source**: [src/domains/user/user.service.ts](src/domains/user/user.service.ts) (domain-local constant, not under `shared/constants/` — its only reader is `UserService.recordLastActive`)
+- **Rationale**: The shortest gap between two writes of a user's `auth.users.last_active_at` — the "last seen" the member list shows as `user.last_active_at` (change-billing-and-team D12). `POST /auth/refresh` writes it through a guarded `UPDATE` (`UserService.recordLastActive`) that matches no row while the stored time is younger than this, so a burst of refreshes (several tabs, a retry) writes the row once. The write runs in the user's own context and is best-effort: a failure is logged (`auth.refresh.last_active_write_failed`) and never fails the refresh.
+- **Consequences of change**:
+  - Decreasing → more writes to the user's row, approaching one per refresh at zero.
+  - Increasing → "last seen" lags by up to this much more. Nothing else reads the column: no retention sweep, sign-in rule or report filters on it.
+- **Last reviewed**: 2026-12-09
+
 ## CATALOG_MEMO_TTL_MILLISECONDS
 
 - **Value**: 60 000 ms (one minute)

@@ -376,6 +376,26 @@ export class UserRepository {
     return rows.length > 0;
   }
 
+  /**
+   * Stamps the user's `last_active_at` with the database's now, unless the stored time is younger
+   * than `intervalSeconds` (a guarded update: within the window it matches no row). Leaves
+   * `updated_at` alone — activity is not a profile change. Returns whether a row was updated.
+   */
+  async recordLastActive(publicId: string, intervalSeconds: number): Promise<boolean> {
+    const rows = await getRequestDatabase()
+      .update(users)
+      .set({ last_active_at: databaseNowTimestamp })
+      .where(
+        and(
+          eq(users.public_id, publicId),
+          isNull(users.deleted_at),
+          sql`(${users.last_active_at} IS NULL OR ${users.last_active_at} <= now() - make_interval(secs => ${intervalSeconds}))`,
+        ),
+      )
+      .returning({ id: users.id });
+    return rows.length > 0;
+  }
+
   async updateMfaEnabled(publicId: string, enabled: boolean) {
     const rows = await getRequestDatabase()
       .update(users)

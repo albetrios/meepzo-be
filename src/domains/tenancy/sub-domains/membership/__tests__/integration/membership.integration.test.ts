@@ -46,6 +46,7 @@ import { membership_invitations } from '@/domains/tenancy/sub-domains/membership
 import { memberships } from '@/domains/tenancy/sub-domains/membership/membership.schema.js';
 import { roles } from '@/domains/tenancy/sub-domains/member-roles/member-role.schema.js';
 import { organizations } from '@/domains/tenancy/sub-domains/organization/organization.schema.js';
+import { users } from '@/domains/user/user.schema.js';
 import { hashInvitationToken } from '@/domains/tenancy/sub-domains/membership/membership-invitation/membership-invitation.token.js';
 import { generatePublicId } from '@/shared/utils/identity/public-id.util.js';
 import {
@@ -154,6 +155,99 @@ describe('Membership Sub-Domain — Integration', () => {
         [user.public_id]: true,
         [other.public_id]: false,
       });
+    });
+
+    it("shows each member's last activity on the embedded user, null when never (D12, AC-10)", async () => {
+      const { token, organization, user } = await createAuthorizedContext();
+      const other = await createTestUser();
+      const role = await createRoleWithPermissions({
+        organizationId: organization.id,
+        permissionCodes: [TENANCY_PERMISSIONS.ORGANIZATION_READ],
+      });
+      const otherMembership = await createMembership({
+        userId: other.id,
+        organizationId: organization.id,
+        roleId: role.id,
+      });
+      const lastActiveAt = new Date('2026-12-09T09:30:00.000Z');
+      await getOperatorDatabase()
+        .update(users)
+        .set({ last_active_at: lastActiveAt })
+        .where(eq(users.id, other.id));
+
+      const response = await injectAuthenticated(app, {
+        method: 'GET',
+        url: testApiPath('/tenancy/organization/memberships'),
+        token,
+      });
+      expect(response.statusCode).toBe(200);
+      const items = (
+        response.json() as { data: { user_id: string; user: { last_active_at: string | null } }[] }
+      ).data;
+      expect(
+        Object.fromEntries(items.map((item) => [item.user_id, item.user.last_active_at])),
+      ).toEqual({
+        [user.public_id]: null,
+        [other.public_id]: lastActiveAt.toISOString(),
+      });
+
+      const single = await injectAuthenticated(app, {
+        method: 'GET',
+        url: testApiPath(`/tenancy/organization/memberships/${otherMembership.public_id}`),
+        token,
+      });
+      expect(single.statusCode).toBe(200);
+      expect(
+        (single.json() as { data: { user: { last_active_at: string | null } } }).data.user
+          .last_active_at,
+      ).toBe(lastActiveAt.toISOString());
+    });
+
+    it("shows no last activity for an invitee or an ended member: the time is the user's across organizations (D12)", async () => {
+      const { token, organization } = await createAuthorizedContext();
+      const role = await createRoleWithPermissions({
+        organizationId: organization.id,
+        permissionCodes: [TENANCY_PERMISSIONS.ORGANIZATION_READ],
+      });
+      const invitee = await createTestUser();
+      const ended = await createTestUser();
+      await createMembership({
+        userId: invitee.id,
+        organizationId: organization.id,
+        roleId: role.id,
+        status: 'invited',
+      });
+      const endedMembership = await createMembership({
+        userId: ended.id,
+        organizationId: organization.id,
+        roleId: role.id,
+      });
+      await getOperatorDatabase()
+        .update(memberships)
+        .set({ deleted_at: new Date() })
+        .where(eq(memberships.id, endedMembership.id));
+      const activeElsewhere = new Date('2026-12-09T09:30:00.000Z');
+      for (const person of [invitee, ended]) {
+        await getOperatorDatabase()
+          .update(users)
+          .set({ last_active_at: activeElsewhere })
+          .where(eq(users.id, person.id));
+      }
+
+      const response = await injectAuthenticated(app, {
+        method: 'GET',
+        url: testApiPath('/tenancy/organization/memberships?include_ended=true'),
+        token,
+      });
+      expect(response.statusCode).toBe(200);
+      const byUser = Object.fromEntries(
+        (
+          response.json() as {
+            data: { user_id: string; user: { last_active_at: string | null } }[];
+          }
+        ).data.map((item) => [item.user_id, item.user.last_active_at]),
+      );
+      expect(byUser).toMatchObject({ [invitee.public_id]: null, [ended.public_id]: null });
     });
 
     it('answers a bad status filter as invalid input on the field, not as paging (USERS-M5)', async () => {
@@ -537,6 +631,109 @@ describe('Membership Sub-Domain — Integration', () => {
         .from(memberships)
         .where(eq(memberships.id, membership!.id));
       expect(row!.role_id).toBe(toRole.id);
+    });
+
+    // change-billing-and-team D11: a member cannot change their own roles; the owner is exempt.
+    async function createNonOwnerAdminContext() {
+      const {
+        organization,
+        token: ownerToken,
+        membership: ownerMembership,
+      } = await createAuthorizedContext();
+      const admin = await createTestUser({ email: `self-admin-${randomUUID()}@test.com` });
+      const adminRole = await createRoleWithPermissions({
+        organizationId: organization.id,
+        permissionCodes: MEMBERSHIP_PERMISSIONS,
+      });
+      const adminMembership = await createMembership({
+        userId: admin.id,
+        organizationId: organization.id,
+        roleId: adminRole.id,
+      });
+      const adminToken = await generateTestToken({
+        userId: admin.public_id,
+        organizationPublicId: organization.public_id,
+        stepUp: true,
+      });
+      // A role with no codes, so the grant guard always passes and only the own-role rule decides.
+      const emptyRole = await createRoleWithPermissions({
+        organizationId: organization.id,
+        permissionCodes: [],
+      });
+      return {
+        organization,
+        ownerToken,
+        ownerMembership,
+        adminToken,
+        adminRole,
+        adminMembership,
+        emptyRole,
+      };
+    }
+
+    it('refuses a member changing their own roles with 403 own_role_fixed (D11)', async () => {
+      const { adminToken, adminRole, adminMembership, emptyRole } =
+        await createNonOwnerAdminContext();
+
+      const response = await injectAuthenticated(app, {
+        method: 'PATCH',
+        url: testApiPath(`/tenancy/organization/memberships/${adminMembership.public_id}`),
+        token: adminToken,
+        payload: { role_ids: [emptyRole.public_id] },
+      });
+      expect(response.statusCode).toBe(403);
+      expect((response.json() as { error: { reason?: string } }).error.reason).toBe(
+        'own_role_fixed',
+      );
+
+      const [row] = await getOperatorDatabase()
+        .select()
+        .from(memberships)
+        .where(eq(memberships.id, adminMembership.id));
+      expect(row!.role_id).toBe(adminRole.id);
+    });
+
+    it('lets a member send their current roles back with a profile edit (D11)', async () => {
+      const { adminToken, adminRole, adminMembership } = await createNonOwnerAdminContext();
+
+      const response = await injectAuthenticated(app, {
+        method: 'PATCH',
+        url: testApiPath(`/tenancy/organization/memberships/${adminMembership.public_id}`),
+        token: adminToken,
+        payload: { role_ids: [adminRole.public_id], tone: 'mint' },
+      });
+      expect(response.statusCode).toBe(200);
+      const body = response.json() as { data: { role_ids: string[]; tone: string } };
+      expect(body.data.role_ids).toEqual([adminRole.public_id]);
+      expect(body.data.tone).toBe('mint');
+    });
+
+    it("lets the owner set their own extra roles and another admin's roles change (D11)", async () => {
+      const { ownerToken, ownerMembership, adminMembership, emptyRole } =
+        await createNonOwnerAdminContext();
+      const ownerMainRole = await getOperatorDatabase()
+        .select({ public_id: roles.public_id })
+        .from(roles)
+        .where(eq(roles.id, ownerMembership.role_id));
+
+      const ownExtra = await injectAuthenticated(app, {
+        method: 'PATCH',
+        url: testApiPath(`/tenancy/organization/memberships/${ownerMembership.public_id}`),
+        token: ownerToken,
+        payload: { role_ids: [ownerMainRole[0]!.public_id, emptyRole.public_id] },
+      });
+      expect(ownExtra.statusCode).toBe(200);
+
+      const otherMember = await injectAuthenticated(app, {
+        method: 'PATCH',
+        url: testApiPath(`/tenancy/organization/memberships/${adminMembership.public_id}`),
+        token: ownerToken,
+        payload: { role_ids: [emptyRole.public_id] },
+      });
+      expect(otherMember.statusCode).toBe(200);
+      expect((otherMember.json() as { data: { role_ids: string[] } }).data.role_ids).toEqual([
+        emptyRole.public_id,
+      ]);
     });
   });
 

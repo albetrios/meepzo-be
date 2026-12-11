@@ -31,6 +31,7 @@ const RLS_TABLE_SCOPE_MAP: Record<string, readonly string[]> = {
   'audit.dead_letter_jobs': [],
   'auth.mail_outbox': [],
   'auth.verification_tokens': [],
+  'billing.plan_prices': [],
   'billing.plans': [],
   'billing.stripe_subscription_tombstones': [],
   'billing.stripe_webhook_events': [],

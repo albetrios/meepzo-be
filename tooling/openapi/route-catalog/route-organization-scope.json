@@ -153,6 +153,7 @@
   "POST /api/v1/billing/subscriptions": "team",
   "POST /api/v1/billing/subscriptions/:subscription_id/cancel": "team",
   "POST /api/v1/billing/subscriptions/:subscription_id/change-plan": "team",
+  "GET /api/v1/billing/subscriptions/:subscription_id/change-plan/preview": "team",
   "POST /api/v1/billing/subscriptions/:subscription_id/resume": "team",
   "POST /api/v1/billing/webhook": "both",
   "POST /api/v1/mcp": "both",

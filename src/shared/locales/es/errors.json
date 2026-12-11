@@ -199,6 +199,7 @@
   "ownerCannotLeave": "El propietario no puede abandonar la organización; transfiere la propiedad primero",
   "ownerCannotBeRemoved": "No se puede eliminar al propietario de la organización; transfiere la propiedad primero",
   "ownerMembershipCannotBeModified": "No se pueden cambiar el estado ni el rol principal del propietario de la organización; transfiere la propiedad primero",
+  "cannotChangeOwnRole": "No puedes cambiar tu propio rol. Pídeselo a otro administrador.",
   "onlyOwnerCanTransfer": "Solo el propietario puede transferir la propiedad",
   "onlyOwnerCanDeleteOrganization": "Solo el propietario puede eliminar la organización",
   "onlyOwnerCanChangeOrganizationStatus": "Solo el propietario puede cambiar el estado de la organización",

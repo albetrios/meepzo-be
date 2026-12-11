@@ -35,6 +35,7 @@ import {
 import { SubscriptionService } from '@/domains/billing/sub-domains/subscription/subscription.service.js';
 import type { OrganizationService } from '@/domains/tenancy/sub-domains/organization/organization.service.js';
 import type { PlanService } from '@/domains/billing/sub-domains/plan/plan.service.js';
+import { buildTestPlanPrices } from '@/tests/factories/plan-price.factory.js';
 import type { SubscriptionRepository } from '@/domains/billing/sub-domains/subscription/subscription.repository.js';
 import type { PaymentProvider } from '@/domains/billing/sub-domains/subscription/payment-provider.port.js';
 
@@ -48,11 +49,7 @@ const organization = {
 const plan = {
   id: 2,
   public_id: 'plan_public',
-  price_monthly: '10.00',
-  price_yearly: '100.00',
-  currency: 'USD',
-  stripe_price_monthly_id: null,
-  stripe_price_yearly_id: null,
+  prices: buildTestPlanPrices({ priceMonthly: '10.00', priceYearly: '100.00' }),
 };
 const baseSubscriptionRow = {
   id: 3,
@@ -107,6 +104,7 @@ function buildService() {
     compensatePlanChange: vi.fn().mockResolvedValue(undefined),
     schedulePriceChangeAtPeriodEnd: vi.fn().mockResolvedValue(undefined),
     releaseScheduledPriceChange: vi.fn().mockResolvedValue(undefined),
+    previewPriceChange: vi.fn().mockResolvedValue(null),
     detachPaymentMethod: vi.fn().mockResolvedValue(undefined),
     setDefaultPaymentMethod: vi.fn().mockResolvedValue(undefined),
   } satisfies PaymentProvider;

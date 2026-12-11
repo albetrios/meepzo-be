@@ -34,6 +34,8 @@ const RUNTIME_COVERAGE: Readonly<Record<string, string>> = {
     'object-ownership: subscriptions (cross-organization)',
   'GET /api/v1/billing/subscriptions/:subscription_id/payment-setup':
     'object-ownership: subscription payment-setup (cross-organization)',
+  'GET /api/v1/billing/subscriptions/:subscription_id/change-plan/preview':
+    'object-ownership: subscription change-plan preview (cross-organization)',
   'GET /api/v1/notify/webhooks/:webhook_id': 'cross-organization-resource: webhook',
   'GET /api/v1/notify/webhooks/:webhook_id/delivery-attempts':
     'cross-organization-resource: webhook delivery-attempts',

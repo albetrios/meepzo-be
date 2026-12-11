@@ -37,7 +37,13 @@ export const organizationSchema = {
       example: 'lavender',
     },
     timezone: { type: 'string', example: 'Asia/Kolkata' },
-    currency: { type: 'string', example: 'INR' },
+    currency: {
+      type: 'string',
+      enum: ['INR', 'USD'],
+      description:
+        'The currency it is shown prices and billed in — set by the server once, when it is created, from the country of the address it was created from (India → INR, anywhere else or unknown → USD; a personal organization is USD). Never written by a client and never changed. Possible values: INR | USD',
+      example: 'INR',
+    },
     created_at: { type: 'string', format: 'date-time' },
     updated_at: { type: 'string', format: 'date-time' },
   },
@@ -242,6 +248,13 @@ export const membershipSchema = {
           nullable: true,
           description: 'Presigned read URL (or absolute provider URL); never a raw object key.',
         },
+        last_active_at: {
+          type: 'string',
+          format: 'date-time',
+          nullable: true,
+          description:
+            'When the user was last active: their last sign-in refresh, written at most once every 5 minutes. Null when never.',
+        },
       },
     },
     display_name: {
@@ -318,6 +331,7 @@ export const membershipExample = {
     first_name: 'John',
     last_name: 'Doe',
     avatar_url: 'https://cdn.example.com/avatars/john-doe.jpg',
+    last_active_at: '2026-02-10T14:15:00.000Z',
   },
   display_name: 'John Doe',
   ended_at: null,

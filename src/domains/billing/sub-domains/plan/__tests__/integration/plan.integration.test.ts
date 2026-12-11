@@ -110,7 +110,33 @@ describe('Plan Sub-Domain — Integration', () => {
         ['29.00', '276.00', '23.00'],
         ['79.00', '756.00', '63.00'],
       ]);
+      // Every active price per currency and interval — INR before USD, monthly before yearly;
+      // Free has none (change-billing-and-team routes-final § 1, D1, D2).
+      const inrAndUsd = ({
+        inr,
+        usd,
+      }: {
+        inr: [string, string, string];
+        usd: [string, string, string];
+      }) => [
+        { currency: 'INR', billing_cycle: 'monthly', amount: inr[0], amount_per_month: inr[0] },
+        { currency: 'INR', billing_cycle: 'yearly', amount: inr[1], amount_per_month: inr[2] },
+        { currency: 'USD', billing_cycle: 'monthly', amount: usd[0], amount_per_month: usd[0] },
+        { currency: 'USD', billing_cycle: 'yearly', amount: usd[1], amount_per_month: usd[2] },
+      ];
+      expect(plans.map((plan) => plan.prices)).toEqual([
+        [],
+        inrAndUsd({
+          inr: ['2499.00', '23988.00', '1999.00'],
+          usd: ['29.00', '276.00', '23.00'],
+        }),
+        inrAndUsd({
+          inr: ['6799.00', '64788.00', '5399.00'],
+          usd: ['79.00', '756.00', '63.00'],
+        }),
+      ]);
       for (const plan of plans) {
+        expect(plan.currency).toBe('USD');
         expect(plan).not.toHaveProperty('limits');
         expect(plan.features).not.toHaveProperty('is_pro_enabled');
         expect(String(plan.id)).toMatch(/^pln_[a-z0-9]{21}$/);
@@ -129,6 +155,11 @@ describe('Plan Sub-Domain — Integration', () => {
         price_yearly_per_month: '23.00',
         features: parsePlanFeaturesWithDefaults(CREATOR_PLAN_FEATURES).features,
       });
+      expect(
+        (creator.json() as { data: { prices: { currency: string }[] } }).data.prices.map(
+          (price) => price.currency,
+        ),
+      ).toEqual(['INR', 'INR', 'USD', 'USD']);
 
       for (const name of ['Starter', 'Growth', 'Pro']) {
         const off = await injectUnauthenticated(app, {

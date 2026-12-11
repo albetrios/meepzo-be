@@ -2,8 +2,10 @@ import { parseWithSchema } from '@/shared/utils/validation/parse-with-schema.uti
 import {
   ChangePlanDto,
   CreateSubscriptionDto,
+  changePlanPreviewQueryDto,
   listInvoicesQueryDto,
   type ChangePlanInput,
+  type ChangePlanPreviewQueryInput,
   type CreateSubscriptionInput,
   type ListInvoicesQueryInput,
 } from './subscription.dto.js';
@@ -23,6 +25,14 @@ export function validateCreateSubscription(data: unknown): CreateSubscriptionInp
  */
 export function validateChangePlan(data: unknown): ChangePlanInput {
   return parseWithSchema({ schema: ChangePlanDto, data });
+}
+
+/**
+ * Parses the change-plan preview query against {@link changePlanPreviewQueryDto}, throwing
+ * `ValidationError` with field-level details on failure.
+ */
+export function validateChangePlanPreviewQuery(data: unknown): ChangePlanPreviewQueryInput {
+  return parseWithSchema({ schema: changePlanPreviewQueryDto, data });
 }
 
 /**

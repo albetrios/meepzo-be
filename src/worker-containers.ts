@@ -133,6 +133,9 @@ export function createDomainContainers(
   // here because the app is built after tenancy (no container cycle).
   tenancyDomain.organizationService.wireOrganizationCounts(appDomain.channelAccountService);
 
+  // change-billing-and-team D3: the create's currency lookup is the auth session service's (as the API).
+  tenancyDomain.organizationService.wirePlaceLookup(authDomain.authSessionService);
+
   tenancyDomain.organizationService.wireOffboardingUploadService({
     uploadService: uploadDomain.uploadService,
     subscriptionService: billingDomain.subscriptionService,

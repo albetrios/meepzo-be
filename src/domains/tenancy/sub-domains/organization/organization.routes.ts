@@ -87,7 +87,7 @@ export function organizationRoutes(deps: OrganizationRoutesDeps): FastifyPluginA
         schema: {
           summary: 'Get active organization',
           description:
-            'Returns organization details including name, slug, status, logo and the tile colour (`logo_color`: sky, lavender, sage, peach or slate).',
+            'Returns organization details including name, slug, status, logo, the tile colour (`logo_color`: sky, lavender, sage, peach or slate) and `currency` (`INR` or `USD` — the currency it is shown prices and billed in, set once when it was created and never changed).',
           tags: ['Organization'],
         },
         onRequest: [app.authenticate],
@@ -125,7 +125,7 @@ export function organizationRoutes(deps: OrganizationRoutesDeps): FastifyPluginA
         schema: {
           summary: 'Create organization',
           description:
-            'Creates a new team organization from its name. The authenticated user becomes the owner automatically. `slug` is optional — without one it is made from the name (kebab case, with a short random suffix when taken); a chosen slug that is taken answers 409 `organization_slug_exists`. `logo_color` is optional — without one the name picks it (one name always gets one colour).',
+            'Creates a new team organization from its name. The authenticated user becomes the owner automatically. `slug` is optional — without one it is made from the name (kebab case, with a short random suffix when taken); a chosen slug that is taken answers 409 `organization_slug_exists`. `logo_color` is optional — without one the name picks it (one name always gets one colour). `currency` is set by the server from the country of the address the request comes from — India → `INR`, anywhere else or unknown → `USD` — and never changes after.',
           tags: ['Organization'],
           body: createOrganizationDto,
         },

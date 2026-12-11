@@ -1,21 +1,46 @@
 import { memoizePlanCatalog } from './plan-catalog-memo.js';
 import { NotFoundError } from '@/shared/errors/index.js';
 import type { PlanRepository } from './plan.repository.js';
-import type { PlanFeatures, PlanOutput } from './plan.types.js';
+import type { PlanFeatures, PlanOutput, PlanPriceOutput } from './plan.types.js';
 import type { plans } from './plan.schema.js';
+import type { PlanPriceRecord } from './plan-price.schema.js';
+import {
+  DEFAULT_PLAN_PRICE_CURRENCY,
+  PLAN_PRICE_BILLING_CYCLES,
+  PLAN_PRICE_CURRENCIES,
+  type PlanPriceBillingCycle,
+  type PlanPriceCurrency,
+} from './plan.constants.js';
 
 /**
- * Internal Drizzle row type for `billing.plans`. Used inside services and the
- * payment provider where numeric IDs and Stripe price IDs are needed.
+ * Internal plan record: the `billing.plans` row with every one of its `billing.plan_prices` rows.
+ * Used inside services and the payment provider where numeric IDs and Stripe price IDs are needed.
  *
  * @remarks
- * - **Algorithm:** Inferred directly from {@link plans} `$inferSelect`.
+ * - **Algorithm:** {@link plans} `$inferSelect` plus `prices` (every currency, interval and active
+ *   state), as every `PlanRepository` plan read answers it.
  * - **Failure modes:** None — type alias only.
  * - **Side effects:** None.
  * - **Notes:** Distinct from {@link PlanOutput}, which is the public API shape
- *   that omits internal IDs and Stripe identifiers.
+ *   that omits internal IDs and Stripe identifiers. Amounts and provider prices are read from
+ *   `prices` only (change-billing-and-team D1); the row's old price columns are not read.
  */
-export type PlanRecord = typeof plans.$inferSelect;
+export type PlanRecord = typeof plans.$inferSelect & { prices: PlanPriceRecord[] };
+
+/**
+ * The price fields the plan helpers below read — a {@link PlanPriceRecord} or a test's subset.
+ *
+ * @remarks
+ * - **Algorithm:** None — a type-only projection of `billing.plan_prices`.
+ * - **Failure modes:** None.
+ * - **Side effects:** None.
+ * - **Notes:** Lets {@link isPaidPlan}, {@link findActivePlanPrice} and the change-plan direction
+ *   take a plan's `prices` without the row's ids and timestamps (change-billing-and-team D1).
+ */
+export type PlanPriceFields = Pick<
+  PlanPriceRecord,
+  'currency' | 'billing_cycle' | 'amount' | 'is_active' | 'stripe_price_id'
+>;
 
 /**
  * Read-only access to the global plan catalog.
@@ -84,18 +109,19 @@ export class PlanService {
 }
 
 /**
- * Whether `plan` costs money — a price above zero on either cycle. A plan priced zero on both is the
- * Free plan.
+ * Whether `plan` costs money — a price above zero in any currency and interval. A plan with none
+ * (Free has no price rows) is the Free plan.
  *
  * @remarks
  * The one definition of "paid plan": annual billing ({@link supportsPlanBillingCycle}) and an organization's
- * plan entitlement (`resolvePlanAccess` in the subscription sub-domain) both read it. Catalog
- * prices are never negative (`chk_plans_price_m` / `chk_plans_price_y`).
+ * plan entitlement (`resolvePlanAccess` in the subscription sub-domain) both read it; its SQL form is
+ * `planHasPaidPrice` (the Free plan reads). Every price row counts, offered or not: retiring a price
+ * does not make its plan free. Prices are never negative (`chk_plan_prices_amount`).
  */
 export function isPaidPlan(input: {
-  plan: { price_monthly: string; price_yearly: string };
+  plan: { prices: readonly Pick<PlanPriceFields, 'amount'>[] };
 }): boolean {
-  return Number(input.plan.price_monthly) > 0 || Number(input.plan.price_yearly) > 0;
+  return input.plan.prices.some((price) => Number(price.amount) > 0);
 }
 
 /**
@@ -104,53 +130,119 @@ export function isPaidPlan(input: {
  *
  * @remarks
  * Monthly billing is available for every plan. Annual billing is unavailable only
- * when both catalog prices are zero ({@link isPaidPlan}), so Free has no annual zero-price offer.
+ * when the plan has no price above zero ({@link isPaidPlan}), so Free has no annual zero-price offer.
  * This pure policy is shared by catalog serialization and subscription validation;
  * it does not inspect provider price mappings or perform any external mutation.
  */
 export function supportsPlanBillingCycle(input: {
-  plan: { price_monthly: string; price_yearly: string };
+  plan: { prices: readonly Pick<PlanPriceFields, 'amount'>[] };
   billingCycle: 'monthly' | 'yearly';
 }): boolean {
   return input.billingCycle === 'monthly' || isPaidPlan({ plan: input.plan });
 }
 
 /**
- * The yearly price shown per month (routes-final BL13): `price_yearly` ÷ 12, two decimals.
+ * The plan's offered price in `currency` for `billingCycle` — the active `billing.plan_prices` row
+ * for that currency and interval — or `null` when it has none.
  *
  * @remarks
- * Computed in integer cents so a placeholder like $276 reads `23.00`, never a float artefact.
+ * The one price pick: the provider price a subscribe or change-plan charges (`getProviderPriceId`),
+ * the amounts route 103 compares (`decideChangePlanDirection`) and the plan read's single USD fields
+ * all come from it. At most one row matches (`idx_plan_prices_plan_currency_billing_cycle`).
+ */
+export function findActivePlanPrice<Price extends PlanPriceFields>({
+  plan,
+  currency,
+  billingCycle,
+}: {
+  plan: { prices: readonly Price[] };
+  currency: PlanPriceCurrency;
+  billingCycle: 'monthly' | 'yearly';
+}): Price | null {
+  const storedCycle = billingCycle.toUpperCase() as PlanPriceBillingCycle;
+  return (
+    plan.prices.find(
+      (price) =>
+        price.is_active && price.currency === currency && price.billing_cycle === storedCycle,
+    ) ?? null
+  );
+}
+
+/**
+ * The yearly price shown per month (routes-final BL13): a yearly amount ÷ 12, two decimals — the
+ * plan read's `price_yearly_per_month` and each yearly price's `amount_per_month`.
+ *
+ * @remarks
+ * Computed in the minor unit (cents, paise) so a placeholder like $276 reads `23.00`, never a float
+ * artefact; ₹23,988 reads `1999.00`.
  */
 export function yearlyPricePerMonth({ priceYearly }: { priceYearly: string }): string {
   const yearlyCents = Math.round(Number(priceYearly) * 100);
   return (Math.round(yearlyCents / 12) / 100).toFixed(2);
 }
 
+/**
+ * The plan's active prices on the wire (routes-final § 1.6): INR before USD, monthly before yearly,
+ * the interval lower-case, the yearly amount also per month.
+ */
+function toPriceOutputs(prices: readonly PlanPriceFields[]): PlanPriceOutput[] {
+  return prices
+    .filter((price) => price.is_active)
+    .sort(
+      (left, right) =>
+        PLAN_PRICE_CURRENCIES.indexOf(left.currency) -
+          PLAN_PRICE_CURRENCIES.indexOf(right.currency) ||
+        PLAN_PRICE_BILLING_CYCLES.indexOf(left.billing_cycle) -
+          PLAN_PRICE_BILLING_CYCLES.indexOf(right.billing_cycle),
+    )
+    .map((price) => ({
+      currency: price.currency,
+      billing_cycle: price.billing_cycle === 'YEARLY' ? 'yearly' : 'monthly',
+      amount: String(price.amount),
+      amount_per_month:
+        price.billing_cycle === 'YEARLY'
+          ? yearlyPricePerMonth({ priceYearly: String(price.amount) })
+          : String(price.amount),
+    }));
+}
+
 function toOutput(row: {
   public_id: string;
   name: string;
   description: string | null;
-  price_monthly: string;
-  price_yearly: string;
-  currency: string;
   is_active: boolean;
   // BL12 (P83): the typed features, parsed by the repository on every read.
   features: PlanFeatures;
+  prices: readonly PlanPriceFields[];
   created_at: Date;
   updated_at: Date;
 }): PlanOutput {
   const offersYearly = supportsPlanBillingCycle({ plan: row, billingCycle: 'yearly' });
+  // D6: the single price fields stay in the default currency (USD), from its active prices.
+  const priceMonthly =
+    findActivePlanPrice({
+      plan: row,
+      currency: DEFAULT_PLAN_PRICE_CURRENCY,
+      billingCycle: 'monthly',
+    })?.amount ?? '0.00';
+  const priceYearly =
+    findActivePlanPrice({
+      plan: row,
+      currency: DEFAULT_PLAN_PRICE_CURRENCY,
+      billingCycle: 'yearly',
+    })?.amount ?? '0.00';
   return {
     id: row.public_id,
     name: row.name,
     description: row.description,
-    price_monthly: String(row.price_monthly),
-    price_yearly: offersYearly ? String(row.price_yearly) : null,
+    price_monthly: String(priceMonthly),
+    price_yearly: offersYearly ? String(priceYearly) : null,
     price_yearly_per_month: offersYearly
-      ? yearlyPricePerMonth({ priceYearly: String(row.price_yearly) })
+      ? yearlyPricePerMonth({ priceYearly: String(priceYearly) })
       : null,
     billing_cycles: offersYearly ? ['monthly', 'yearly'] : ['monthly'],
-    currency: row.currency,
+    currency: DEFAULT_PLAN_PRICE_CURRENCY,
+    prices: toPriceOutputs(row.prices),
     is_active: row.is_active,
     features: row.features,
     created_at: row.created_at.toISOString(),

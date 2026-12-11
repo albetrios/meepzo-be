@@ -5,6 +5,7 @@ import {
   PLAN_FEATURE_KEYS,
   type PlanCoreFeatureKey,
   type PlanFeatureKey,
+  type PlanPriceCurrency,
 } from './plan.constants.js';
 
 const featureSwitchShape = Object.fromEntries(
@@ -87,8 +88,26 @@ export const planFeaturesWriteSchema = z
 export type PlanFeaturesWrite = z.infer<typeof planFeaturesWriteSchema>;
 
 /**
+ * One price of a plan on the wire (change-billing-and-team routes-final § 1.6): a currency, an
+ * interval (lower-case, K3) and two-place decimal amounts in the currency's major unit (K1).
+ */
+export interface PlanPriceOutput {
+  currency: PlanPriceCurrency;
+  billing_cycle: 'monthly' | 'yearly';
+  /** The whole interval's price — a yearly price is the whole year. */
+  amount: string;
+  /** The price per month: `amount` for monthly, `amount` ÷ 12 (two decimals) for yearly. */
+  amount_per_month: string;
+}
+
+/**
  * Public response shape for plan endpoints (routes-final 8.A.6). Uses the plan's `public_id` as `id`
  * and emits ISO-string timestamps so the type is JSON-safe over the wire.
+ *
+ * @remarks
+ * The single price fields (`price_monthly`, `price_yearly`, `price_yearly_per_month`, `currency`)
+ * come from the plan's active USD prices and stay USD for compatibility (change-billing-and-team D6);
+ * `prices` lists every active price, INR before USD, monthly before yearly — Free answers `[]`.
  */
 export interface PlanOutput {
   id: string;
@@ -102,6 +121,8 @@ export interface PlanOutput {
   /** Available purchase intervals. */
   billing_cycles: ('monthly' | 'yearly')[];
   currency: string;
+  /** Every active price of the plan in every currency (change-billing-and-team D6). */
+  prices: PlanPriceOutput[];
   is_active: boolean;
   /** The typed features (BL12, P83). */
   features: PlanFeatures;

@@ -81,6 +81,7 @@
   "GET /api/v1/billing/subscriptions": 200,
   "GET /api/v1/billing/subscriptions/:subscription_id": 200,
   "GET /api/v1/billing/subscriptions/:subscription_id/payment-setup": 200,
+  "GET /api/v1/billing/subscriptions/:subscription_id/change-plan/preview": 200,
   "GET /api/v1/mcp": 200,
   "GET /api/v1/notify/notifications": 200,
   "GET /api/v1/notify/notifications/:notification_id": 200,

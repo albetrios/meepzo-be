@@ -34,7 +34,9 @@ import {
  * - **Failure modes:** expired/revoked session → `UnauthorizedError('errors:invalidOrExpiredSession')`;
  *   an inactive user → `UnauthorizedError('errors:accountNotActive')`; a 2FA organization without
  *   an MFA-verified session → `ForbiddenError`.
- * - **Side effects:** rotates and revokes rows in `auth.sessions` via {@link AuthSessionService}.
+ * - **Side effects:** rotates and revokes rows in `auth.sessions` via {@link AuthSessionService};
+ *   a successful refresh also writes the user's `auth.users.last_active_at` (at most once per
+ *   `LAST_ACTIVE_WRITE_INTERVAL_SECONDS`, best-effort — change-billing-and-team D12).
  * - **Notes:** access tokens are signed RS256 with a SHA-256 hash persisted on the
  *   session row (refresh uses the session, not the JWT, as the source of truth).
  */
@@ -153,6 +155,17 @@ export class AuthService {
       nextAccessToken: jsonWebToken,
       ipAddress,
     });
+
+    // The rotation succeeded, so the user is active: write their "last seen" (D12). The write skips
+    // itself inside the 5-minute window and is best-effort — a failure is logged, never answered.
+    await this.userService
+      .recordLastActive({ userPublicId: user.public_id })
+      .catch((error: unknown) => {
+        logger.warn(
+          { err: error, userPublicId: user.public_id },
+          'auth.refresh.last_active_write_failed',
+        );
+      });
 
     // One live access token per session: a switch that committed between the read above and the
     // rotation moved the session to another organization, and the token just made live names the

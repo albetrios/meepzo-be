@@ -318,6 +318,49 @@ describe('Stripe webhook — the plan-state cases (R26)', () => {
     expect(planStateEvents[0]).not.toHaveProperty('kept_channel_account_public_ids');
   });
 
+  it("a scheduled yearly → monthly move takes Stripe's monthly price at the year's end, clears the schedule and announces nothing; the event again changes nothing (change-billing-and-team WC-1, AC-6)", async () => {
+    const { studio } = await catalog();
+    const nextPeriodEnd = new Date(Date.now() + 30 * DAY);
+    const { organization, providerSubscriptionId, subscriptionId } = await organizationWithRow({
+      planId: studio.id,
+      status: 'ACTIVE',
+      periodEnd: new Date(Date.now() - 60_000),
+      extra: {
+        billing_cycle: 'YEARLY',
+        scheduled_plan_id: studio.id,
+        scheduled_billing_cycle: 'MONTHLY',
+        scheduled_change_at: new Date(Date.now() - 60_000),
+      },
+    });
+    const event = stripeEvent({
+      type: 'customer.subscription.updated',
+      providerSubscriptionId,
+      organizationPublicId: organization.public_id,
+      status: 'active',
+      priceId: 'price_studio_monthly',
+      periodEnd: nextPeriodEnd,
+    });
+
+    await service.handleEvent({ event });
+    // Stripe redelivers: the same values again.
+    await service.handleEvent({ event });
+
+    const [row] = await getOperatorDatabase()
+      .select()
+      .from(subscriptions)
+      .where(eq(subscriptions.id, subscriptionId));
+    expect(row).toMatchObject({
+      status: 'ACTIVE',
+      plan_id: studio.id,
+      billing_cycle: 'MONTHLY',
+      scheduled_plan_id: null,
+      scheduled_billing_cycle: null,
+      scheduled_change_at: null,
+    });
+    // The plan and its features did not move — no plan-state change.
+    expect(planStateEvents).toEqual([]);
+  });
+
   it('a cancelled paid plan ends at its period end with no grace and no Free row — plan_ended, read only (BL22 case 4, AC-11.9)', async () => {
     const { creator } = await catalog();
     const periodEnd = new Date(Date.now() - 60_000);

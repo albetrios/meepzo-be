@@ -41,7 +41,7 @@ Every protected by-id route (plus the two owner-tier routes) and the authorizati
 | PATCH | `/api/v1/notify/notifications/:notification_id/read` | yes |
 | POST | `/api/v1/uploads/:upload_id/confirm` | yes |
 
-## `organization` — Cross-organization BOLA (27) → expect 404 / 403
+## `organization` — Cross-organization BOLA (28) → expect 404 / 403
 
 | Method | Path | verifyNoMutation |
 | --- | --- | --- |
@@ -52,6 +52,7 @@ Every protected by-id route (plus the two owner-tier routes) and the authorizati
 | DELETE | `/api/v1/tenancy/organization/roles/:role_id` | yes |
 | GET | `/api/v1/billing/subscriptions/:subscription_id` | — |
 | GET | `/api/v1/billing/subscriptions/:subscription_id/payment-setup` | — |
+| GET | `/api/v1/billing/subscriptions/:subscription_id/change-plan/preview` | — |
 | GET | `/api/v1/notify/webhooks/:webhook_id` | — |
 | GET | `/api/v1/notify/webhooks/:webhook_id/delivery-attempts` | — |
 | GET | `/api/v1/tenancy/organization/api-keys/:api_key_id` | — |

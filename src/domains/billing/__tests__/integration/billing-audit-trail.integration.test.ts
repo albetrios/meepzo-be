@@ -171,8 +171,9 @@ describe('billing audit trail — subscription changes reach the audit log', () 
       status: 'ACTIVE',
       providerSubscriptionId: null,
     });
+    // A Stripe price names one price row (unique), so the second plan carries its own.
     const newPlan = await createTestPlan({
-      stripePriceMonthlyId: 'price_test_fake',
+      stripePriceMonthlyId: 'price_test_fake_bigger',
       name: 'Bigger Plan',
     });
     const path = `/billing/subscriptions/${subscription.public_id}`;

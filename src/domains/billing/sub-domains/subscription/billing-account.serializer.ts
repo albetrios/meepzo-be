@@ -1,6 +1,10 @@
 import type Stripe from 'stripe';
 
-function moneyFromCents(cents: number | null | undefined): string {
+/**
+ * A provider amount in the currency's minor unit (cents, paise) as the API's money string — two
+ * places in the major unit (`1999` → `19.99`, change-billing-and-team K1); `0.00` when absent.
+ */
+export function moneyFromCents(cents: number | null | undefined): string {
   if (cents === null || cents === undefined) return '0.00';
   return (cents / 100).toFixed(2);
 }

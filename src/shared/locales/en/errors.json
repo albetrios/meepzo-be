@@ -122,6 +122,8 @@
     "segmentConditionsTooMany": "A segment holds at most 20 conditions",
     "segmentAudienceSelection": "Send either segment_id or conditions, not both",
     "segmentConditionsForeignId": "An automation in the conditions is not one of this account's",
+    "segmentConditionsForeignBroadcastId": "A broadcast in the conditions is not one of this account's",
+    "segmentClickedLinkOneSource": "Send automation_id or broadcast_id with clicked_link, not both",
     "segmentOfAnotherAccount": "This segment belongs to another account",
     "automationTriggerTypeGroup": "The way to start can only change within its group.",
     "automationStepsTooLarge": "The steps are too large (at most 64 KB).",

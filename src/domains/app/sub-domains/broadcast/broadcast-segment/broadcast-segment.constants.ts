@@ -50,7 +50,9 @@ export const SEGMENT_BACKGROUND_COUNT_STATEMENT_TIMEOUT_MS = 30_000;
 /** The group operators of the condition tree (BC12). */
 export const SEGMENT_GROUP_OPERATORS = ['and', 'or'] as const;
 
-/** The eight condition fields (BC12). */
+/**
+ * The nine condition fields (BC12; `clicked_link` — feat-notifications-links-tags-and-inbox BT1).
+ */
 export const SEGMENT_CONDITION_FIELDS = [
   'tags',
   'automation',
@@ -60,6 +62,7 @@ export const SEGMENT_CONDITION_FIELDS = [
   'details',
   'story_activity',
   'no_broadcast',
+  'clicked_link',
 ] as const;
 
 /** One of {@link SEGMENT_CONDITION_FIELDS}. */
@@ -87,6 +90,12 @@ export const SEGMENT_CAME_IN_VIAS = [
   'story_mention',
   'first_message',
 ] as const;
+
+/**
+ * The states of a `clicked_link` condition (feat-notifications-links-tags-and-inbox BT1): she opened
+ * one of our tracked links in the window, or she was sent one and opened none.
+ */
+export const SEGMENT_CLICKED_LINK_STATES = ['clicked', 'not_clicked'] as const;
 
 /** What a `details` condition asks she has (BC12). */
 export const SEGMENT_DETAILS_HAS = ['email', 'phone', 'neither', 'follows_account'] as const;

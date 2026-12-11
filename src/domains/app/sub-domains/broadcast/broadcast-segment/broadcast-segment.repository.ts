@@ -48,6 +48,8 @@ import { automations } from '@/domains/app/sub-domains/automation/automation.sch
 import { automation_runs } from '@/domains/app/sub-domains/automation/automation-run/automation-run.schema.js';
 import { automation_comment_logs } from '@/domains/app/sub-domains/automation/automation-run/automation-comment-log.schema.js';
 import { AUTOMATION_RUN_OPEN_STATUSES } from '@/domains/app/sub-domains/automation/automation-run/automation-run.constants.js';
+import { broadcasts } from '@/domains/app/sub-domains/broadcast/broadcast.schema.js';
+import { tracked_links } from '@/domains/app/sub-domains/tracked-link/tracked-link.schema.js';
 import {
   SEGMENT_AUDIENCE_COUNT_STATEMENT_TIMEOUT_MS,
   SEGMENT_AUTOMATION_RUN_LOOKBACK_DAYS,
@@ -97,7 +99,10 @@ export interface SegmentKey {
 /**
  * The automations a tree names, as internal ids by public id (`aut_…`) — the builder reads runs by
  * internal id. The caller resolves every id the tree names first ({@link segmentAutomationPublicIds});
- * building SQL from a map that misses one throws (fix-broadcast-missing-automation B-08).
+ * building SQL from a map that misses one throws (fix-broadcast-missing-automation B-08). The
+ * broadcasts a `clicked_link` condition names (`brc_…`, {@link segmentClickedLinkPublicIds}) ride
+ * in the same map (feat-notifications-links-tags-and-inbox BT2): the two prefixes never collide, so
+ * every caller that passes the map through stays as it was.
  */
 export type SegmentAutomationIds = ReadonlyMap<string, number>;
 
@@ -138,6 +143,19 @@ function automationIdOf(automationIds: SegmentAutomationIds, publicId: string): 
     throw new Error(`segment condition names automation ${publicId}, which did not resolve`);
   }
   return automationId;
+}
+
+/**
+ * The internal id of a `brc_…` a `clicked_link` condition names (BT2) — as
+ * {@link automationIdOf}, a miss is a caller's bug and throws rather than match nobody (or, under
+ * `not_clicked`, everybody).
+ */
+function broadcastIdOf(automationIds: SegmentAutomationIds, publicId: string): number {
+  const broadcastId = automationIds.get(publicId);
+  if (broadcastId === undefined) {
+    throw new Error(`segment condition names broadcast ${publicId}, which did not resolve`);
+  }
+  return broadcastId;
 }
 
 /** One of her runs of this automation started in the last 90 days, with `extra` (BC12). */
@@ -197,6 +215,42 @@ function automationCondition({
         extra: sql`${automation_runs.last_message_number} >= ${condition.message_number}`,
       });
   }
+}
+
+/**
+ * The `clicked_link` condition (feat-notifications-links-tags-and-inbox BT1, L-D10) over her tracked
+ * links (`app.tracked_links`, one per sent button — repeat taps and crawlers never set
+ * `first_clicked_at`): `clicked` — one of them, of the named automation or broadcast (any when
+ * neither), was first opened within the window; `not_clicked` — one was made for her within the
+ * window and none was opened within it. The window is `within_days`, else the `automation` lookback.
+ */
+function clickedLinkCondition({
+  condition,
+  automationIds,
+}: {
+  condition: Extract<SegmentCondition, { field: 'clicked_link' }>;
+  automationIds: SegmentAutomationIds;
+}): SQL {
+  const since = daysAgo(condition.within_days ?? SEGMENT_AUTOMATION_RUN_LOOKBACK_DAYS);
+  let source: SQL | undefined;
+  if (condition.automation_id !== undefined) {
+    source = eq(
+      tracked_links.automation_id,
+      automationIdOf(automationIds, condition.automation_id),
+    );
+  } else if (condition.broadcast_id !== undefined) {
+    source = eq(tracked_links.broadcast_id, broadcastIdOf(automationIds, condition.broadcast_id));
+  }
+  const linkOfHers = (extra: SQL): SQL => sql`EXISTS (
+    SELECT 1 FROM ${tracked_links}
+    WHERE ${tracked_links.organization_id} = ${contacts.organization_id}
+      AND ${tracked_links.contact_id} = ${contacts.id}
+      ${source === undefined ? sql`` : sql`AND ${source}`}
+      AND ${extra}
+  )`;
+  const clicked = linkOfHers(sql`${tracked_links.first_clicked_at} >= ${since}`);
+  if (condition.state === 'clicked') return clicked;
+  return sql`(${linkOfHers(sql`${tracked_links.created_at} >= ${since}`)} AND NOT ${clicked})`;
 }
 
 /** The `came_in` condition over her first run's columns (BC12, CT3). */
@@ -340,6 +394,9 @@ function conditionSql({
         lt(contact_activities.last_broadcast_at, daysAgo(condition.days)),
       );
       break;
+    case 'clicked_link':
+      built = clickedLinkCondition({ condition, automationIds });
+      break;
   }
   // A comparison on a NULL time is NULL; inside NOT or OR that must read as "no match".
   const conditionSqlOrTrue = built ?? sql`true`;
@@ -371,7 +428,8 @@ function groupSql({
  * Algorithm: one boolean expression over `app.contacts` inner-joined to its activity row (the
  * activity row exists exactly while the contact is live, S5); the `automation` and `commented`
  * fields read `app.automation_runs` and `app.automation_comment_logs` through `EXISTS` / a counted
- * sub-select keyed by the contact. Side effects: none. Notes: the broadcast audience job (WC-40,
+ * sub-select keyed by the contact; `clicked_link` reads `app.tracked_links` through `EXISTS` keyed
+ * by the contact (BT1). Side effects: none. Notes: the broadcast audience job (WC-40,
  * ROUTE rows R22, R46) reads the same expression.
  */
 export function buildSegmentAudienceCondition({
@@ -399,21 +457,54 @@ export function buildSegmentAudienceCondition({
   );
 }
 
-/** Every automation public id a tree names (the `automation` field and `came_in.first_automation`). */
+/** Every condition of a tree, its groups' conditions included, in order. */
+function segmentConditionList(conditions: SegmentConditions): SegmentCondition[] {
+  return conditions.items.flatMap((item) => ('field' in item ? [item] : item.items));
+}
+
+/**
+ * Every automation public id a tree names (the `automation` field, `came_in.first_automation` and
+ * `clicked_link.automation_id` — BT2).
+ */
 export function segmentAutomationPublicIds(conditions: SegmentConditions): string[] {
   const ids = new Set<string>();
-  const visit = (item: SegmentConditions['items'][number]): void => {
-    if (!('field' in item)) {
-      for (const inner of item.items) visit(inner);
-      return;
-    }
+  for (const item of segmentConditionList(conditions)) {
     if (item.field === 'automation') ids.add(item.automation_id);
     if (item.field === 'came_in' && item.via === 'first_automation' && item.value !== undefined) {
       ids.add(item.value);
     }
-  };
-  for (const item of conditions.items) visit(item);
+    if (item.field === 'clicked_link' && item.automation_id !== undefined) {
+      ids.add(item.automation_id);
+    }
+  }
   return [...ids];
+}
+
+/**
+ * The automation and broadcast public ids the tree's `clicked_link` conditions name
+ * (feat-notifications-links-tags-and-inbox BT2).
+ *
+ * @remarks
+ * The automation ids are also in {@link segmentAutomationPublicIds} (one resolution for both); the
+ * segment routes read them apart to answer `404 automation_not_found` for a `clicked_link` id (§ 5.9)
+ * where the `automation` field answers `400`. The broadcast ids are resolved with
+ * {@link BroadcastSegmentRepository.findAccountBroadcastIds} into the same map.
+ */
+export function segmentClickedLinkPublicIds(conditions: SegmentConditions): {
+  automationPublicIds: string[];
+  broadcastPublicIds: string[];
+} {
+  const automationPublicIds = new Set<string>();
+  const broadcastPublicIds = new Set<string>();
+  for (const item of segmentConditionList(conditions)) {
+    if (item.field !== 'clicked_link') continue;
+    if (item.automation_id !== undefined) automationPublicIds.add(item.automation_id);
+    if (item.broadcast_id !== undefined) broadcastPublicIds.add(item.broadcast_id);
+  }
+  return {
+    automationPublicIds: [...automationPublicIds],
+    broadcastPublicIds: [...broadcastPublicIds],
+  };
 }
 
 /**
@@ -429,9 +520,10 @@ export function segmentAutomationPublicIds(conditions: SegmentConditions): strin
  *   cancelled (Postgres 57014) — the service sends it to the background; the transaction is then
  *   aborted, so the count runs in its own unit of work.
  * - **Side effects:** reads `app.channel_accounts` (the account), `app.automations` (keyed by
- *   `channel_account_id` since ROUTE row R13 — an automation is the account's), `app.contacts`,
- *   `app.contact_activities`, `app.automation_runs` and `app.automation_comment_logs` (the audience)
- *   — join-only uses inside the app domain; writes `app.segments` only.
+ *   `channel_account_id` since ROUTE row R13 — an automation is the account's), `app.broadcasts`
+ *   (a `clicked_link` condition's broadcast ids, BT2), `app.contacts`, `app.contact_activities`,
+ *   `app.automation_runs`, `app.automation_comment_logs` and `app.tracked_links` (the audience) —
+ *   join-only uses inside the app domain; writes `app.segments` only.
  * - **Notes:** HTTP paths run inside the caller's `withAppDatabaseContext`.
  */
 export class BroadcastSegmentRepository {
@@ -493,6 +585,34 @@ export class BroadcastSegmentRepository {
           eq(automations.channel_account_id, channelAccountId),
           inArray(automations.public_id, [...automationPublicIds]),
           liveOnly ? isNull(automations.deleted_at) : undefined,
+        ),
+      );
+    return new Map(rows.map((row) => [row.public_id, row.id]));
+  }
+
+  /**
+   * The account's broadcasts among `broadcastPublicIds` (deleted ones too — their tracked links
+   * stay), as internal ids by public id (feat-notifications-links-tags-and-inbox BT2). An id of
+   * another account or organization, or of a purged broadcast, is absent.
+   */
+  async findAccountBroadcastIds({
+    organizationId,
+    channelAccountId,
+    broadcastPublicIds,
+  }: {
+    organizationId: number;
+    channelAccountId: number;
+    broadcastPublicIds: readonly string[];
+  }): Promise<Map<string, number>> {
+    if (broadcastPublicIds.length === 0) return new Map();
+    const rows = await this.db()
+      .select({ id: broadcasts.id, public_id: broadcasts.public_id })
+      .from(broadcasts)
+      .where(
+        and(
+          eq(broadcasts.organization_id, organizationId),
+          eq(broadcasts.channel_account_id, channelAccountId),
+          inArray(broadcasts.public_id, [...broadcastPublicIds]),
         ),
       );
     return new Map(rows.map((row) => [row.public_id, row.id]));

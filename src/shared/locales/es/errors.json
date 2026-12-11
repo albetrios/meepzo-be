@@ -122,6 +122,8 @@
     "segmentConditionsTooMany": "Un segmento admite como máximo 20 condiciones",
     "segmentAudienceSelection": "Envía segment_id o conditions, no ambos",
     "segmentConditionsForeignId": "Una automatización de las condiciones no es de esta cuenta",
+    "segmentConditionsForeignBroadcastId": "Una difusión de las condiciones no es de esta cuenta",
+    "segmentClickedLinkOneSource": "Envía automation_id o broadcast_id con clicked_link, no ambos",
     "segmentOfAnotherAccount": "Este segmento pertenece a otra cuenta",
     "automationTriggerTypeGroup": "La forma de empezar solo puede cambiar dentro de su grupo.",
     "automationStepsTooLarge": "Los pasos son demasiado grandes (máximo 64 KB).",

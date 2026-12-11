@@ -5,9 +5,11 @@ import { expectedUpdatedAtSchema } from '@/shared/utils/validation/record-fields
 import { trimmedStringMinMax } from '@/shared/utils/validation/validation.util.js';
 import { CONTACT_TAG_MAX_LENGTH } from '@/domains/app/sub-domains/contact/contact.constants.js';
 import {
+  SEGMENT_AUTOMATION_RUN_LOOKBACK_DAYS,
   SEGMENT_AUTOMATION_STATES,
   SEGMENT_CAME_IN_REF_MAX_LENGTH,
   SEGMENT_CAME_IN_VIAS,
+  SEGMENT_CLICKED_LINK_STATES,
   SEGMENT_COMMENT_AT_LEAST_MAX,
   SEGMENT_COMMENT_KEYWORD_MAX_LENGTH,
   SEGMENT_CONDITIONS_MAX_COUNT,
@@ -32,6 +34,11 @@ const channelAccountIdSchema = z
 const automationIdSchema = z
   .string()
   .regex(publicIdPatternFor('automation'), 'errors:validation.invalidPublicId');
+
+/** A well-formed `brc_…` id — checked to be the account's in the service (BT2). */
+const broadcastIdSchema = z
+  .string()
+  .regex(publicIdPatternFor('broadcast'), 'errors:validation.invalidPublicId');
 
 /** A whole number of days a condition looks back: 1–365. */
 const daysSchema = z.number().int().min(1).max(SEGMENT_LOOKBACK_MAX_DAYS);
@@ -134,7 +141,27 @@ const noBroadcastConditionSchema = z
   .object({ field: z.literal('no_broadcast'), days: daysSchema })
   .strict();
 
-/** One condition of the tree — one of the eight fields (BC12). */
+/**
+ * `clicked_link` (feat-notifications-links-tags-and-inbox BT1, L-D10): she opened (`clicked`) — or
+ * was sent and opened none of (`not_clicked`) — our tracked links of one automation, one broadcast,
+ * or any (neither id), within `within_days` (1–90; 90 when absent — the `automation` lookback). At
+ * most one of `automation_id` and `broadcast_id`.
+ */
+const clickedLinkConditionSchema = z
+  .object({
+    field: z.literal('clicked_link'),
+    state: z.enum(SEGMENT_CLICKED_LINK_STATES),
+    automation_id: automationIdSchema.optional(),
+    broadcast_id: broadcastIdSchema.optional(),
+    within_days: z.number().int().min(1).max(SEGMENT_AUTOMATION_RUN_LOOKBACK_DAYS).optional(),
+  })
+  .strict()
+  .refine((value) => value.automation_id === undefined || value.broadcast_id === undefined, {
+    path: ['broadcast_id'],
+    message: 'errors:validation.segmentClickedLinkOneSource',
+  });
+
+/** One condition of the tree — one of the nine fields (BC12, BT1). */
 export const segmentConditionSchema = z.discriminatedUnion('field', [
   tagsConditionSchema,
   automationConditionSchema,
@@ -144,6 +171,7 @@ export const segmentConditionSchema = z.discriminatedUnion('field', [
   detailsConditionSchema,
   storyActivityConditionSchema,
   noBroadcastConditionSchema,
+  clickedLinkConditionSchema,
 ]);
 
 /** A second-level group: conditions only — a group inside it would be a third level (BC12). */
@@ -165,7 +193,8 @@ export function countSegmentConditions(tree: {
  * The audience conditions (BC12) — ONE schema for segments and broadcasts' one-off conditions: a
  * group `{ op: 'and' | 'or', items }` whose items are conditions or groups of conditions — at most 2
  * levels and at most 20 conditions in all. Keys are snake_case; ids inside are public ids
- * (`aut_…`) or Instagram media ids, checked to be the account's by the service (a `400`).
+ * (`aut_…`, `brc_…`) or Instagram media ids, checked to be the account's by the service (a `400`;
+ * a `clicked_link` id a `404` on the segment routes — BT2).
  */
 export const segmentConditionsSchema = z
   .object({

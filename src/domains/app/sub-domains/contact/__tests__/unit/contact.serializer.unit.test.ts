@@ -63,7 +63,7 @@ function buildRow(overrides: Partial<ContactViewRow> = {}): ContactViewRow {
 
 describe('serializeContact', () => {
   it('maps every column to the Contact object, the account and automation by their public ids', () => {
-    expect(serializeContact({ contact: buildRow(), now })).toEqual({
+    expect(serializeContact({ contact: buildRow(), now, link_clicks: 4 })).toEqual({
       id: 'con_p3k8w2m9x4r7n1v5a1b2c',
       channel_account_id: ACCOUNT_PUBLIC_ID,
       channel: 'instagram',
@@ -96,6 +96,7 @@ describe('serializeContact', () => {
       last_story_activity_at: null,
       last_broadcast_at: null,
       is_chat_open: true,
+      counts: { link_clicks: 4 },
       created_at: '2026-11-20T08:00:00.000Z',
       updated_at: '2026-11-21T09:06:20.000Z',
     });
@@ -104,19 +105,24 @@ describe('serializeContact', () => {
   it('closes the chat 15 minutes before 24 hours, and when she never wrote a DM', () => {
     const justBefore = new Date(lastMessage.getTime() + (24 * 60 - 16) * 60 * 1000);
     const justAfter = new Date(lastMessage.getTime() + (24 * 60 - 15) * 60 * 1000);
-    expect(serializeContact({ contact: buildRow(), now: justBefore }).is_chat_open).toBe(true);
-    expect(serializeContact({ contact: buildRow(), now: justAfter }).is_chat_open).toBe(false);
+    expect(
+      serializeContact({ contact: buildRow(), now: justBefore, link_clicks: 0 }).is_chat_open,
+    ).toBe(true);
+    expect(
+      serializeContact({ contact: buildRow(), now: justAfter, link_clicks: 0 }).is_chat_open,
+    ).toBe(false);
     expect(
       serializeContact({
         contact: buildRow({ last_direct_message_received_at: null }),
         now,
+        link_clicks: 0,
       }).is_chat_open,
     ).toBe(false);
   });
 
   it('never returns the internal ids, the note or deleted_at, and copies the tags', () => {
     const row = buildRow();
-    const output = serializeContact({ contact: row, now });
+    const output = serializeContact({ contact: row, now, link_clicks: 0 });
     expect(output).not.toHaveProperty('organization_id');
     expect(output).not.toHaveProperty('deleted_at');
     expect(output).not.toHaveProperty('note');
@@ -142,6 +148,7 @@ describe('serializeContactDetail', () => {
       },
       automations_paused_by_user_public_id: 'usr_k7x9m2pqr4w8n1v3a1b2c',
       now,
+      link_clicks: 2,
     });
     expect(output).toMatchObject({
       note: 'Asked about sizes',
@@ -149,6 +156,7 @@ describe('serializeContactDetail', () => {
       last_opening_message_at: '2026-11-21T09:06:20.000Z',
       first_automation: { id: AUTOMATION_PUBLIC_ID, name: 'Price reply' },
       open_run_count: 2,
+      counts: { link_clicks: 2 },
       instagram_conversation: {
         id: 'igcv_q2w8e4r6t1y3u5i7o9p0a',
         state: 'waiting_on_us',
@@ -173,6 +181,7 @@ describe('serializeContactDetail', () => {
       },
       automations_paused_by_user_public_id: null,
       now,
+      link_clicks: 0,
     });
     expect(output.first_automation).toBeNull();
     expect(output.automations_paused_by_user_id).toBeNull();

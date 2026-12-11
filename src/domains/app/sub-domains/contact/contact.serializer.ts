@@ -65,7 +65,8 @@ function isoOrNull(value: Date | null): string | null {
  * @remarks
  * - **Algorithm:** names every key (no row spread): `id` from `public_id`, `channel_account_id` the
  *   account's `cha_…`, `first_automation_id` the automation's `aut_…`; the two pauses as a flag and
- *   a time; `is_chat_open` when her last DM, story reply or tap plus 24 h − 15 min is after `now`.
+ *   a time; `is_chat_open` when her last DM, story reply or tap plus 24 h − 15 min is after `now`;
+ *   `counts.link_clicks` the caller's batched count (BT3).
  * - **Failure modes:** none — a pure mapping; only live rows reach it, so `instagram_user_id` is set
  *   (an empty string stands in otherwise).
  * - **Side effects:** none.
@@ -75,10 +76,13 @@ function isoOrNull(value: Date | null): string | null {
 export function serializeContact({
   contact,
   now,
+  link_clicks,
 }: {
   contact: ContactSerializableRow;
   /** The time `is_chat_open` is judged at. */
   now: Date;
+  /** How many of our links she opened (BT3) — the page's batched count; 0 when none. */
+  link_clicks: number;
 }): ContactOutput {
   const lastDirect = contact.last_direct_message_received_at;
   return {
@@ -114,6 +118,7 @@ export function serializeContact({
     last_story_activity_at: isoOrNull(contact.last_story_activity_at),
     last_broadcast_at: isoOrNull(contact.last_broadcast_at),
     is_chat_open: (contactRowChatWindowEndsAt(contact)?.getTime() ?? 0) > now.getTime(),
+    counts: { link_clicks },
     created_at: contact.created_at.toISOString(),
     updated_at: contact.updated_at.toISOString(),
   };
@@ -133,14 +138,17 @@ export function serializeContactDetail({
   contact,
   automations_paused_by_user_public_id,
   now,
+  link_clicks,
 }: {
   contact: ContactDetailSerializableRow;
   /** `usr_…` of who paused her, or `null`. */
   automations_paused_by_user_public_id: string | null;
   now: Date;
+  /** How many of our links she opened (BT3); 0 when none. */
+  link_clicks: number;
 }): ContactDetailOutput {
   return {
-    ...serializeContact({ contact, now }),
+    ...serializeContact({ contact, now, link_clicks }),
     note: contact.note,
     automations_paused_by_user_id: automations_paused_by_user_public_id,
     last_opening_message_at: isoOrNull(contact.last_opening_message_at),

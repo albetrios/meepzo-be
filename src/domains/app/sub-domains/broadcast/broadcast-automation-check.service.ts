@@ -7,6 +7,7 @@ import {
   BroadcastSegmentRepository,
   type SegmentAutomationIds,
   segmentAutomationPublicIds,
+  segmentClickedLinkPublicIds,
 } from '@/domains/app/sub-domains/broadcast/broadcast-segment/broadcast-segment.repository.js';
 import { BroadcastRepository } from '@/domains/app/sub-domains/broadcast/broadcast.repository.js';
 import { logger } from '@/shared/utils/infrastructure/logger.util.js';
@@ -18,9 +19,11 @@ import { logger } from '@/shared/utils/infrastructure/logger.util.js';
  *
  * @remarks
  * - **Algorithm:** the conditions' automation public ids (`segmentAutomationPublicIds`) resolved
- *   against the account's automations, deleted ones included (their runs stay, BC12). Every id
- *   resolved → the map, for the audience SQL. One missing (purged after its deletion, between the
- *   send and this read) → `cancelForAutomationGone` (`scheduled` · `sending` · `waiting_for_chats`
+ *   against the account's automations, deleted ones included (their runs stay, BC12), and a
+ *   `clicked_link` condition's broadcast ids against the account's broadcasts, deleted ones
+ *   included (feat-notifications-links-tags-and-inbox BT2; one map — the prefixes never collide).
+ *   Every id resolved → the map, for the audience SQL. One missing (purged after its deletion,
+ *   between the send and this read) → `cancelForAutomationGone` (`scheduled` · `sending` · `waiting_for_chats`
  *   → `cancelled` · `automation_gone`) and, only when this call moved the row, one
  *   `broadcast.stopped` notice (`automation_problem` kind: the automation editors, in-app and email,
  *   plus whoever made it), keyed `broadcast-stopped:<brc_…>`; answers `null` — build, match and
@@ -56,15 +59,23 @@ export async function resolveBroadcastAutomationsOrCancel({
   conditions: SegmentConditions;
 }): Promise<SegmentAutomationIds | null> {
   const publicIds = segmentAutomationPublicIds(conditions);
-  const automationIds = await new BroadcastSegmentRepository(
-    databaseHandle,
-  ).findAccountAutomationIds({
+  const { broadcastPublicIds } = segmentClickedLinkPublicIds(conditions);
+  const segmentRepository = new BroadcastSegmentRepository(databaseHandle);
+  const automationIds = await segmentRepository.findAccountAutomationIds({
     organizationId,
     channelAccountId,
     automationPublicIds: publicIds,
   });
+  const broadcastIds = await segmentRepository.findAccountBroadcastIds({
+    organizationId,
+    channelAccountId,
+    broadcastPublicIds,
+  });
   const missing = publicIds.filter((publicId) => !automationIds.has(publicId));
-  if (missing.length === 0) return automationIds;
+  const missingBroadcasts = broadcastPublicIds.filter((publicId) => !broadcastIds.has(publicId));
+  if (missing.length === 0 && missingBroadcasts.length === 0) {
+    return new Map([...automationIds, ...broadcastIds]);
+  }
   const cancelled = await new BroadcastRepository(databaseHandle).cancelForAutomationGone({
     organizationId,
     broadcastId,
@@ -75,6 +86,7 @@ export async function resolveBroadcastAutomationsOrCancel({
       organizationPublicId: cancelled.organizationPublicId,
       broadcastPublicId: cancelled.broadcastPublicId,
       missingAutomationPublicIds: missing,
+      missingBroadcastPublicIds: missingBroadcasts,
     },
     'app.broadcast.cancelled_automation_gone',
   );

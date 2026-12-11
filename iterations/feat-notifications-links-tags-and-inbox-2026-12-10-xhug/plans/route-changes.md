@@ -39,10 +39,10 @@ Proposals — kickoff confirms each route when it builds it; the built truth is 
 
 | # | Change | Method | Path | Access | Operation | Source |
 | --- | --- | --- | --- | --- | --- | --- |
-| RC-8 | CHANGED | POST | `/api/v1/app/segments` | automation · create | accepts the `clicked_link` condition | `BRIEF.md:21` |
-| RC-9 | CHANGED | PATCH | `/api/v1/app/segments/{segment_id}` | automation · update | accepts `clicked_link` | `BRIEF.md:21` |
-| RC-10 | CHANGED | POST | `/api/v1/app/segments/audience-count` | automation · read | counts `clicked_link` | `BRIEF.md:21` |
-| RC-11 | CHANGED | GET | `/api/v1/app/contacts`, `/api/v1/app/contacts/{contact_id}` | contact · read | adds `counts.link_clicks` | `BRIEF.md:21` |
+| RC-8 | CHANGED | POST | `/api/v1/app/segments` | automation · create | accepts the `clicked_link` condition | `BRIEF.md:21` | `clicked_link` accepted; 400 both ids / `within_days` out of 1–90; 404 `automation_not_found` · `broadcast_not_found` — [AS-BUILT R10](../AS-BUILT.md) |
+| RC-9 | CHANGED | PATCH | `/api/v1/app/segments/{segment_id}` | automation · update | accepts `clicked_link` | `BRIEF.md:21` | as RC-8 (checked when `conditions` change) — [AS-BUILT R10](../AS-BUILT.md) |
+| RC-10 | CHANGED | POST | `/api/v1/app/segments/audience-count` | automation · read | counts `clicked_link` | `BRIEF.md:21` | counts `clicked_link` (inline, background, 60 s copy) — [AS-BUILT R10](../AS-BUILT.md) |
+| RC-11 | CHANGED | GET | `/api/v1/app/contacts`, `/api/v1/app/contacts/{contact_id}` | contact · read | adds `counts.link_clicks` | `BRIEF.md:21` | `counts: { link_clicks }` on list, detail and the PATCH answer; one grouped read per page — [AS-BUILT R10](../AS-BUILT.md) |
 
 ## Notification preferences (route in Developer B's `user/`; driven from the constants — [L-D28](decisions.md))
 

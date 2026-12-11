@@ -9,6 +9,8 @@ import {
   assertTeamOrganizationForRead,
 } from '@/domains/tenancy/sub-domains/organization/organization-capability.js';
 import { channelFeatureRefusalError } from '@/domains/app/sub-domains/channel-account/channel-account-error.util.js';
+import { automationNotFoundError } from '@/domains/app/sub-domains/automation/automation.service.js';
+import { broadcastNotFoundError } from '@/domains/app/sub-domains/broadcast/broadcast.service.js';
 import {
   NotFoundError,
   ServiceUnavailableError,
@@ -28,6 +30,7 @@ import {
   type SegmentRow,
   type SegmentViewRow,
   segmentAutomationPublicIds,
+  segmentClickedLinkPublicIds,
 } from './broadcast-segment.repository.js';
 import { serializeSegment, serializeSegmentAudienceCount } from './broadcast-segment.serializer.js';
 import type {
@@ -139,7 +142,10 @@ function isCountTimeout(error: unknown): boolean {
  *   a trial's segments stay saved after a move down (D57).
  * - Every automation a tree names (`aut_…`) must be the account's (deleted ones too — their runs
  *   stay), else `400` on `conditions` (BC12). Instagram media ids are kept as given: the comment
- *   logs they are matched against are the account's contacts' own (P309).
+ *   logs they are matched against are the account's contacts' own (P309). A `clicked_link`
+ *   condition's automation or broadcast (`brc_…`, deleted ones too — their links stay) not the
+ *   account's answers `404 automation_not_found` / `broadcast_not_found` instead
+ *   (feat-notifications-links-tags-and-inbox BT2, § 5.9).
  * - The count (BC14) runs inline in its own unit under a 2 s statement timeout; past it, the
  *   background count (R46) is asked and the answer says `is_counting: true` — until R46, `503
  *   segment_count_unavailable`.
@@ -535,7 +541,7 @@ export class BroadcastSegmentService {
    * @remarks
    * Algorithm: one unit in the job's scope — the account read back (gone → nothing), the `segments`
    * switch asked again (a plan moved down since the ask → nothing, P76), the tree's automations
-   * resolved (one no longer the account's → nothing), the count under
+   * and `clicked_link` broadcasts resolved (one no longer the account's → nothing), the count under
    * {@link SEGMENT_BACKGROUND_COUNT_STATEMENT_TIMEOUT_MS}; then `store`. Answers the count, or `null`
    * when nothing was counted. Failure modes: a count past 30 s is logged and answers `null` — the
    * client's next ask counts again (scale review S19: the heavy count never holds a place longer);
@@ -579,19 +585,17 @@ export class BroadcastSegmentService {
       count = await withAppDatabaseContext({
         scope,
         callback: async () => {
-          const automationIds = await this.segmentRepository.findAccountAutomationIds({
+          const resolved = await this.findConditionIds({
             organizationId,
             channelAccountId: account.id,
-            automationPublicIds: segmentAutomationPublicIds(conditions),
+            conditions,
           });
-          if (segmentAutomationPublicIds(conditions).some((id) => !automationIds.has(id))) {
-            return null;
-          }
+          if (resolved.missing !== null) return null;
           return this.segmentRepository.countAudience({
             organizationId,
             channelAccountId: account.id,
             conditions,
-            automationIds,
+            automationIds: resolved.found,
             statementTimeoutMilliseconds: SEGMENT_BACKGROUND_COUNT_STATEMENT_TIMEOUT_MS,
           });
         },
@@ -678,7 +682,11 @@ export class BroadcastSegmentService {
       throw channelFeatureRefusalError({ reason: check.reason, feature: 'segments' });
   }
 
-  /** The tree's automations as internal ids — every one the account's, else `400` (BC12). */
+  /**
+   * The tree's automations — and its `clicked_link` broadcasts (BT2) — as internal ids by public id,
+   * every one the account's: else `400` on `conditions` for an `automation` / `came_in` id (BC12),
+   * `404 automation_not_found` / `broadcast_not_found` for a `clicked_link` one (§ 5.9).
+   */
   private async resolveAutomationIds({
     organizationId,
     channelAccountId,
@@ -688,16 +696,60 @@ export class BroadcastSegmentService {
     channelAccountId: number;
     conditions: SegmentConditions;
   }): Promise<Map<string, number>> {
+    const { found, missing } = await this.findConditionIds({
+      organizationId,
+      channelAccountId,
+      conditions,
+    });
+    if (missing === 'automation') throw foreignConditionIdError();
+    if (missing === 'clicked_link_automation') throw automationNotFoundError();
+    if (missing === 'clicked_link_broadcast') throw broadcastNotFoundError();
+    return found;
+  }
+
+  /**
+   * The tree's automation and `clicked_link` broadcast ids, resolved against the account (deleted
+   * ones too), in one map; `missing` names the first kind that did not all resolve, else `null`.
+   */
+  private async findConditionIds({
+    organizationId,
+    channelAccountId,
+    conditions,
+  }: {
+    organizationId: number;
+    channelAccountId: number;
+    conditions: SegmentConditions;
+  }): Promise<{
+    found: Map<string, number>;
+    missing: 'automation' | 'clicked_link_automation' | 'clicked_link_broadcast' | null;
+  }> {
     const publicIds = segmentAutomationPublicIds(conditions);
+    const clickedLink = segmentClickedLinkPublicIds(conditions);
     const automationIds = await this.segmentRepository.findAccountAutomationIds({
       organizationId,
       channelAccountId,
       automationPublicIds: publicIds,
     });
-    if (publicIds.some((publicId) => !automationIds.has(publicId))) {
-      throw foreignConditionIdError();
+    const broadcastIds =
+      clickedLink.broadcastPublicIds.length === 0
+        ? new Map<string, number>()
+        : await this.segmentRepository.findAccountBroadcastIds({
+            organizationId,
+            channelAccountId,
+            broadcastPublicIds: clickedLink.broadcastPublicIds,
+          });
+    const found = new Map([...automationIds, ...broadcastIds]);
+    const isClickedLinkAutomation = new Set(clickedLink.automationPublicIds);
+    const unresolved = publicIds.filter((publicId) => !automationIds.has(publicId));
+    let missing: 'automation' | 'clicked_link_automation' | 'clicked_link_broadcast' | null = null;
+    if (unresolved.some((publicId) => !isClickedLinkAutomation.has(publicId))) {
+      missing = 'automation';
+    } else if (unresolved.length > 0) {
+      missing = 'clicked_link_automation';
+    } else if (clickedLink.broadcastPublicIds.some((publicId) => !broadcastIds.has(publicId))) {
+      missing = 'clicked_link_broadcast';
     }
-    return automationIds;
+    return { found, missing };
   }
 
   /** The acting user's internal id, or `null` for an API key. */

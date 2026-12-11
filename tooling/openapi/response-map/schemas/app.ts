@@ -765,6 +765,12 @@ const contactProperties = {
   last_story_activity_at: { type: 'string', format: 'date-time', nullable: true },
   last_broadcast_at: { type: 'string', format: 'date-time', nullable: true },
   is_chat_open: { type: 'boolean' },
+  // feat-notifications-links-tags-and-inbox BT3: how many of our tracked links she opened (one per
+  // sent button; repeat taps and link previews never count).
+  counts: {
+    type: 'object',
+    properties: { link_clicks: { type: 'integer', minimum: 0 } },
+  },
   created_at: { type: 'string', format: 'date-time' },
   updated_at: { type: 'string', format: 'date-time' },
 };
@@ -807,6 +813,7 @@ export const contactExample = {
   last_story_activity_at: null,
   last_broadcast_at: null,
   is_chat_open: true,
+  counts: { link_clicks: 1 },
   created_at: '2026-11-21T09:00:00.000Z',
   updated_at: '2026-11-21T09:06:30.000Z',
 };

@@ -18,6 +18,7 @@ import type { SegmentConditions } from '@/domains/app/sub-domains/broadcast/broa
 import {
   type BroadcastSegmentRepository,
   segmentAutomationPublicIds,
+  segmentClickedLinkPublicIds,
 } from '@/domains/app/sub-domains/broadcast/broadcast-segment/broadcast-segment.repository.js';
 import {
   ConflictError,
@@ -868,7 +869,10 @@ export class BroadcastService {
     return values;
   }
 
-  /** Every automation the conditions name is the account's, else `400` on `conditions` (BC12). */
+  /**
+   * Every automation — and every `clicked_link` broadcast (BT2) — the conditions name is the
+   * account's, else `400` on `conditions` (BC12).
+   */
   private async assertConditionAutomationsOwned({
     organizationId,
     channelAccountId,
@@ -888,6 +892,21 @@ export class BroadcastService {
       throw fieldValidationError({
         field: 'conditions',
         messageKey: 'errors:validation.segmentConditionsForeignId',
+      });
+    }
+    // A `clicked_link` broadcast (feat-notifications-links-tags-and-inbox BT2): the account's,
+    // deleted ones too — their links stay.
+    const { broadcastPublicIds } = segmentClickedLinkPublicIds(conditions);
+    if (broadcastPublicIds.length === 0) return;
+    const broadcastIds = await this.segmentRepository.findAccountBroadcastIds({
+      organizationId,
+      channelAccountId,
+      broadcastPublicIds,
+    });
+    if (broadcastPublicIds.some((publicId) => !broadcastIds.has(publicId))) {
+      throw fieldValidationError({
+        field: 'conditions',
+        messageKey: 'errors:validation.segmentConditionsForeignBroadcastId',
       });
     }
   }

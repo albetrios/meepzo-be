@@ -62,8 +62,19 @@ export interface ContactOutput {
   last_broadcast_at: string | null;
   /** Her last DM, story reply or tap + 24 h − 15 min is still ahead. */
   is_chat_open: boolean;
+  /** Her counts (feat-notifications-links-tags-and-inbox BT3). */
+  counts: ContactCountsOutput;
   created_at: string;
   updated_at: string;
+}
+
+/**
+ * A contact's counts (feat-notifications-links-tags-and-inbox BT3, F10): `link_clicks` — how many of
+ * our tracked links she opened, one per sent button (repeat taps and link previews never count,
+ * L-D10). At the final merge B3's `messages_sent`, `comments`, `automations_triggered` join it (BT4).
+ */
+export interface ContactCountsOutput {
+  link_clicks: number;
 }
 
 /** The Contact detail object (routes 19, 20): the Contact plus the owner-only fields (CT13). */
@@ -552,6 +563,17 @@ export interface ContactConversationSummary {
   unread_count: number;
   last_message_at: Date;
 }
+
+/**
+ * The tracked links' batched count of the links each contact opened (routes 18, 19 — `counts.link_clicks`,
+ * feat-notifications-links-tags-and-inbox BT3): one read for a page of contacts, run inside the
+ * caller's unit; a contact who opened none is absent (read as 0). Contacts never import the
+ * tracked-link folder.
+ */
+export type ContactLinkClickCounter = (input: {
+  organizationId: number;
+  contactIds: readonly number[];
+}) => Promise<ReadonlyMap<number, number>>;
 
 /**
  * The channel inbox's reader of her conversation summary (route 19, feat-instagram-inbox R7) — run

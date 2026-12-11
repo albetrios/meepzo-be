@@ -72,7 +72,8 @@ export function classifyTrackedLinkClient({
 
 /**
  * The tracked links (feat-notifications-links-tags-and-inbox routes-final § 1, TL1–TL8): the public
- * redirect's open — find the organization, read the link, record the click, answer the stored URL.
+ * redirect's open — find the organization, read the link, record the click, answer the stored URL —
+ * and the contacts' opened-link counts (§ 5, BT3).
  *
  * @remarks
  * - **Algorithm:** a malformed code is a 404 with no database read; the SECURITY DEFINER resolver
@@ -125,6 +126,23 @@ export class TrackedLinkService implements TrackedLinkEnsurePort {
         }
       }
     }
+  }
+
+  /**
+   * How many of our links each of the page's contacts opened — `counts.link_clicks` of the contact
+   * list and detail (feat-notifications-links-tags-and-inbox BT3).
+   *
+   * @remarks
+   * Algorithm: one batched read for the whole page (never one per contact), in the caller's unit of
+   * work and organization scope; a contact who opened none is absent (the caller reads 0). A link
+   * whose message was purged still counts (links are kept forever, § 5.10). Failure modes: database
+   * errors propagate (the caller's read fails as any of its reads). Side effects: none.
+   */
+  countContactLinkClicks(input: {
+    organizationId: number;
+    contactIds: readonly number[];
+  }): Promise<ReadonlyMap<number, number>> {
+    return this.repository.countClickedLinksByContact(input);
   }
 
   /** Opens a tracked link: where to send the person, and the click recorded on the way. */

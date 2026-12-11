@@ -1,4 +1,4 @@
-import { and, eq, isNull, sql } from 'drizzle-orm';
+import { and, eq, inArray, isNotNull, isNull, sql } from 'drizzle-orm';
 import {
   type RequestScopedPostgresDatabase,
   getContextFreeDatabase,
@@ -13,7 +13,8 @@ import type { TrackedLinkEnsureInput, TrackedLinkForOpen } from './tracked-link.
 /**
  * Drizzle access to `app.tracked_links` and `app.tracked_link_clicks`
  * (feat-notifications-links-tags-and-inbox routes-final § 1, TL1, TL4, TL6): the public redirect's
- * organization look-up, its read of the link and its click record.
+ * organization look-up, its read of the link and its click record; the contacts' opened-link counts
+ * (§ 5, BT3).
  *
  * @remarks
  * - **Algorithm:** the organization comes from the SECURITY DEFINER resolver
@@ -105,6 +106,36 @@ export class TrackedLinkRepository {
       client,
     });
     return { isCounted };
+  }
+
+  /**
+   * How many of our links each contact opened (BT3, L-D10): her links with a first counted click,
+   * one per sent button, by contact id — one `GROUP BY contact_id` statement for the whole page
+   * (`idx_tracked_links_contact_clicked`). A contact who opened none is absent from the map.
+   */
+  async countClickedLinksByContact({
+    organizationId,
+    contactIds,
+  }: {
+    organizationId: number;
+    contactIds: readonly number[];
+  }): Promise<Map<number, number>> {
+    if (contactIds.length === 0) return new Map();
+    const rows = await this.db()
+      .select({
+        contact_id: tracked_links.contact_id,
+        link_clicks: sql<number>`count(*)::int`,
+      })
+      .from(tracked_links)
+      .where(
+        and(
+          eq(tracked_links.organization_id, organizationId),
+          inArray(tracked_links.contact_id, [...contactIds]),
+          isNotNull(tracked_links.first_clicked_at),
+        ),
+      )
+      .groupBy(tracked_links.contact_id);
+    return new Map(rows.map((row) => [row.contact_id, row.link_clicks]));
   }
 
   /**

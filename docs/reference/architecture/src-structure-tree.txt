@@ -201,6 +201,7 @@ src/
     │   │   │   │   └── unit/
     │   │   │   │   │   ├── broadcast-audience-resume.db.unit.test.ts
     │   │   │   │   │   ├── broadcast-channel-seam.policy.unit.test.ts
+    │   │   │   │   │   ├── broadcast-clicked-link-check.db.unit.test.ts
     │   │   │   │   │   ├── broadcast-duties.db.unit.test.ts
     │   │   │   │   │   ├── broadcast.repository.db.unit.test.ts
     │   │   │   │   │   ├── broadcast.serializer.unit.test.ts
@@ -230,10 +231,14 @@ src/
     │   │   │   ├── broadcast-segment/
     │   │   │   │   ├── __tests__/
     │   │   │   │   │   ├── integration/
+    │   │   │   │   │   │   ├── broadcast-segment-clicked-link.integration.test.ts
     │   │   │   │   │   │   ├── broadcast-segment-count-cache.integration.test.ts
     │   │   │   │   │   │   ├── broadcast-segment-count-once.integration.test.ts
     │   │   │   │   │   │   └── broadcast-segment.integration.test.ts
     │   │   │   │   │   └── unit/
+    │   │   │   │   │   │   ├── broadcast-segment-clicked-link.repository.db.unit.test.ts
+    │   │   │   │   │   │   ├── broadcast-segment-clicked-link.service.unit.test.ts
+    │   │   │   │   │   │   ├── broadcast-segment-clicked-link.validator.unit.test.ts
     │   │   │   │   │   │   ├── broadcast-segment.repository.db.unit.test.ts
     │   │   │   │   │   │   ├── broadcast-segment.serializer.unit.test.ts
     │   │   │   │   │   │   ├── broadcast-segment.service.unit.test.ts
@@ -399,6 +404,7 @@ src/
     │   │   │   │   ├── factories/
     │   │   │   │   │   └── contact.factory.ts
     │   │   │   │   ├── integration/
+    │   │   │   │   │   ├── contact-link-clicks.integration.test.ts
     │   │   │   │   │   └── contact.integration.test.ts
     │   │   │   │   └── unit/
     │   │   │   │   │   ├── contact-bulk-action.processor.db.unit.test.ts
@@ -1135,6 +1141,7 @@ src/
     │   │   │       ├── integration/
     │   │   │       │   └── tracked-link.integration.test.ts
     │   │   │       └── unit/
+    │   │   │       │   ├── tracked-link.repository.db.unit.test.ts
     │   │   │       │   └── tracked-link.service.unit.test.ts
     │   │   │   ├── tracked-link-click/
     │   │   │       ├── tracked-link-click-record-limiter.ts

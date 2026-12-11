@@ -85,6 +85,7 @@ import type {
   ContactPauseStep,
   ContactProfileInput,
   ContactConversationSummaryReader,
+  ContactLinkClickCounter,
   ContactRunEventReader,
   ContactSendState,
   ContactTagChangeEvent,
@@ -162,6 +163,11 @@ export interface ContactServicePorts {
    * and the `rename_tag` source row's delete at its last piece.
    */
   tagCatalog?: Pick<ContactTagService, 'describeTagCounts' | 'deleteRenamedSourceRow'>;
+  /**
+   * Routes 18–20's `counts.link_clicks` (feat-notifications-links-tags-and-inbox BT3) — the tracked
+   * links' batched count for the page; none wired → every contact reads 0.
+   */
+  linkClickCounter?: ContactLinkClickCounter;
 }
 
 /**
@@ -384,8 +390,8 @@ export class ContactService implements ContactTagJobPort {
    * Algorithm: one unit of work — the team check; the account read back inside the organization
    * (an unknown one → an empty page); the `automation_id` and `first_automation_id` filters
    * resolved through the automation sub-domain (none → an empty page); then the repository list with
-   * the sort and order resolved (default `last_message_received_at`, newest first; `username` A→Z).
-   * Failure modes: `404 team_organization_required` on a personal organization; a search past its
+   * the sort and order resolved (default `last_message_received_at`, newest first; `username` A→Z);
+   * then the page's `counts.link_clicks` in one batched read (BT3). Failure modes: `404 team_organization_required` on a personal organization; a search past its
    * 2 s timeout fails the request (S6). Side effects: none.
    */
   async listContacts({ scope, query }: ContactListInput): Promise<ContactPageOutput> {
@@ -417,10 +423,16 @@ export class ContactService implements ContactTagJobPort {
             channelAccountId,
           },
         });
+        const linkClicks = await this.readLinkClicks({
+          organizationId: organization.id,
+          contactIds: page.items.map((row) => row.id),
+        });
         const now = new Date();
         return {
           ...page,
-          items: page.items.map((row) => serializeContact({ contact: row, now })),
+          items: page.items.map((row) =>
+            serializeContact({ contact: row, now, link_clicks: linkClicks.get(row.id) ?? 0 }),
+          ),
         };
       },
     });
@@ -431,8 +443,9 @@ export class ContactService implements ContactTagJobPort {
    *
    * @remarks
    * Algorithm: one unit of work — the team check, the detail read (her first automation's name and
-   * open-run count in the same statement), the pausing user's public id. Failure modes:
-   * `404 contact_not_found`, `404 team_organization_required`. Side effects: none.
+   * open-run count in the same statement), her `counts.link_clicks` (BT3), the pausing user's
+   * public id. Failure modes: `404 contact_not_found`, `404 team_organization_required`. Side
+   * effects: none.
    */
   async getContact({ scope, contactPublicId }: ContactDeleteInput): Promise<ContactDetailOutput> {
     return withAppDatabaseContext({
@@ -1450,6 +1463,7 @@ export class ContactService implements ContactTagJobPort {
     if (row === null) throw contactNotFoundError();
     const conversation =
       (await this.ports.conversationSummaryReader?.({ organizationId, contactId: row.id })) ?? null;
+    const linkClicks = await this.readLinkClicks({ organizationId, contactIds: [row.id] });
     const pausedBy = row.automations_off_by_user_id;
     const userPublicIds =
       pausedBy === null
@@ -1467,7 +1481,19 @@ export class ContactService implements ContactTagJobPort {
       automations_paused_by_user_public_id:
         pausedBy === null ? null : (userPublicIds.get(pausedBy) ?? null),
       now: new Date(),
+      link_clicks: linkClicks.get(row.id) ?? 0,
     });
+  }
+
+  /** The page's `counts.link_clicks` by contact id (BT3) — one batched read, inside the caller's unit. */
+  private async readLinkClicks(input: {
+    organizationId: number;
+    contactIds: readonly number[];
+  }): Promise<ReadonlyMap<number, number>> {
+    if (this.ports.linkClickCounter === undefined || input.contactIds.length === 0) {
+      return new Map();
+    }
+    return this.ports.linkClickCounter(input);
   }
 
   /** The `automation_id` and `first_automation_id` filters as internal ids (CT5, CT12). */

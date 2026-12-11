@@ -104,6 +104,7 @@ import { ContactRepository } from './sub-domains/contact/contact.repository.js';
 import { ContactService } from './sub-domains/contact/contact.service.js';
 import type {
   ContactErasureStep,
+  ContactLinkClickCounter,
   ContactPauseStep,
   ContactRunEventReader,
 } from './sub-domains/contact/contact.types.js';
@@ -725,9 +726,12 @@ function createContactServices({
   runEventReader,
   broadcastRecipientService,
   conversationErasureService,
+  linkClickCounter,
 }: {
   organizationService: OrganizationService;
   automationService: AutomationService;
+  /** The tracked links' batched count — routes 18–20's `counts.link_clicks` (BT3). */
+  linkClickCounter: ContactLinkClickCounter;
   /** The team inbox's erase (feat-instagram-inbox CV11, R13): her conversation, notes and files. */
   conversationErasureService: InstagramConversationErasureService;
   cancelContactOpenRuns: ContactPauseStep;
@@ -837,6 +841,8 @@ function createContactServices({
         }),
       // Route 2 of feat-never-silent: her recent traces (TR5).
       automationTraceReader: (input) => new AutomationTraceService().traceContact(input),
+      // `counts.link_clicks` (feat-notifications-links-tags-and-inbox BT3): one read per page.
+      linkClickCounter,
     },
   );
   return { contactService, contactTagEventService, contactTagService, contactErasureSteps };
@@ -866,9 +872,12 @@ function createAutomationServices({
   conversationErasureService,
   commentHidePorts,
   storedPosts,
+  linkClickCounter,
 }: {
   organizationService: OrganizationService;
   channelAccountService: ChannelAccountService;
+  /** The tracked links' batched count for the contacts' `counts.link_clicks` (BT3). */
+  linkClickCounter: ContactLinkClickCounter;
   /** The team inbox's erase (feat-instagram-inbox CV11, R13) — the contact erase's step. */
   conversationErasureService: InstagramConversationErasureService;
   entitlementService: ChannelAccountEntitlementService;
@@ -939,6 +948,7 @@ function createAutomationServices({
       runEventReader: (input) => automationRunService.listContactRunEvents(input),
       broadcastRecipientService,
       conversationErasureService,
+      linkClickCounter,
     });
   // The run engine (sub-domain 4.B, R14): the intake calls its entry points; it saves every step
   // as a waiting message through the channel's sending port (AU35 — the shared record, filled per
@@ -1785,6 +1795,7 @@ export function createAppContainer({
     broadcastRecipientService,
     commentHidePorts: { instagram: conversations.instagramCommentService },
     storedPosts: createStoredPostPort(mediaAndErasure.instagramMediaService),
+    linkClickCounter: (input) => sending.trackedLinkService.countContactLinkClicks(input),
   });
   const { instagramWebhookEventService, instagramWebhookService } = createInstagramWebhookServices({
     instagramAccountService,

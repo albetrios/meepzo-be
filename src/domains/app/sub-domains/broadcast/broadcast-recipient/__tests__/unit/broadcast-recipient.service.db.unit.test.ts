@@ -12,6 +12,7 @@ import type {
 import { broadcasts } from '@/domains/app/sub-domains/broadcast/broadcast.schema.js';
 import { broadcast_recipients } from '@/domains/app/sub-domains/broadcast/broadcast-recipient/broadcast-recipient.schema.js';
 import { BroadcastRecipientService } from '@/domains/app/sub-domains/broadcast/broadcast-recipient/broadcast-recipient.service.js';
+import type { SegmentConditions } from '@/domains/app/sub-domains/broadcast/broadcast-segment/broadcast-segment-condition.dto.js';
 import { InstagramOutgoingMessageService } from '@/domains/app/sub-domains/instagram-sending/instagram-outgoing-message/instagram-outgoing-message.service.js';
 import { readInstagramOutgoingMessages } from '@/domains/app/sub-domains/instagram-sending/instagram-outgoing-message/__tests__/factories/instagram-outgoing-message.factory.js';
 import {
@@ -19,6 +20,9 @@ import {
   insertContact,
   insertInstagramAccount,
 } from '@/domains/app/sub-domains/contact/__tests__/factories/contact.factory.js';
+import { insertAutomation } from '@/domains/app/sub-domains/automation/__tests__/factories/automation.factory.js';
+import { insertAutomationRun } from '@/domains/app/sub-domains/automation/automation-run/__tests__/factories/automation-run.factory.js';
+import { automation_run_open_keys } from '@/domains/app/sub-domains/automation/automation-run/automation-run-open-key.schema.js';
 import { generatePublicId } from '@/shared/utils/identity/public-id.util.js';
 import { createTestOrganization } from '@/tests/factories/organization.factory.js';
 import { createTestUser } from '@/tests/factories/user.factory.js';
@@ -32,9 +36,10 @@ vi.setConfig({ testTimeout: 60_000, hookTimeout: 60_000 });
  * BCC10; AC-9.5): the audience piece makes one `waiting` row and message 1 per matching contact
  * whose chat is open — never a second row; a skipped save or result moves the recipient and the
  * broadcast's numbers; a `sent` message saves the next; `owner_chat` comes back once; her erasure,
- * a cancel and her reply. A recording port stands in for a channel — broadcasts reach messages only
- * through it (BC18); one case runs Instagram's real port end to end. Every unit runs in the
- * organization's own job scope (`pnpm test:rls-role` safe).
+ * a cancel and her reply; the "when her chat opens" hold on an open run is the same whatever
+ * `skip_in_automation` (feat-audience BC3, BR4). A recording port stands in for a channel —
+ * broadcasts reach messages only through it (BC18); one case runs Instagram's real port end to end.
+ * Every unit runs in the organization's own job scope (`pnpm test:rls-role` safe).
  */
 
 const HOUR = 60 * 60 * 1000;
@@ -91,10 +96,15 @@ describe('BroadcastRecipientService (database)', () => {
     status = 'sending',
     mode = 'now',
     messageCount = 1,
+    conditions = { op: 'and', items: [{ field: 'tags', match: 'any', values: ['lead'] }] },
+    skipInAutomation,
   }: {
     status?: 'sending' | 'waiting_for_chats' | 'cancelled';
     mode?: 'now' | 'when_chat_opens';
     messageCount?: number;
+    conditions?: SegmentConditions;
+    /** Left out → the column default `true`. */
+    skipInAutomation?: boolean;
   } = {}) {
     const [row] = await getOperatorDatabase()
       .insert(broadcasts)
@@ -105,7 +115,7 @@ describe('BroadcastRecipientService (database)', () => {
         name: 'Drop',
         status,
         mode,
-        conditions: { op: 'and', items: [{ field: 'tags', match: 'any', values: ['lead'] }] },
+        conditions,
         messages: Array.from({ length: messageCount }, (_, index) => ({
           kind: 'text' as const,
           wait_minutes: index === 0 ? 0 : 5,
@@ -115,6 +125,7 @@ describe('BroadcastRecipientService (database)', () => {
         ends_at: mode === 'when_chat_opens' ? new Date(Date.now() + 24 * HOUR) : null,
         cancelled_at: status === 'cancelled' ? new Date() : null,
         cancel_reason: status === 'cancelled' ? 'owner' : null,
+        ...(skipInAutomation === undefined ? {} : { skip_in_automation: skipInAutomation }),
       })
       .returning();
     return row!;
@@ -474,6 +485,92 @@ describe('BroadcastRecipientService (database)', () => {
       expect(await open()).toBe('unchanged');
       expect(saved.map((input) => input.messageNumber)).toEqual([1, 1]);
     });
+
+    it('passes over a waiting broadcast whose stored conditions no longer read and matches the next one (feat-audience WC-8)', async () => {
+      const contact = await lead();
+      // The older one carries a field this build no longer knows (a rollback).
+      const unreadable = await insertBroadcast({
+        status: 'waiting_for_chats',
+        mode: 'when_chat_opens',
+        conditions: {
+          op: 'and',
+          items: [{ field: 'zodiac', sign: 'leo' }],
+        } as unknown as SegmentConditions,
+      });
+      const readable = await insertBroadcast({
+        status: 'waiting_for_chats',
+        mode: 'when_chat_opens',
+      });
+      const { port } = recordingPort();
+      const service = new BroadcastRecipientService({ sendingPorts: { instagram: port } });
+
+      const added = await inUnit((databaseHandle) =>
+        service.handleChatOpened({
+          databaseHandle,
+          scope: scope(),
+          organizationId: organization.id,
+          channelAccountId: account.channel_account_id,
+          contactId: contact.id,
+          isOwnerChatting: false,
+        }),
+      );
+
+      expect(added).toBe(1);
+      expect(await readRecipients(unreadable.id)).toEqual([]);
+      expect(await readRecipients(readable.id)).toEqual([
+        expect.objectContaining({ contact_id: contact.id, status: 'waiting' }),
+      ]);
+      // Passed over, never cancelled by her message: the end duty ends it at its end time.
+      expect((await readBroadcast(unreadable.id)).status).toBe('waiting_for_chats');
+    });
+
+    it.each([true, false])(
+      'holds her while she is in a run and adds her as waiting once it ended — skip_in_automation %s changes nothing (feat-audience BC3, BR4)',
+      async (skipInAutomation) => {
+        const contact = await lead();
+        const broadcast = await insertBroadcast({
+          status: 'waiting_for_chats',
+          mode: 'when_chat_opens',
+          skipInAutomation,
+        });
+        const automation = await insertAutomation({
+          organizationId: organization.id,
+          instagramAccountId: account.id,
+        });
+        await insertAutomationRun({
+          organizationId: organization.id,
+          automationId: automation.id,
+          contactId: contact.id,
+        });
+        const { port } = recordingPort();
+        const service = new BroadcastRecipientService({ sendingPorts: { instagram: port } });
+        const chatOpened = () =>
+          inUnit((databaseHandle) =>
+            service.handleChatOpened({
+              databaseHandle,
+              scope: scope(),
+              organizationId: organization.id,
+              channelAccountId: account.channel_account_id,
+              contactId: contact.id,
+              isOwnerChatting: false,
+            }),
+          );
+
+        // In a run: held — no row at all, never a skipped · in_automation one.
+        expect(await chatOpened()).toBe(0);
+        expect(await readRecipients(broadcast.id)).toEqual([]);
+
+        // Her run ended (its open key goes): her next open chat adds her, waiting for message 1.
+        await getOperatorDatabase()
+          .delete(automation_run_open_keys)
+          .where(eq(automation_run_open_keys.contact_id, contact.id));
+        expect(await chatOpened()).toBe(1);
+        expect(await readRecipients(broadcast.id)).toEqual([
+          expect.objectContaining({ contact_id: contact.id, status: 'waiting', reason: null }),
+        ]);
+        expect(await readBroadcast(broadcast.id)).toMatchObject({ skipped: 0 });
+      },
+    );
 
     it("skips her waiting recipients at her erasure and a cancel's piece, and counts her first reply once", async () => {
       const erased = await lead();

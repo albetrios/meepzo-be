@@ -270,26 +270,6 @@ export class MessageMonthCountRepository {
   }
 
   /**
-   * The organizations whose month count moved since `since`, across organizations — the month
-   * notices' every-minute backup check (feat-instagram-dm-sending WC-56). Runs under the retention
-   * sweep arm (the policy's `USING` arm — read only).
-   */
-  async listOrganizationsCountedSince({ since }: { since: Date }): Promise<string[]> {
-    const result = await this.db().execute(sql`
-      SELECT DISTINCT o.public_id
-      FROM ${message_month_counts} m
-      JOIN ${organizations} o ON o.id = m.organization_id
-      WHERE m.updated_at >= ${since.toISOString()}::timestamptz
-        AND o.deleted_at IS NULL
-      ORDER BY o.public_id
-    `);
-    const rows = (
-      Array.isArray(result) ? result : ((result as { rows?: unknown[] }).rows ?? [])
-    ) as { public_id: string }[];
-    return rows.map((row) => row.public_id);
-  }
-
-  /**
    * The month counts' clean-up (WC-54): deletes the months that began before `cutoff` (13 months
    * back), at most `maxBatches` batches of {@link DEFAULT_BATCH_DELETE_ROW_COUNT} rows in this
    * unit of work (`idx_message_month_counts_month`). The table has no single id (its key is
@@ -335,8 +315,8 @@ export class MessageMonthCountRepository {
 
 /**
  * {@link MessageMonthCountRepository} bound to a retention handle (`runGlobalRetentionWorkerJob`) — the month
- * notices' backup read (WC-56) and the month counts' 13-month clean-up (WC-54), which only reads and
- * deletes (the policy's sweep arm is in `USING`).
+ * counts' 13-month clean-up (WC-54), which only reads and deletes (the policy's sweep arm is in
+ * `USING`).
  *
  * @remarks
  * Asserts the worker context kind, as the other retention repositories do.

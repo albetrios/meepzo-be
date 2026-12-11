@@ -17,16 +17,11 @@ import {
   type OrganizationPrincipalDatabaseScope,
   type UserPrincipalDatabaseScope,
 } from '@/infrastructure/database/contexts/database-context.js';
-import {
-  acquireResourceQuotaLock,
-  RESOURCE_QUOTA_LOCK_NAMESPACE,
-} from '@/infrastructure/database/resource-quota-lock.util.js';
 import type { UserSettingsService } from '@/domains/user/sub-domains/user-settings/user-settings.service.js';
 import {
   isFactoryDefaultUserLocaleSettings,
   preferredLocalesForOrganizationDefaultLocale,
 } from '@/domains/user/sub-domains/user-settings/user-settings-locale-defaults.util.js';
-import { buildPlanRefusal } from '@/domains/billing/sub-domains/entitlement/entitlement-refusal.util.js';
 import type { OrganizationService } from '@/domains/tenancy/sub-domains/organization/organization.service.js';
 import type { OrganizationMembershipContext } from '@/domains/tenancy/sub-domains/organization/organization.types.js';
 import { assertTeamOrganization } from '@/domains/tenancy/sub-domains/organization/organization-capability.js';
@@ -40,19 +35,18 @@ import {
   assertCallerHoldsMemberPermissionCodes,
 } from '@/domains/tenancy/sub-domains/permission/assert-grantable-permissions.util.js';
 import type { MembershipListQuery, MembershipRepository } from './membership.repository.js';
-import {
-  type CallerMembershipContext,
-  type MembershipAccessRefs,
-  type MembershipActionOptions,
-  type MembershipInviteeInput,
-  type MembershipInviteLine,
-  type MembershipInviteResultWithInvited,
-  type MembershipOutput,
-  type MembershipProfileData,
-  type MembershipRoleCount,
-  type MembershipRow,
-  membershipStatusConsumesSeat,
-  type MembershipUserSummary,
+import type {
+  CallerMembershipContext,
+  MembershipAccessRefs,
+  MembershipActionOptions,
+  MembershipInviteeInput,
+  MembershipInviteLine,
+  MembershipInviteResultWithInvited,
+  MembershipOutput,
+  MembershipProfileData,
+  MembershipRoleCount,
+  MembershipRow,
+  MembershipUserSummary,
 } from './membership.types.js';
 import {
   isInvitableEmail,
@@ -131,30 +125,6 @@ type SerializingOrganization = Pick<OrganizationMembershipContext, 'public_id' |
  */
 export type MembershipLeavePort = {
   releaseEndedMembership(options: { organizationId: number; membershipId: number }): Promise<void>;
-};
-
-/**
- * Cross-domain port for REQ-4 seat enforcement and Stripe seat reconciliation: the locked seat
- * ceiling is answered by billing's entitlement module (`EntitlementService`, change-plan-gates SE1,
- * K3), which delegates to subscription's locked read; the Stripe seat sync by billing's
- * `SubscriptionService`.
- *
- * @remarks
- * - **Algorithm:** declared as a minimal structural interface (not a billing service import)
- *   so tenancy does not depend on billing's services — billing already depends on tenancy, so
- *   importing a concrete service here would create a cycle. The composition root late-wires the
- *   two billing services in via {@link MembershipService.wireSeatEnforcement}.
- * - **Failure modes:** `reserveSeatCeilingForMemberAdd` returns `null` (no ceiling) when the organization has
- *   no active subscription or the plan is unlimited; the implementer takes a row lock so concurrent
- *   adds serialize. `enqueueSeatQuantitySync` is best-effort (swallows enqueue failures).
- * - **Side effects:** the implementer acquires a `FOR UPDATE` lock (reserve) / enqueues a job (sync).
- */
-export type MembershipSeatEnforcementPort = {
-  reserveSeatCeilingForMemberAdd(organizationId: number): Promise<number | null>;
-  enqueueSeatQuantitySync(options: {
-    organization_public_id: string;
-    idempotencyKey?: string | undefined;
-  }): void;
 };
 
 /**
@@ -376,7 +346,7 @@ export class MembershipService {
    *   then does nothing else — the caller surfaces the precise error.
    * - **Side effects:** writes `tenancy.memberships`, the organization's API keys and, through the
    *   port, the app's tables; one `membership.deleted` event (webhook fan-out). Permission caches
-   *   and the seat sync are the caller's, after commit.
+   *   are the caller's, after commit.
    */
   private async endMembershipInContext(options: {
     organization: SerializingOrganization & { id: number };
@@ -502,6 +472,43 @@ export class MembershipService {
     });
   }
 
+  /**
+   * A member cannot change their own roles (change-billing-and-team D11): a `role_ids` on the
+   * caller's own membership that would change their roles is refused — another admin changes them.
+   *
+   * @remarks
+   * - **Algorithm:** skipped for an API key (no acting user — not a member), for another member's
+   *   membership and for the organization owner (they set their own extra roles, D81 (4); their main
+   *   role is fixed by {@link assertOwnerKeepsMainRole}). Otherwise the request is a change unless
+   *   it keeps the same main role and the same set of extra roles (their order is not a change), so
+   *   one's current roles sent back with a profile edit pass.
+   * - **Failure modes:** `ForbiddenError('errors:cannotChangeOwnRole')` with reason
+   *   `own_role_fixed` when the caller's own role list would change.
+   */
+  private async assertMemberKeepsOwnRoles(options: {
+    membership: MembershipRow;
+    callerUserId: number | null;
+    ownerUserId: number | null;
+    requestedRoleIds: readonly number[];
+  }): Promise<void> {
+    const { membership } = options;
+    // An API key has no acting user (null), so it never matches a member.
+    if (options.callerUserId !== membership.user_id) return;
+    if (options.ownerUserId === membership.user_id) return;
+    const [requestedMainRoleId, ...requestedAdditionalRoleIds] = options.requestedRoleIds;
+    const currentAdditionalRoleIds = new Set(
+      await this.membershipAdditionalRolesRepository.listRoleIdsForMembership(membership.id),
+    );
+    // `role_ids` holds each role once (the DTO), so equal sizes plus inclusion is set equality.
+    const keepsOwnRoles =
+      requestedMainRoleId === membership.role_id &&
+      requestedAdditionalRoleIds.length === currentAdditionalRoleIds.size &&
+      requestedAdditionalRoleIds.every((roleId) => currentAdditionalRoleIds.has(roleId));
+    if (!keepsOwnRoles) {
+      throw new ForbiddenError('errors:cannotChangeOwnRole').withReason('own_role_fixed');
+    }
+  }
+
   /** The staff profile columns of a create or update body (`commission_percent` as numeric text). */
   private toProfileData(
     parsed: Pick<
@@ -538,23 +545,6 @@ export class MembershipService {
   }
 
   /**
-   * REQ-4 seat enforcement + Stripe seat-sync port, late-wired by the composition root.
-   *
-   * @remarks
-   * billing (the entitlement module answers the locked seat ceiling, `SubscriptionService` enqueues
-   * the Stripe quantity sync) itself depends on tenancy for `seats_used`, so the membership↔billing
-   * relationship is a true cycle. It is broken by constructing both services, then setting this
-   * field via {@link MembershipService.wireSeatEnforcement} — never a constructor param. Left
-   * `null` in minimal test harnesses, where seat enforcement is simply skipped.
-   */
-  private seatEnforcement: MembershipSeatEnforcementPort | null = null;
-
-  /** Late-wires the billing seat-enforcement port (REQ-4); see {@link seatEnforcement}. */
-  wireSeatEnforcement(seatEnforcement: MembershipSeatEnforcementPort): void {
-    this.seatEnforcement = seatEnforcement;
-  }
-
-  /**
    * Revokes every API key the departing member created in this organization (reaudit-#7), so a
    * removed/left member's keys lose access along with their session. Runs inside the caller's
    * organization DB context (RLS-scoped). Best-effort: skipped when the api-key repository is not
@@ -572,57 +562,6 @@ export class MembershipService {
       organizationId,
       userId,
     );
-  }
-
-  /**
-   * Enforces the plan seat limit before a member is added (REQ-4). MUST run inside the organization
-   * transaction so the advisory lock (and the billing port's FOR UPDATE, when a subscription
-   * exists) serializes concurrent adds. No-op when the seat-enforcement port is unwired (minimal
-   * harness) or when the plan grants unlimited seats (`ceiling === null`). Throws the entitlement
-   * module's refusal (`buildPlanRefusal`, change-plan-gates SE2: `409`
-   * `errors:seatLimitReached`) with reason `seat_limit_reached` once
-   * `used >= ceiling` (a seat is consumed by ACTIVE + INVITED memberships, so an outstanding invite
-   * already counts and a burst of invites cannot overshoot the limit).
-   *
-   * @remarks
-   * audit-#M1: the FOR UPDATE row lock only exists when the organization has an ACTIVE subscription. On the
-   * free-tier / no-subscription branch the ceiling is a catalog value with no row to lock, so two
-   * concurrent adds could both pass `used < ceiling` and overshoot a plan with `included_seats > 1`.
-   * A per-organization advisory xact lock (`MEMBERSHIP_SEAT`) taken up front serializes the count+insert on
-   * BOTH paths, independent of whether the free ceiling happens to be 1.
-   */
-  private async assertSeatAvailableForMemberAdd(organizationInternalId: number): Promise<void> {
-    if (!this.seatEnforcement) return;
-    // Serialize concurrent member-adds for this organization before the count so the free-tier path (no
-    // FOR UPDATE row to lock) cannot race two inserts past the ceiling. Auto-released at COMMIT.
-    await acquireResourceQuotaLock({
-      namespace: RESOURCE_QUOTA_LOCK_NAMESPACE.MEMBERSHIP_SEAT,
-      key: organizationInternalId,
-    });
-    const seatCeiling =
-      await this.seatEnforcement.reserveSeatCeilingForMemberAdd(organizationInternalId);
-    if (seatCeiling === null) return;
-    const seatsUsed =
-      await this.membershipRepository.countActiveByOrganization(organizationInternalId);
-    if (seatsUsed >= seatCeiling) {
-      throw buildPlanRefusal({ reason: 'seat_limit_reached', limit: seatCeiling, used: seatsUsed });
-    }
-  }
-
-  /**
-   * Best-effort enqueue of a Stripe seat-quantity reconciliation after a member add/remove (REQ-4).
-   * Swallows when the port is unwired; the billing port itself swallows enqueue failures so member
-   * management never fails on a Redis blip.
-   */
-  private enqueueSeatQuantitySync(organizationPublicId: string): void {
-    if (!this.seatEnforcement) return;
-    try {
-      this.seatEnforcement.enqueueSeatQuantitySync({
-        organization_public_id: organizationPublicId,
-      });
-    } catch (error) {
-      logger.warn({ error, organizationPublicId }, 'membership.seat_sync.enqueue_failed');
-    }
   }
 
   private async invalidatePermissionsForMembership({
@@ -687,10 +626,10 @@ export class MembershipService {
   /**
    * Resolves user summaries, the main role's public id, the extra roles and (for
    * live `invited` rows) the pending invitation for a page of memberships, and serializes them. The
-   * internal `user_id`/`role_id` are never emitted; user summaries go through the SECURITY DEFINER
-   * resolver (auth.users is FORCE RLS and unreachable by a plain join under organization-only
-   * context), and each distinct avatar key is presigned for read. `is_owner` comes from the
-   * organization's `owner_user_id` (launch D81 (4)).
+   * internal `user_id`/`role_id` are never emitted; user summaries — with each user's
+   * `last_active_at` (D12) — go through the SECURITY DEFINER resolver (auth.users is FORCE RLS and
+   * unreachable by a plain join under organization-only context), and each distinct avatar key is
+   * presigned for read. `is_owner` comes from the organization's `owner_user_id` (launch D81 (4)).
    */
   private async serializeMemberships(options: {
     rows: MembershipRow[];
@@ -726,16 +665,24 @@ export class MembershipService {
               storedValue: row.avatar_url,
             })
           : row.avatar_url,
+        last_active_at: row.last_active_at?.toISOString() ?? null,
       });
     }
     return rows.map((row) => {
-      const user: MembershipUserSummary = userSummaries.get(row.user_id) ?? {
+      const summary: MembershipUserSummary = userSummaries.get(row.user_id) ?? {
         id: String(row.user_id),
         email: '',
         first_name: null,
         last_name: null,
         avatar_url: null,
+        last_active_at: null,
       };
+      // The activity time is the user's across every organization (D12): only a current
+      // member's is shown here — never an invitee's or an ended member's.
+      const isCurrentMember = row.status !== MEMBERSHIP_STATUS.INVITED && row.deleted_at === null;
+      const user: MembershipUserSummary = isCurrentMember
+        ? summary
+        : { ...summary, last_active_at: null };
       const mainRolePublicId = roleSummaryRows.get(row.role_id)?.public_id ?? String(row.role_id);
       const access: MembershipAccessRefs = {
         role_ids: [mainRolePublicId, ...(additionalRoleIds.get(row.id) ?? [])],
@@ -1078,11 +1025,16 @@ export class MembershipService {
   }
 
   /**
-   * The role checks of a member add — a TEAM organization, `role_ids` that are live roles here
+   * The checks a member add must pass — a TEAM organization, `role_ids` that are live roles here
    * (main first, D5) and allowed while custom roles are off, the caller holding every code they
-   * grant. MUST run inside the organization's database context. The invite runs it once for the
-   * whole request (with the Owner-role refusal); each address's add runs it again with the seat
-   * check.
+   * grant — and what passed them. MUST run inside the organization's database context. The invite
+   * runs it once for the whole request (with the Owner-role refusal); each address's add runs it
+   * again.
+   *
+   * @remarks
+   * - **Failure modes:** `UnprocessableEntityError` for a PERSONAL organization; `ValidationError` on
+   *   `role_ids`; `ForbiddenError` (`custom_roles_off` — more than one role, or a custom one, while
+   *   custom roles are off; `cannotGrantPermissionNotHeld`).
    */
   private async assertMemberRolesGrantable(options: {
     organizationPublicId: string;
@@ -1122,50 +1074,18 @@ export class MembershipService {
   }
 
   /**
-   * The checks a member add must pass, in order — a TEAM organization, `role_ids` that are live roles
-   * here (main first, D5), the caller holding every code those roles grant, and a free seat — and
-   * what passed them. MUST run inside the organization's database context; the seat check takes the
-   * per-organization seat lock, held until that context commits.
-   *
-   * @remarks
-   * - **Failure modes:** `UnprocessableEntityError` for a PERSONAL organization; `ValidationError` on
-   *   `role_ids`; `ForbiddenError` (`custom_roles_off` — more than one role, or a custom one, while
-   *   custom roles are off; `cannotGrantPermissionNotHeld`); `ConflictError`
-   *   (`seat_limit_reached`).
-   */
-  private async assertMemberAddAllowed(options: {
-    organizationPublicId: string;
-    rolePublicIds: readonly string[];
-    invitedByUserPublicId: string | undefined;
-  }): Promise<{
-    organization: OrganizationMembershipContext;
-    role: ResolvedRole;
-    additionalRoles: ResolvedRole[];
-  }> {
-    const allowed = await this.assertMemberRolesGrantable(options);
-    // REQ-4: enforce the plan seat limit before persisting the new membership. Runs INSIDE the
-    // caller's organization transaction so the per-organization advisory lock (plus the FOR UPDATE
-    // row lock when a subscription exists) serializes concurrent adds — two simultaneous adds cannot
-    // both pass the same count and exceed the limit, on the paid OR the free-tier path (audit-#M1).
-    // Ceiling of null (unlimited plan / unwired port) is a no-op.
-    await this.assertSeatAvailableForMemberAdd(allowed.organization.id);
-    return allowed;
-  }
-
-  /**
    * Invites one address (one line of {@link MembershipService.invite}): provisions or finds the
    * login, creates (or revives, K7) an `invited` membership with the given role and emails its
    * invitation.
    *
    * @remarks
-   * - **Algorithm:** the add checks in a short unit of work first (team, roles, the grant guard, a
-   *   free seat — B2-7), then the login in its own transaction, then the membership,
-   *   the invitation and the events in the organization's unit of work. After commit: the
-   *   permission cache and the Stripe seat quantity.
+   * - **Algorithm:** the add checks in a short unit of work first (team, roles, the grant guard —
+   *   B2-7), then the login in its own transaction, then the membership, the invitation and the
+   *   events in the organization's unit of work. After commit: the permission cache.
    * - **Failure modes:** `ValidationError` (`disposable_email`, `role_ids`); `ForbiddenError`
    *   (`custom_roles_off`, a code the caller does not hold); `UnprocessableEntityError` (a personal
-   *   organization); `ConflictError` (`membership_already_exists` — a live membership of the login,
-   *   `seat_limit_reached`); `NotFoundError('User')` for an unknown inviter.
+   *   organization); `ConflictError` (`membership_already_exists` — a live membership of the
+   *   login); `NotFoundError('User')` for an unknown inviter.
    * - **Side effects:** may create a login; writes the membership and invitation; emails the token.
    */
   async create({
@@ -1198,13 +1118,13 @@ export class MembershipService {
         { field: 'email', messageKey: 'errors:disposableEmail' },
       ]).withReason('disposable_email');
     }
-    // B2-7: every check that can refuse the add (team organization, roles, the grant guard, a free
-    // seat) runs first, in a short unit of work of its own — a refused invite never provisions a
-    // login for the address. They run again inside the write below, which holds the seat lock.
+    // B2-7: every check that can refuse the add (team organization, roles, the grant guard) runs
+    // first, in a short unit of work of its own — a refused invite never provisions a login for the
+    // address. They run again inside the write below.
     await withAppDatabaseContext({
       scope,
       callback: () =>
-        this.assertMemberAddAllowed({
+        this.assertMemberRolesGrantable({
           organizationPublicId: organization_public_id,
           rolePublicIds: parsed.role_ids,
           invitedByUserPublicId: invited_by_user_public_id,
@@ -1220,7 +1140,7 @@ export class MembershipService {
     const result = await withAppDatabaseContext({
       scope,
       callback: async () => {
-        const { organization, role, additionalRoles } = await this.assertMemberAddAllowed({
+        const { organization, role, additionalRoles } = await this.assertMemberRolesGrantable({
           organizationPublicId: organization_public_id,
           rolePublicIds: parsed.role_ids,
           invitedByUserPublicId: invited_by_user_public_id,
@@ -1305,9 +1225,6 @@ export class MembershipService {
       userId: inviteeUser.public_id,
       organizationId: organization_public_id,
     });
-    // REQ-4: the seat count just grew — reconcile the Stripe subscription quantity out-of-band.
-    // Enqueued AFTER the organization transaction commits so the worker re-reads the new count. Best-effort.
-    this.enqueueSeatQuantitySync(organization_public_id);
     return result;
   }
 
@@ -1325,9 +1242,9 @@ export class MembershipService {
    *   concurrent request created between the read and the write is read again and classified.
    * - **Failure modes:** `ValidationError` (`emails`, `role_ids`), `ForbiddenError`
    *   (`custom_roles_off`, `cannotGrantPermissionNotHeld`), `UnprocessableEntityError` (personal
-   *   organization) — before any address is touched; `ConflictError` `seat_limit_reached` from an
-   *   address (unreachable while plans carry no seats, TN4) ends the request after the lines before
-   *   it were committed — a retry with the same key re-runs and answers those `already_invited`.
+   *   organization) — before any address is touched; an error from an address (the pending-invite
+   *   cap's `ConflictError`, or an unexpected one) ends the request after the lines before it were
+   *   committed — a retry with the same key re-runs and answers those `already_invited`.
    * - **Side effects:** per `invited` address, as {@link MembershipService.create}.
    */
   async invite({
@@ -1456,15 +1373,16 @@ export class MembershipService {
    * @remarks
    * - **Algorithm:** inside the organization context — the member (live or ended, 404 otherwise);
    *   `expected_updated_at` (T14); an ended member → rename; a live one → the owner guard (status;
-   *   the owner may hold extra roles, but their main role stays first — D81 (4)), the status move,
-   *   the seat check on reactivation, the role grant guard, then the write and the access lists.
-   *   After commit: the permission cache and, when a seat changed, the Stripe quantity.
+   *   the owner may hold extra roles, but their main role stays first — D81 (4)), the own-role
+   *   guard (a member other than the owner cannot change their own roles — D11), the status move,
+   *   the role grant guard, then the write and the access lists. After commit: the permission
+   *   cache.
    * - **Failure modes:** `NotFoundError('Membership')`; `ValidationError` on `display_name` (a live
    *   member's name follows the profile), `membership_ended` (anything but a rename on an ended
    *   member), `status` (a move other than `active` ↔ `suspended`), `work_ends_at`, `role_ids`;
    *   `ForbiddenError` (`owner_membership_fixed`) for the owner's status or main role
-   *   and for a code the caller does not hold; `ConflictError` `record_changed` and
-   *   `seat_limit_reached`.
+   *   and for a code the caller does not hold; `ForbiddenError` (`own_role_fixed`) for a change of
+   *   the caller's own roles; `ConflictError` `record_changed`.
    */
   async update({
     scope,
@@ -1482,7 +1400,6 @@ export class MembershipService {
     const organization_public_id = scope.organizationPublicId;
     const parsed = validateUpdateMembership(body);
     let affectedUserInternalId: number | undefined;
-    let seatUsageChanged = false;
     const result = await withAppDatabaseContext({
       scope,
       callback: async () => {
@@ -1530,6 +1447,13 @@ export class MembershipService {
             ownerUserId: organization.owner_user_id,
             mainRoleId: roles[0]?.id,
           });
+          // D11: a member never changes their own roles — another admin does (the owner is exempt).
+          await this.assertMemberKeepsOwnRoles({
+            membership,
+            callerUserId: userId,
+            ownerUserId: organization.owner_user_id,
+            requestedRoleIds: roles.map((resolved) => resolved.id),
+          });
         }
         // Role ordering: only a caller holding every permission of the member's roles changes them.
         await this.assertCallerHoldsMemberPermissions({
@@ -1538,19 +1462,6 @@ export class MembershipService {
           callerUserPublicId: updated_by_user_public_id,
           callerApiKeyScopes: options?.callerApiKeyScopes,
         });
-        /**
-         * F1: reactivating a suspended member re-consumes a seat — suspended memberships are NOT
-         * counted toward the cap, so a `suspended -> active` transition adds one to the live seat
-         * count. Without this check, suspend → add-a-new-member-into-the-freed-slot → reactivate
-         * overshoots the plan's seat ceiling unbounded. Run the same seat-availability check as
-         * `create`, inside this organization transaction so the subscription `FOR UPDATE` lock serializes it.
-         */
-        if (
-          parsed.status === MEMBERSHIP_STATUS.ACTIVE &&
-          membership.status !== MEMBERSHIP_STATUS.ACTIVE
-        ) {
-          await this.assertSeatAvailableForMemberAdd(organization.id);
-        }
         let roleInternalId: number | undefined;
         let additionalRoles: ResolvedRole[] | undefined;
         if (roles !== undefined) {
@@ -1584,12 +1495,6 @@ export class MembershipService {
           actingUserId: userId ?? null,
         });
         affectedUserInternalId = updated.user_id;
-        // REQ-4: suspended does not occupy a seat, so crossing that line in either direction moves
-        // `seats_used` and has to reach Stripe. A role-only PATCH, or a status change that stays on
-        // the same side of the line, leaves the count alone and must NOT enqueue a job.
-        seatUsageChanged =
-          membershipStatusConsumesSeat(membership.status) !==
-          membershipStatusConsumesSeat(updated.status);
         const [output] = await this.emitMembershipEvents({
           type: MEMBERSHIP_EVENT.UPDATED,
           memberships: [updated],
@@ -1610,11 +1515,6 @@ export class MembershipService {
         user_internal_id: affectedUserInternalId,
         organization_public_id,
       });
-    }
-    // REQ-4: suspending a member frees a seat and reactivating one takes it back, exactly like the
-    // add/remove paths below — enqueued after the commit so the worker re-reads the settled count.
-    if (seatUsageChanged) {
-      this.enqueueSeatQuantitySync(organization_public_id);
     }
     return result;
   }
@@ -1732,8 +1632,6 @@ export class MembershipService {
         organization_public_id,
       });
     }
-    // REQ-4: the seat count just shrank — reconcile the Stripe subscription quantity out-of-band.
-    this.enqueueSeatQuantitySync(organization_public_id);
   }
 
   async getPermissions({
@@ -1783,14 +1681,12 @@ export class MembershipService {
    * - **Algorithm:** inside the organization context, find the soft-deleted membership (404 when
    *   none; 409 when it is live), refuse an end that is not a manager's removal (B2-6: the person
    *   left, deleted their account or declined, or the invite expired or was revoked), run role
-   *   ordering and the grant guard over the roles the row would bring back (B2-2), re-check the
-   *   plan's seat limit when the row takes a seat, clear `deleted_at` and the removal reason; after
-   *   commit, drop the person's cached permissions and reconcile the seat count.
+   *   ordering and the grant guard over the roles the row would bring back (B2-2), clear
+   *   `deleted_at` and the removal reason; after commit, drop the person's cached permissions.
    * - **Failure modes:** `NotFoundError('Membership')`; `ConflictError` (`membership_not_deleted`)
    *   for a live row, (`membership_not_restorable`) for an end only the person (or their invite)
-   *   can undo, (`membership_already_exists`) when the person already has a live membership again,
-   *   (`seat_limit_reached`) when no seat is free; `ForbiddenError` when the roles hold a code the
-   *   caller does not.
+   *   can undo, (`membership_already_exists`) when the person already has a live membership again;
+   *   `ForbiddenError` when the roles hold a code the caller does not.
    * - **Notes:** the API keys revoked at removal stay revoked.
    */
   async restore({
@@ -1806,7 +1702,6 @@ export class MembershipService {
   }): Promise<MembershipOutput> {
     const organization_public_id = scope.organizationPublicId;
     let restoredUserInternalId: number | undefined;
-    let seatTaken = false;
     const result = await withAppDatabaseContext({
       scope,
       callback: async () => {
@@ -1849,8 +1744,6 @@ export class MembershipService {
           callerUserPublicId: restored_by_user_public_id,
           organizationPublicId: organization_public_id,
         });
-        seatTaken = membershipStatusConsumesSeat(deleted.status);
-        if (seatTaken) await this.assertSeatAvailableForMemberAdd(organization.id);
         const userId = await this.organizationService.resolveUserInternalIdByPublicId(
           restored_by_user_public_id,
         );
@@ -1880,7 +1773,6 @@ export class MembershipService {
         organization_public_id,
       });
     }
-    if (seatTaken) this.enqueueSeatQuantitySync(organization_public_id);
     return result;
   }
 
@@ -1915,7 +1807,7 @@ export class MembershipService {
    * - **Algorithm:** inside the organization context — the live `invited` member, role ordering
    *   (B2-11: the caller must hold every code the invited member's roles grant, as for a removal),
    *   its pending invitation (revoked), then {@link MembershipService.endMembershipInContext}. After
-   *   commit: the permission cache and the seat sync (an invited member holds a seat).
+   *   commit: the permission cache.
    * - **Failure modes:** `NotFoundError('Membership invitation')` when there is no pending invite —
    *   accepted, revoked, or the member removed; `ForbiddenError`
    *   (`cannotManageMemberWithPermissionsNotHeld`) for an invite above the caller.
@@ -1972,8 +1864,6 @@ export class MembershipService {
         organization_public_id,
       });
     }
-    // REQ-4: an invited membership holds a seat, so revoking the invite frees one.
-    this.enqueueSeatQuantitySync(organization_public_id);
   }
 
   /**
@@ -1985,14 +1875,13 @@ export class MembershipService {
    * - **Algorithm:** the verified invitee and the invitation's organization (the SECURITY DEFINER
    *   lookup — the invitee is no member there); inside that organization's context the invitation
    *   is revoked for the invitee's email, the still-`invited` membership ended, and the decline
-   *   notice emitted. After commit: the permission cache and the seat sync (an invited member
-   *   holds a seat).
+   *   notice emitted. After commit: the permission cache.
    * - **Failure modes:** `NotFoundError` (no invitation, or its membership or organization gone);
    *   `ForbiddenError` (`invitationRequiresVerifiedEmail`, `invitationEmailMismatch`);
    *   `ValidationError` `invitation_revoked` / `invitation_already_accepted`.
    * - **Side effects:** writes `tenancy.membership_invitations`, `tenancy.memberships` and, through
    *   the leave step, the app's tables; one in-app notification.
-   * - **Notes:** an expired invitation can be declined too — it frees the seat at once.
+   * - **Notes:** an expired invitation can be declined too — its membership ends at once.
    */
   async declineInvitation(options: {
     invitationPublicId: string;
@@ -2039,7 +1928,6 @@ export class MembershipService {
         organization_public_id: lookup.organization_public_id,
       });
     }
-    this.enqueueSeatQuantitySync(lookup.organization_public_id);
     return {
       ...serializeMembershipInvitation({
         row: revoked,
@@ -2052,12 +1940,12 @@ export class MembershipService {
   /**
    * Ends an invited membership whose invitation expired before `expiredBefore` (launch D84 (4),
    * ROUTE #175) — the expiry sweep's step for one membership: the invite is revoked and the
-   * membership ends (`invitation_expired`) through the one leave step, freeing its seat.
+   * membership ends (`invitation_expired`) through the one leave step.
    *
    * @remarks
    * - **Algorithm:** inside the organization's context (ids the sweep's own scan proved): the
    *   still-`invited` membership, its latest invitation revoked only while open and that long
-   *   expired, then the leave step. After commit: the permission cache and the seat sync.
+   *   expired, then the leave step. After commit: the permission cache.
    * - **Failure modes:** none of its own — anything no longer due (accepted, revoked, resent,
    *   removed) is a `false` skip, so the sweep is safe to run twice.
    * - **Side effects:** as {@link MembershipService.declineInvitation}, without a notice.
@@ -2100,7 +1988,6 @@ export class MembershipService {
       user_internal_id: ended.user_id,
       organization_public_id: options.organizationPublicId,
     });
-    this.enqueueSeatQuantitySync(options.organizationPublicId);
     return true;
   }
 
@@ -2249,8 +2136,6 @@ export class MembershipService {
     });
     // sec-R11: invalidate AFTER commit so a racing recompute can't re-cache the stale set.
     await invalidatePermissions({ userId: user_public_id, organizationId: organization_public_id });
-    // REQ-4: the seat count just shrank — reconcile the Stripe subscription quantity out-of-band.
-    this.enqueueSeatQuantitySync(organization_public_id);
   }
 
   /**
@@ -2475,31 +2360,6 @@ export class MembershipService {
   }
 
   /**
-   * Counts the seat-occupying memberships (ACTIVE + INVITED) in an organization (REQ-4).
-   *
-   * @remarks
-   * - **Algorithm:** runs {@link MembershipRepository.countActiveByOrganization} inside
-   *   {@link withAppDatabaseContext} so the `memberships` RLS policy resolves the
-   *   org's rows. Resolves the org's internal id from its public id first.
-   * - **Failure modes:** `NotFoundError('Organization')` when the public id does not resolve.
-   * - **Side effects:** one read-only COUNT query under the organization GUC.
-   * - **Notes:** this is the cross-domain SERVICE entry point billing's `SubscriptionService`
-   *   calls to compute `seats_used` — billing never reaches the membership repository/schema
-   *   directly (cross-domain reads go service→service).
-   */
-  async countActiveMembers(options: { organizationPublicId: string }): Promise<number> {
-    return withAppDatabaseContext({
-      scope: PRINCIPAL_SCOPE.VERIFIED({ organizationPublicId: options.organizationPublicId }),
-      callback: async () => {
-        const organization = await this.organizationService.requireOrganizationByPublicId(
-          options.organizationPublicId,
-        );
-        return this.membershipRepository.countActiveByOrganization(organization.id);
-      },
-    });
-  }
-
-  /**
    * The internal user ids of every ACTIVE member of the scope's organization whose role (main or
    * additional, not deleted) grants `permissionCode` — the cross-domain SERVICE entry point over
    * {@link MembershipRepository.findUserIdsWithPermission}.
@@ -2572,8 +2432,8 @@ export class MembershipService {
    * - **Algorithm:** the user's membership rows span tenants, so they are listed under the retention
    *   maintenance context; each live membership of a live TEAM organization is then ended under that
    *   organization's own context (API keys revoked, the app's part released, `membership.deleted`
-   *   emitted), its permissions purged after the commit and its seat count reconciled. The personal
-   *   organization is tombstoned whole by the organization service.
+   *   emitted) and its permissions purged after the commit. The personal organization is
+   *   tombstoned whole by the organization service.
    * - **Failure modes:** propagates; account deletion is re-runnable and every step is idempotent. A
    *   membership the owner guard refuses is skipped (account deletion already refuses an owner).
    * - **Side effects:** see {@link MembershipService} `endMembershipInContext`.
@@ -2612,7 +2472,6 @@ export class MembershipService {
           user_internal_id: userInternalId,
           organization_public_id: row.organization_public_id,
         });
-        this.enqueueSeatQuantitySync(row.organization_public_id);
       }
     }
     return {

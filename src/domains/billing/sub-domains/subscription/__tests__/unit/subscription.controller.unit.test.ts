@@ -38,6 +38,16 @@ describe('createSubscriptionController', () => {
     create: vi.fn().mockResolvedValue({ public_id: subscriptionPublicId }),
     update: vi.fn().mockResolvedValue({ public_id: subscriptionPublicId }),
     changePlan: vi.fn().mockResolvedValue({ public_id: subscriptionPublicId }),
+    previewChangePlan: vi.fn().mockResolvedValue({
+      planPublicId: 'pln_studiostudiostudio',
+      billingCycle: 'yearly',
+      currency: 'USD',
+      direction: 'up',
+      takesEffect: 'now',
+      takesEffectAt: new Date('2026-12-09T10:00:00.000Z'),
+      amountDueNowInMinorUnits: 72550,
+      recurringAmount: '756.00',
+    }),
     cancel: vi.fn().mockResolvedValue({ public_id: subscriptionPublicId }),
     resume: vi.fn().mockResolvedValue({ public_id: subscriptionPublicId }),
     listInvoices: vi.fn().mockResolvedValue({
@@ -122,6 +132,31 @@ describe('createSubscriptionController', () => {
     });
   });
 
+  it('previewChangePlan relays the query and answers the serialized preview (change-billing-and-team SB3)', async () => {
+    const query = { plan_id: 'pln_studiostudiostudio', billing_cycle: 'yearly' };
+    const response = await controller.previewChangePlan(
+      mockRequest({ params: { subscription_id: subscriptionPublicId }, query } as never),
+      mockReply(),
+    );
+    expect(service.previewChangePlan).toHaveBeenCalledWith({
+      scope: expect.objectContaining({ organizationPublicId }),
+      subscription_public_id: subscriptionPublicId,
+      query,
+    });
+    expect(response).toMatchObject({
+      data: {
+        plan_id: 'pln_studiostudiostudio',
+        billing_cycle: 'yearly',
+        currency: 'USD',
+        direction: 'up',
+        takes_effect: 'now',
+        takes_effect_at: '2026-12-09T10:00:00.000Z',
+        amount_due_now: '725.50',
+        recurring_amount: '756.00',
+      },
+    });
+  });
+
   it('cancelSubscription passes idempotency key to service', async () => {
     await controller.cancelSubscription(
       mockRequest({
@@ -184,6 +219,19 @@ describe('createSubscriptionController', () => {
                 subscription_id: malformedSubscriptionId,
               },
               headers: { 'x-idempotency-key': 'idem-key-123456789012' }, // gitleaks:allow
+            }),
+            mockReply(),
+          );
+        },
+      ],
+      [
+        'previewChangePlan',
+        async () => {
+          await controller.previewChangePlan(
+            mockRequest({
+              params: {
+                subscription_id: malformedSubscriptionId,
+              },
             }),
             mockReply(),
           );

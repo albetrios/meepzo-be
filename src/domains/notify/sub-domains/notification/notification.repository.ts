@@ -148,7 +148,7 @@ export class NotificationRepository {
    * (`pg_advisory_xact_lock` on the organization, type and dedupe key).
    *
    * @remarks
-   * Two units emitting the same key at once (two servers crossing one month line) queue here, so
+   * Two units emitting the same key at once (two servers reporting the same stop) queue here, so
    * the second reads the first's committed rows in {@link existsOrganizationNotificationWithDedupeKey}.
    */
   async lockOrganizationNotificationKey({

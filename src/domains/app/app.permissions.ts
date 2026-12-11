@@ -15,6 +15,8 @@
  *   connection and channel account routes — held by the roles that hold their `instagram-account:*`
  *   twins (Owner and Admin manage; Editor and Viewer read); Instagram's settings and media keep
  *   `instagram-account:*`.
+ * - `contact:export` (feat-audience CE2, AU-D18): the contact CSV export (`POST /contact-exports`,
+ *   `GET /contact-exports/{contact_export_id}`) — Owner and Admin only; Editor and Viewer get none.
  * - `instagram-webhook-event:read` is its own code: notify's `webhook:read` (outgoing webhooks)
  *   opens nothing here.
  */
@@ -32,6 +34,7 @@ export const APP_PERMISSIONS = {
   CONTACT_READ: 'contact:read',
   CONTACT_UPDATE: 'contact:update',
   CONTACT_DELETE: 'contact:delete',
+  CONTACT_EXPORT: 'contact:export',
 } as const;
 
 /** One app permission code — a value of {@link APP_PERMISSIONS}. */

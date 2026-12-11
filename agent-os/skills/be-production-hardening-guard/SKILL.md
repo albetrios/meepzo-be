@@ -25,7 +25,7 @@ Enforce production-readiness checks across the codebase. Verifies security heade
 
 - [ ] JWT uses RS256 (or HS256 with 32+ char secret)
 - [ ] Access tokens expire in 15 minutes
-- [ ] Account lockout after 10 failed attempts (30 min)
+- [ ] Failed second-factor checks lock second-factor verification for 15 minutes after 10 tries (`MAX_MFA_VERIFICATION_ATTEMPTS`, `MFA_VERIFICATION_LOCKOUT_TTL_SECONDS`); there are no passwords to lock out (P84)
 - [ ] Helmet middleware configured with strict CSP
 - [ ] CORS restricted to `ALLOWED_ORIGINS` (mandatory in production)
 - [ ] Rate limiting on all sensitive endpoints (email verification-code send + login, MFA login, passkey sign-in)

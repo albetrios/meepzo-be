@@ -3,7 +3,8 @@
 > **No passwords.** Sign in by email code, Google/Apple OAuth or a passkey; `POST /auth/login` and
 > `/auth/password/*` do not exist (404). A person with two-factor sign-in (TOTP) adds the 2FA code
 > after the first factor, and may tick "trust this device for 30 days". Step-up before a sensitive
-> action is the email code for a person without settled 2FA, the 2FA code otherwise.
+> action is the email code for a person without settled 2FA, the 2FA code otherwise — or, for anyone
+> who has one, a passkey.
 
 How a browser frontend (SPA) authenticates against meepzo-be, keeps the user logged in, switches the
 active organization, and which headers it must send on which routes. This is the **client-integration**
@@ -56,7 +57,7 @@ is small and server-revocable.
 
 ```mermaid
 flowchart LR
-  Login["POST /auth/login"] -->|"body: access_token (mem)"| Mem["Access token in JS memory"]
+  Login["Sign-in: email code, OAuth, passkey, 2FA"] -->|"body: access_token (mem)"| Mem["Access token in JS memory"]
   Login -->|"Set-Cookie: session_id (httpOnly)"| Cookie["Refresh cookie"]
   Mem -->|"Authorization: Bearer"| API["Any authed route"]
   API -->|"401 (expired)"| Refresh["POST /auth/refresh"]
@@ -107,7 +108,7 @@ You don't watch a clock. When a call returns `401` (token expired), refresh once
 | **Confirm email — click** | `POST /auth/email/confirm { token }` (public, from the `/confirm-email` page) | `200 { is_email_verified: true }` (also when a code sign-in already confirmed it). Unknown, spent or expired token: `400 email_confirm_token_invalid` — offer "send a new link". No session is made. |
 | Use | any route + `Authorization: Bearer` | `2xx` |
 | Expiry | any route | `401` → trigger refresh |
-| Refresh | `POST /auth/refresh` (cookie auto-sent) | `200` → `{ data: { access_token } }`, session cookie rotated |
+| Refresh | `POST /auth/refresh` (cookie auto-sent) | `200` → `{ data: { access_token } }`, session cookie rotated; the user's last activity (the member list's `user.last_active_at`) is recorded, at most once every 5 minutes |
 | Logout | `POST /auth/logout` + `Authorization: Bearer` | `200`, session revoked server-side, cookie cleared |
 
 If **refresh itself fails** (`401`/`403`), the session is gone (logged out elsewhere, admin-suspended,
@@ -167,7 +168,7 @@ same settings carry `is_reduce_motion_enabled` (default `false`) — keep animat
         "grace_ends_at": "2026-10-31T09:30:00.000Z",
         "trial_ends_at": null,
         "plan": { "id": "pln_…", "name": "Creator" },
-        "features": { "message_month_limit": 10000, "channel_accounts_max": 3, "has_priority_support": false, "feature_switches": { "broadcasts": true } },
+        "features": { "has_priority_support": false, "feature_switches": { "broadcasts": true } },
         "is_plan_choice_required": false
       },
       "channel_accounts_count": 2
@@ -196,9 +197,12 @@ same settings carry `is_reduce_motion_enabled` (default `false`) — keep animat
   `error.upgrade_required: true`) — disable those actions up front; reads, drafts, edits, billing (so
   the organization can choose a plan), auth, user, tenancy and upload stay open.
   `grace_ends_at` is ISO 8601, `null` when `active`; `trial_ends_at` is when a running trial ends,
-  `null` otherwise. Paying lifts it on the next request — re-fetch this context after checkout.
-  `plan` (`{ id, name }`) and `features` are the plan whose limits and switches apply now (read the
-  exact switch in `features.feature_switches` before showing a paid feature); `is_plan_choice_required`
+  `null` otherwise — only a trial started before change-flowdm-no-limits: `POST /billing/subscriptions`
+  starts no trial (an `is_trial` field is accepted and ignored, and the subscription needs a card), so
+  don't offer one. Paying lifts it on the next request — re-fetch this context after checkout.
+  `plan` (`{ id, name }`) and `features` are the plan whose switches apply now (read the exact switch
+  in `features.feature_switches` before showing a paid feature; no plan limits DMs, accounts or
+  members — change-flowdm-no-limits); `is_plan_choice_required`
   is `true` while the organization still pays a retired plan (Starter, Growth, Pro) — it is held to
   Free's features until it picks Creator or Studio, so show "Choose Creator or Studio".
   `channel_accounts_count` is how many channel accounts are connected (not revoked).
@@ -207,7 +211,7 @@ same settings carry `is_reduce_motion_enabled` (default `false`) — keep animat
 - **Switch flow (one call):** `POST /auth/switch-to-organization` (or `…-personal`) re-mints the token **and returns the active-organization delta** — `{ access_token, active_organization, my_permissions, global_role }`, `active_organization` carrying its `plan_access` as here. Swap your in-memory Bearer for the new `access_token` and repaint from `active_organization` + `my_permissions`. The `user` is stable across a switch, so **no follow-up `GET /auth/me/context` is needed** — re-fetch the full context only on a cold reload. Your cached organization list is stable too: switching changes which organization is active, not which ones you belong to, so re-derive the active row from the new `active_organization.id` rather than re-fetching the list.
 - **Join flow:** `POST /tenancy/membership-invitations/{membership_invitation_id}/accept` returns the joined `organization_id`; pass it straight to `POST /auth/switch-to-organization` (above) to land on the new team's dashboard — no lookup in between If the team requires MFA and the session hasn't proved it, the switch answers `403` `mfa_required` — see [Organizations that require MFA](#organizations-that-require-mfa).
   - **Invited user with no account (first time):** the invite already created a passwordless, unverified **placeholder** for that email, and `accept` requires a **verified** email (else `403 errors:invitationRequiresVerifiedEmail` — a forwarded invite must not be claimable by the wrong person). So the new user first authenticates in a way that proves email control: **email verification-code** (`/auth/email/send-code` → `/auth/email/login`) or **OAuth** both claim the placeholder, verify the email, and provision their personal organization in one step. After that, the same `accept` → (`organization_id`) → `switch-to-organization` tail applies. Don't hard-block the UI when `is_email_verified` is false — route the user through the email-code login, then call `accept`.
-  - **Invitations found after sign-in (launch D84):** `GET /users/me/membership-invitations` lists the signed-in person's pending invitations on their **verified** email — the organization (`id`, `name`, `slug`, `logo_url`), `role_names`, `inviter_name`, `expires_at` (none for an unverified email). Ask it after every sign-in, before onboarding or the organization picker: someone with no organization yet who has invitations should see them, not "create an organization". `accept` takes **no token** for that signed-in owner of the email (send `{}`; a token from the link must still match), then the same `switch-to-organization` tail. `POST /tenancy/membership-invitations/{membership_invitation_id}/decline` turns one down (expired or not): the invited membership ends (`end_reason` `declined`, its seat freed) and the inviter is told in the app. An invite left 7 days past its expiry is ended by a daily sweep (`end_reason` `invitation_expired`).
+  - **Invitations found after sign-in (launch D84):** `GET /users/me/membership-invitations` lists the signed-in person's pending invitations on their **verified** email — the organization (`id`, `name`, `slug`, `logo_url`), `role_names`, `inviter_name`, `expires_at` (none for an unverified email). Ask it after every sign-in, before onboarding or the organization picker: someone with no organization yet who has invitations should see them, not "create an organization". `accept` takes **no token** for that signed-in owner of the email (send `{}`; a token from the link must still match), then the same `switch-to-organization` tail. `POST /tenancy/membership-invitations/{membership_invitation_id}/decline` turns one down (expired or not): the invited membership ends (`end_reason` `declined`) and the inviter is told in the app. An invite left 7 days past its expiry is ended by a daily sweep (`end_reason` `invitation_expired`).
 
 This works **identically for personal and team organizations** — there is one route surface, and the organization `type` (not different URLs) tells the UI what to show. See [route-consistency-and-organization-model.md](route-consistency-and-organization-model.md).
 
@@ -275,13 +279,30 @@ user to confirm who they are, then retry. A stolen access token alone can theref
 account or an organization.
 
 The same step-up guards the security settings: revoking one session or every other one
-(`DELETE /auth/me/sessions/{session_id}`, `DELETE /auth/me/sessions`), removing a passkey, a sign-in
-way or the 2FA factor. Those need a **strong** step-up (`403 errors:strongStepUpRequired`
+(`DELETE /auth/me/sessions/{session_id}`, `DELETE /auth/me/sessions`), revoking a trusted device
+(`DELETE /auth/me/trusted-devices/{trusted_device_id}`), removing a passkey, a sign-in way or the 2FA
+factor, and replacing the 2FA recovery codes. Those need a **strong** step-up (`403 errors:strongStepUpRequired`
 otherwise): the email code is strong for a person without settled 2FA — their mailbox can already
 sign them in, so it gives no new power — and the 2FA code is strong for everyone. A TOTP factor
-enrolled in the last 72 hours under an email-code step-up is not settled yet: until then the email
-code still opens a strong step-up, and the new factor's own code opens only a weak one (enough to
-enroll another factor).
+enrolled in the last 72 hours under an email-code step-up, or under a weak one (a 2FA code or a
+passkey not settled yet), is not settled yet — and never on the session that enrolled it: until then
+the email code still opens a strong step-up, and the new factor's own code opens only a weak one
+(enough to enroll another factor).
+
+Minting an organization API key — `POST /tenancy/organization/api-keys` and
+`POST /tenancy/organization/api-keys/{api_key_id}/rotate` — needs a **strong** step-up too
+(`403 errors:strongStepUpRequired`, with no `reason`, otherwise). A missing `api-key:manage`
+permission answers first, as `403` with `reason: missing_permission`: do not offer a step-up for that
+one. After the step-up, retry with the same `X-Idempotency-Key` — the refused call was not recorded.
+`scopes` is optional on create: left out, the key gets every permission the person can grant right
+now. Every API-key answer returns the key's `scopes`.
+
+A **passkey** re-signs in anyone who has one, with or without 2FA, and a settled passkey is strong.
+A passkey added under an email-code step-up (or under a weak one) is not settled: for 72 hours —
+and for good on the session that added it — it opens only a weak step-up (`factor:
+'provisional_passkey'`). A passkey added under the 2FA code or a settled passkey is strong at once. A
+passkey step-up is **not** 2FA: it does not admit the session into an organization that requires MFA
+(`mfa_required` still asks for the 2FA code).
 
 **Client checklist (meepzo-fe).** Each of the calls above needs the same wrapper:
 
@@ -294,6 +315,16 @@ enroll another factor).
      `tries_left`; `401 code_expired` asks for a new code; `401 code_used_up` after 5 wrong tries.
    - If it answers `403` with reason `mfa_step_up_required`, the person has settled 2FA: ask for the
      2FA code and `POST /auth/me/mfa/verify { code }` instead.
+   - Or, when the person has a passkey (`GET /auth/me/webauthn/credentials` is not empty), offer it:
+     `POST /auth/me/webauthn/step-up/options {}` → `{ options, challenge_token }` (`options` lists the
+     person's own passkeys in `allowCredentials`; `409 no_passkey` when none is left), then
+     `navigator.credentials.get()` with `options`, then
+     `POST /auth/me/webauthn/step-up/verify { challenge_token, response }` →
+     `200 { stepped_up: true, factor: 'passkey' | 'provisional_passkey' }`. `401
+     passkey_challenge_invalid` (older than 5 minutes, already used, or asked for on another session)
+     → ask for new options; `401 passkey_failed` → the assertion did not verify, offer another way.
+     After a `provisional_passkey` step-up a strong action still answers
+     `403 errors:strongStepUpRequired`: offer the email code or the 2FA code.
 3. Retry the original request once. The window lasts 10 minutes on this session only — a token
    refresh keeps the session, a new login does not — so a second action inside it needs no prompt.
 
@@ -312,10 +343,116 @@ export async function stepUp(email: string, askForCode: (kind: 'email' | 'mfa') 
   }
   throw new Error(error?.reason ?? 'step_up_failed');                // code_wrong (tries_left), code_expired, …
 }
+
+/** Opens a step-up window on this session with one of the person's passkeys. */
+export async function stepUpWithPasskey(): Promise<'passkey' | 'provisional_passkey'> {
+  const optionsResponse = await apiFetch('/auth/me/webauthn/step-up/options', { method: 'POST', body: '{}' });
+  const optionsBody = await optionsResponse.json();
+  if (!optionsResponse.ok) throw new Error(optionsBody.error?.reason ?? 'step_up_failed'); // no_passkey
+  const { options, challenge_token } = optionsBody.data;
+  // navigator.credentials.get(), e.g. through @simplewebauthn/browser
+  const response = await startAuthentication({ optionsJSON: options });
+  const verifyResponse = await apiFetch('/auth/me/webauthn/step-up/verify', {
+    method: 'POST',
+    body: JSON.stringify({ challenge_token, response }),
+  });
+  const verifyBody = await verifyResponse.json();
+  if (!verifyResponse.ok) throw new Error(verifyBody.error?.reason ?? 'step_up_failed'); // passkey_challenge_invalid, passkey_failed
+  return verifyBody.data.factor;
+}
 ```
 
 The k6 scenarios `comprehensive-journey.js`, `fe-full-surface.js` (step 53) and
 `auth-security-lifecycle.js` step up with the email code exactly this way.
+
+### Passkeys: list, add, rename, remove
+
+All under `/auth/me/webauthn/`, for the signed-in person only (any active organization):
+
+- **List** — `GET /auth/me/webauthn/credentials` →
+  `[{ id, name, device_type, backed_up, transports, created_at, last_used_at }]`, **newest first**,
+  not paginated (at most 20 live passkeys).
+- **Add** — needs a recent step-up (a weak one is enough): `POST /auth/me/webauthn/register/options`
+  → `navigator.credentials.create()` → `POST /auth/me/webauthn/register/verify
+  { challenge_token, response, name? }` → `{ verified, credential_id, name }`. `name` is optional:
+  without it the passkey is named after the browser and device it was added on, in the request's
+  language ("Chrome on Mac", "Chrome en Mac"; "Passkey" / "Llave de acceso" when the browser is
+  unknown). A sent name is 1–100 characters after trimming, else `400` on `body.name`.
+- **Rename** — `PATCH /auth/me/webauthn/credentials/{credential_id} { name }` → the passkey. No
+  step-up (a name grants nothing). `404` when the id is not one of the person's live passkeys.
+- **Remove** — `DELETE /auth/me/webauthn/credentials/{credential_id}` → `204`, after a **strong**
+  step-up.
+
+Two passkeys may share a name. Whether a passkey is settled yet is never shown.
+
+### 2FA recovery codes: replace them
+
+The 10 recovery codes come once with the 2FA enrollment (`POST /auth/me/mfa/enroll/confirm`). A
+person who lost them, or used some, replaces them without removing their authenticator app:
+
+- `POST /auth/me/mfa/recovery-codes` (body `{}`; a missing body or any field is `400`) after a **strong**
+  step-up on this session (the 2FA code, a settled passkey, or the email code without settled 2FA —
+  `403 errors:strongStepUpRequired` otherwise: run the step-up wrapper above, then retry) →
+  `200 { recovery_codes: string[] }` — 10 codes of 12 characters. Show them on a "save your codes"
+  screen with copy / download, **once**: the server keeps only their hashes, and every earlier unused
+  code stopped working. There is no "codes left" count.
+- `409` with reason `mfa_not_enabled` — the person has no authenticator app (a passkey alone does not
+  count): offer to add one (`POST /auth/me/mfa/enroll`), which issues codes of its own.
+- The answer is never replayed: a retry, even with the same `X-Idempotency-Key`, makes a new set —
+  show the last answer received. The person gets a "your recovery codes were replaced" email.
+
+### Trusted devices: list, revoke one
+
+The browsers that skip the 2FA code at sign-in (the "Trust this device for 30 days" box of
+`POST /auth/mfa/login`), for the signed-in person only. Send both calls with
+`credentials: 'include'`: the httpOnly `trusted_device` cookie (path `/api/v1/auth`) is how the
+server knows which row is this browser.
+
+- **List** — `GET /auth/me/trusted-devices` →
+  `[{ id, browser, device, user_agent, is_current, created_at, last_used_at, expires_at }]`,
+  **newest first**, not paginated (at most 10), only live devices (not revoked, not expired).
+  `browser` / `device` are parsed from the stored user agent (`null` when unknown); `is_current` marks
+  this browser's device (every row is `false` when the browser sends no cookie); `last_used_at` is the
+  last sign-in that skipped the code there (`null` until one). No IP address or place — none is
+  stored. Empty for a person without 2FA.
+- **Revoke one** — `DELETE /auth/me/trusted-devices/{trusted_device_id}` → `204`, after a **strong**
+  step-up (`403 errors:strongStepUpRequired` otherwise). That browser's next sign-in asks for the 2FA
+  code again; its sessions stay signed in — offer "sign out" from the sessions list
+  (`DELETE /auth/me/sessions/{session_id}`) for that. Revoking this browser's own device is allowed:
+  the answer clears its `trusted_device` cookie. `404` when the id is not one of the person's live
+  devices (another person's, unknown, already revoked or expired), so a repeat answers `404`.
+- There is no "revoke all": "sign out everywhere else" (`DELETE /auth/me/sessions`) already ends
+  every trusted device but this browser's, and removing the last 2FA factor ends all of them.
+
+### Change the sign-in email
+
+The signed-in person moves their sign-in address in two calls. Send them with
+`credentials: 'include'`: the paths sit under `/auth/me` so the httpOnly `trusted_device` cookie (path
+`/api/v1/auth`) arrives, and the confirm keeps this browser's trusted device.
+
+- **Ask** — `POST /auth/me/email-change { email }` after a **strong** step-up on this session
+  (`403 errors:strongStepUpRequired` otherwise: run the step-up wrapper above, then retry) →
+  `200 { email_change_requested: true, new_email, expires_at, resend_after_seconds: 60 }`. A 6-digit
+  code goes to the new address (15 minutes). The answer is the same whether the address is free or
+  already has an account — then that mailbox gets "this address already has an account" and no code,
+  and the confirm answers `code_wrong`. A new ask replaces the earlier one. Refusals: `400` with reason
+  `email_unchanged` (the current address) or `disposable_email`, `403 email_change_not_allowed`
+  (this account's address cannot be changed), `429 email_change_resend_too_soon` +
+  `retry_after_seconds` (under 60 s since the last ask), a plain `429` (`code: rate_limited`, no
+  reason, `Retry-After`) after 5 codes to that address in 15 minutes — counted together with the
+  sign-in's `send-code` — and `503` (mail is off).
+- **Confirm** — `POST /auth/me/email-change/confirm { code }` from any of the person's sessions →
+  `200 { email, is_email_verified: true }`. The old address gets a "your email was changed" notice;
+  every other session and trusted device ends; this session and this browser's device stay. Wrong
+  codes answer as the email-code step-up does: `401 code_wrong` + `tries_left`, `401 code_expired`,
+  `401 code_used_up` (5 wrong tries — ask again). Wrong codes also count toward the new address's
+  sign-in day limit (20 a day, not reset by a new ask): then `429 code_day_limit` +
+  `retry_after_seconds`, as the sign-in's code screen shows it. A `5xx` changed nothing — the same
+  code works on a retry. `409 email_change_address_taken` — the address got
+  an account since the ask; the change ended. A `401` without a `reason` is a missing or ended session.
+- **Cancel** — `DELETE /auth/me/email-change` → `204`, whether or not a change was pending. There is no
+  read of a pending change: keep the ask's answer on the code screen.
+- `GET /users/me` shows the new address at once; the access token carries no email.
 
 ## Entry flows → how many calls to the dashboard
 
@@ -349,7 +486,7 @@ The first-factor entry points (`email/login`, `oauth/.../callback`, `webauthn/au
 sign-in on this browser skips the 2FA code — never when one of the person's organizations requires
 2FA, never for a super_admin, and never for a step-up. A person keeps at most 10 trusted browsers (an
 11th ends the oldest); turning 2FA off, removing the last factor, or "sign out everywhere else" (all
-but this browser) ends them. Its answers, by `error.reason`:
+but this browser) ends them, and the person can list them and revoke one (› Trusted devices: list, revoke one). Its answers, by `error.reason`:
 
 | Status · reason | When | What the app shows |
 | --- | --- | --- |
@@ -562,16 +699,14 @@ export interface Organization {
   logo_url: string | null;
   logo_color: 'sky' | 'lavender' | 'sage' | 'peach' | 'slate'; // the tile colour without a logo
   timezone: string;             // IANA time zone
-  currency: string;             // always `INR` at launch
+  currency: 'INR' | 'USD';      // fixed when the organization is created (India → INR, else USD)
   created_at: string;           // ISO-8601
   updated_at: string;
 }
 // source: src/domains/billing/sub-domains/plan/plan.types.ts → PlanFeatures
 export interface PlanFeatures {
-  message_month_limit: number;
-  channel_accounts_max: number;
   has_priority_support: boolean;
-  feature_switches: Record<string, boolean>; // one switch per feature key
+  feature_switches: Record<string, boolean>; // one switch per plan switch, `audit_log` included
 }
 // source: src/domains/billing/sub-domains/subscription/subscription.types.ts → PlanAccessOutput
 export interface PlanAccess {
@@ -579,7 +714,7 @@ export interface PlanAccess {
   grace_ends_at: string | null; // ISO-8601; null when `active`
   trial_ends_at: string | null; // ISO-8601; null unless a trial runs
   plan: { id: string; name: string } | null; // the plan whose features apply
-  features: PlanFeatures | null; // that plan's limits and one switch per feature
+  features: PlanFeatures | null; // that plan's one switch per feature
   is_plan_choice_required: boolean; // on a retired plan: held to Free until Creator or Studio
 }
 // source: src/domains/auth/auth-me-context.types.ts → AuthMeContextActiveOrganizationOutput

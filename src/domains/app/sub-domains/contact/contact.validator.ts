@@ -2,6 +2,7 @@ import { INTERNATIONAL_PHONE_NUMBER_PATTERN } from '@/shared/constants/record-fi
 import { parseWithSchema } from '@/shared/utils/validation/parse-with-schema.util.js';
 import { queryInstantRange } from '@/shared/utils/validation/record-fields.util.js';
 import {
+  type ContactAssignee,
   CONTACT_ACTIVITY_LIMIT_DEFAULT,
   CONTACT_EMAIL_MAX_LENGTH,
   CONTACT_EMAIL_PATTERN,
@@ -13,13 +14,15 @@ import {
   contactActivityQueryDto,
   contactAutomationOutcomesQueryDto,
   contactBulkActionBodyDto,
+  contactBulkDeletionBodyDto,
+  contactBulkFilterSchema,
   listContactTagsQueryDto,
   listContactsQueryDto,
   updateContactBodyDto,
 } from './contact.dto.js';
 import type {
-  ContactBulkActionFilter,
   ContactBulkActionInput,
+  ContactFilter,
   ContactListQuery,
   ContactUpdateInput,
 } from './contact.types.js';
@@ -45,6 +48,9 @@ function readQueryFlag(value: QueryFlagText | undefined): boolean | undefined {
 interface ParsedContactFilter {
   q?: string | undefined;
   tags?: string | undefined;
+  tags_match?: ContactFilter['tagsMatch'];
+  followers_min?: number | undefined;
+  followers_max?: number | undefined;
   has_email?: QueryFlagText | undefined;
   has_phone?: QueryFlagText | undefined;
   is_following_account?: QueryFlagText | undefined;
@@ -55,6 +61,12 @@ interface ParsedContactFilter {
   first_seen_from?: string | undefined;
   first_seen_to?: string | undefined;
   automation_id?: string | undefined;
+  is_in_automation?: QueryFlagText | undefined;
+  is_unread?: QueryFlagText | undefined;
+  assignee?: ContactAssignee | undefined;
+  is_window_open?: QueryFlagText | undefined;
+  is_followed_by_account?: QueryFlagText | undefined;
+  conditions?: string | undefined;
 }
 
 /** A comma-separated list, each entry trimmed, repeats dropped; absent → empty. */
@@ -62,15 +74,21 @@ function splitList(value: string | undefined): string[] {
   return value === undefined ? [] : [...new Set(value.split(',').map((entry) => entry.trim()))];
 }
 
-/** The parsed filters as the service reads them (CT12): lists split, flags as booleans, dates. */
-function readContactFilter(parsed: ParsedContactFilter): ContactBulkActionFilter {
+/**
+ * The parsed filters as the service reads them (CT12): lists split, flags as booleans, dates, the
+ * tag mode and the follower range as sent (feat-audience CT5, CT6), and the raw `conditions` text
+ * (feat-audience CTC3) — the service parses it through the audience port.
+ */
+export function readContactFilter(parsed: ParsedContactFilter): ContactFilter {
   const firstSeen = queryInstantRange({ from: parsed.first_seen_from, to: parsed.first_seen_to });
   return {
     q: parsed.q,
     tags: splitList(parsed.tags),
+    tagsMatch: parsed.tags_match,
     hasEmail: readQueryFlag(parsed.has_email),
     hasPhone: readQueryFlag(parsed.has_phone),
     isFollowingAccount: readQueryFlag(parsed.is_following_account),
+    isFollowedByAccount: readQueryFlag(parsed.is_followed_by_account),
     firstSeenFrom: firstSeen.from,
     firstSeenTo: firstSeen.to,
     automationPublicId: parsed.automation_id,
@@ -78,7 +96,24 @@ function readContactFilter(parsed: ParsedContactFilter): ContactBulkActionFilter
     isAutomationsPaused: readQueryFlag(parsed.is_automations_paused),
     cameInVia: splitList(parsed.came_in_via),
     firstAutomationPublicId: parsed.first_automation_id,
+    isInAutomation: readQueryFlag(parsed.is_in_automation),
+    isUnread: readQueryFlag(parsed.is_unread),
+    assignee: parsed.assignee,
+    isWindowOpen: readQueryFlag(parsed.is_window_open),
+    followersMin: parsed.followers_min,
+    followersMax: parsed.followers_max,
+    conditionsText: parsed.conditions,
   };
+}
+
+/**
+ * A stored bulk filter (the wire shape the job and `app.contact_bulk_actions.selection` carry,
+ * feat-audience CB1) re-read strictly with {@link contactBulkFilterSchema}, or `null` when it no
+ * longer parses — an unknown key after a rollback fails the action instead of widening it.
+ */
+export function readStoredContactFilter(value: unknown): ContactFilter | null {
+  const result = contactBulkFilterSchema.safeParse(value);
+  return result.success ? readContactFilter(result.data) : null;
 }
 
 /**
@@ -87,8 +122,13 @@ function readContactFilter(parsed: ParsedContactFilter): ContactBulkActionFilter
  *
  * @remarks
  * Failure modes: `ValidationError` (`400`, `errors[].field` the parameter) on a missing or malformed
- * `channel_account_id`, a `q` under 3 characters, a bad value, more than ten tags, an unknown way to
- * start, `first_seen_from` not before `first_seen_to`, a malformed id or an unknown parameter.
+ * `channel_account_id`, a `q` under 3 characters, a bad value (a flag other than `true` / `false`,
+ * `is_in_automation`, `is_unread`, `is_window_open` and `is_followed_by_account` included; an
+ * `assignee` other than `me` / `none`; a `tags_match` other than `all` / `any` / `none`), more than
+ * ten tags, `tags_match` without `tags`, a `followers_min` / `followers_max` that is not a whole
+ * number 0–2,147,483,647 or a `followers_min` above `followers_max`, an unknown way to start,
+ * `first_seen_from` not before `first_seen_to`, a malformed id, `conditions` outside 2–4,000
+ * characters or an unknown parameter. The `conditions` tree itself is parsed by the service.
  */
 export function validateListContactsQuery(data: unknown): ContactListQuery {
   const parsed = parseWithSchema({ schema: listContactsQueryDto, data });
@@ -104,12 +144,14 @@ export function validateListContactsQuery(data: unknown): ContactListQuery {
 
 /**
  * Parses route 20's body (CT5) with the strict {@link updateContactBodyDto}: the note (`null`
- * clears), the tags to add and remove (normalised, repeats dropped), the pause and the optional
- * `expected_updated_at`.
+ * clears), the tags to add and remove (normalised, repeats dropped), the pause, the property values
+ * as sent (feat-audience CT16 — checked against their definitions by the property service) and the
+ * optional `expected_updated_at`.
  *
  * @remarks
  * Failure modes: `ValidationError` (`400`) on an empty body, a note over 2,000 characters, more than
- * 20 tags, a tag over 50 characters, a tag in both lists or an unknown field.
+ * 20 tags, a tag over 50 characters, a tag in both lists, `properties` with no entry or more than
+ * 20, or an unknown field.
  */
 export function validateUpdateContactBody(data: unknown): ContactUpdateInput {
   const parsed = parseWithSchema({ schema: updateContactBodyDto, data });
@@ -118,13 +160,15 @@ export function validateUpdateContactBody(data: unknown): ContactUpdateInput {
     addTags: [...new Set(parsed.add_tags ?? [])],
     removeTags: [...new Set(parsed.remove_tags ?? [])],
     isAutomationsPaused: parsed.is_automations_paused,
+    properties: parsed.properties,
     expectedUpdatedAt:
       parsed.expected_updated_at === undefined ? undefined : new Date(parsed.expected_updated_at),
   };
 }
 
 /**
- * Parses route 21's body (CT7, P66) with the strict {@link contactBulkActionBodyDto}.
+ * Parses route 21's body (CT7, P66) with the strict {@link contactBulkActionBodyDto}; the `filter`
+ * is kept as sent — the wire shape the job and the action row carry (feat-audience CB1).
  *
  * @remarks
  * Failure modes: `ValidationError` (`400`) on both or neither of `contact_ids` and `filter`, more
@@ -138,7 +182,28 @@ export function validateContactBulkActionBody(data: unknown): ContactBulkActionI
     action: parsed.action,
     tag: parsed.tag ?? null,
     contactPublicIds: parsed.contact_ids ?? null,
-    filter: parsed.filter === undefined ? null : readContactFilter(parsed.filter),
+    filter: parsed.filter ?? null,
+  };
+}
+
+/**
+ * Parses the bulk-deletions route's body (feat-audience RC-6, CB4) with the strict
+ * {@link contactBulkDeletionBodyDto} into the bulk machinery's input — `action: 'delete'`, no tag
+ * (CB7); the `filter` is kept as sent, as route 21 keeps it.
+ *
+ * @remarks
+ * Failure modes: `ValidationError` (`400`) on both or neither of `contact_ids` and `filter`, more
+ * than 500 ids, a repeated or malformed id, a bad filter or an unknown field (`action`, `tag`
+ * included).
+ */
+export function validateContactBulkDeletionBody(data: unknown): ContactBulkActionInput {
+  const parsed = parseWithSchema({ schema: contactBulkDeletionBodyDto, data });
+  return {
+    channelAccountPublicId: parsed.channel_account_id,
+    action: 'delete',
+    tag: null,
+    contactPublicIds: parsed.contact_ids ?? null,
+    filter: parsed.filter ?? null,
   };
 }
 

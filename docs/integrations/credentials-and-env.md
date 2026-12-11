@@ -225,9 +225,11 @@ both may stay unset: subscriptions are then recorded locally and never charged.
 **Price the plans (sandbox):** `pnpm db:seed` installs the plan catalog without Stripe prices, and
 `POST /billing/subscriptions` refuses a plan with no price for its cycle (`422
 planNotAvailableForBillingCycle`). With a test-mode key set, `pnpm db:seed:stripe-catalog` gives
-every paid plan its Stripe product and monthly and yearly prices, and records their ids on the plans
-(`--dry-run` says what it would do). It refuses a live key, and a re-run creates nothing. Free gets
-no price: an organization with no subscription is on Free, it never subscribes to it.
+every paid plan its Stripe product and one price per plan price (each currency — INR, USD — and
+interval), and records the product id on the plan and each price id on its `billing.plan_prices` row
+(`--dry-run` says what it would do). It refuses a live key, and a re-run creates nothing (the lookup
+key carries the currency, so a sandbox priced before per-currency prices gets new USD prices once).
+Free gets no price: an organization with no subscription is on Free, it never subscribes to it.
 
 **Webhook secret (for local / tests):**
 

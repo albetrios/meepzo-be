@@ -28,6 +28,7 @@ import {
   type InstagramTeamFixture,
 } from '@/domains/app/sub-domains/instagram-account/__tests__/factories/instagram-account.factory.js';
 import { insertInstagramAccount } from '@/domains/app/sub-domains/contact/__tests__/factories/contact.factory.js';
+import { insertContactProperty } from '@/domains/app/sub-domains/contact/contact-property/__tests__/factories/contact-property.factory.js';
 import {
   completeAutomationSteps,
   insertAutomation,
@@ -58,6 +59,7 @@ interface BroadcastAnswer {
   conditions: unknown;
   messages: unknown[];
   start_automation_id: string | null;
+  skip_in_automation: boolean;
   scheduled_at: string | null;
   ends_at: string | null;
   started_at: string | null;
@@ -75,7 +77,8 @@ interface BroadcastAnswer {
  * modes with the copy of the conditions (AC-9.8), every row of 7.A.9, cancel and delete by status
  * (AC-9.7, AC-9.8), the list with its numbers and a cursor (AC-9.9), PRO through the `broadcasts`
  * switch, the read-only plan on send, the Viewer, idempotency, team-only, the audit entries, another
- * organization's broadcast (K1) and the segment delete's draft step (BC17).
+ * organization's broadcast (K1), the segment delete's draft step (BC17) and `skip_in_automation`
+ * (feat-audience BC1: `true` by default, editable only while a draft, on every read).
  */
 describe('Broadcast routes (list, draft, open, edit, delete, send, cancel)', () => {
   let app: FastifyInstance;
@@ -359,6 +362,58 @@ describe('Broadcast routes (list, draft, open, edit, delete, send, cancel)', () 
       expect(errorOf(late).reason).toBe('broadcast_not_draft');
     });
 
+    it('carries skip_in_automation — true by default, an explicit false, changed only while a draft, on every read (feat-audience BC1, AU-D12)', async () => {
+      expect((await createBroadcast()).skip_in_automation).toBe(true);
+      expect((await createBroadcast({ skip_in_automation: false })).skip_in_automation).toBe(false);
+      const notBoolean = await create({ body: { skip_in_automation: 'yes' } });
+      expect(notBoolean.statusCode).toBe(400);
+      expect(errorOf(notBoolean).errors?.map((item) => item.field)).toEqual([
+        'body.skip_in_automation',
+      ]);
+
+      // The setting alone is an edit, audited by its name.
+      const draft = await createCompleteDraft();
+      expect(draft.skip_in_automation).toBe(true);
+      const turnedOff = await patch(draft.id, { skip_in_automation: false });
+      expect(turnedOff.statusCode, turnedOff.body).toBe(200);
+      expect(dataOf<BroadcastAnswer>(turnedOff).skip_in_automation).toBe(false);
+      const audit = await readStagedAuditRows({
+        organizationPublicId: team.organization.public_id,
+        action: 'app.broadcast.update',
+      });
+      expect(audit).toHaveLength(1);
+      expect(audit[0]?.metadata).toMatchObject({ changed_fields: ['skip_in_automation'] });
+      const refusedEdit = await patch(draft.id, { skip_in_automation: 'no' });
+      expect(refusedEdit.statusCode).toBe(400);
+
+      // On every read: the one broadcast and the list.
+      const read = await injectAuthenticated(app, {
+        url: broadcastPath(draft.id),
+        token: team.ownerToken,
+      });
+      expect(dataOf<BroadcastAnswer>(read).skip_in_automation).toBe(false);
+      const list = await injectAuthenticated(app, {
+        url: `${BROADCASTS_PATH}?channel_account_id=${account.public_id}`,
+        token: team.ownerToken,
+      });
+      expect(
+        dataOf<BroadcastAnswer[]>(list).find((row) => row.id === draft.id)?.skip_in_automation,
+      ).toBe(false);
+
+      // Frozen once sent: the edit answers 409 broadcast_not_draft and changes nothing.
+      const sent = await send(draft.id);
+      expect(sent.statusCode).toBe(200);
+      expect(dataOf<BroadcastAnswer>(sent).skip_in_automation).toBe(false);
+      const late = await patch(draft.id, { skip_in_automation: true });
+      expect(late.statusCode).toBe(409);
+      expect(errorOf(late).reason).toBe('broadcast_not_draft');
+      const after = await injectAuthenticated(app, {
+        url: broadcastPath(draft.id),
+        token: team.ownerToken,
+      });
+      expect(dataOf<BroadcastAnswer>(after).skip_in_automation).toBe(false);
+    });
+
     it('sends now with a copy of its segment that a later segment edit never changes (AC-9.8)', async () => {
       const segment = await createSegment();
       const broadcast = await createBroadcast({ segment_id: segment.id, messages: [TEXT_MESSAGE] });
@@ -497,49 +552,61 @@ describe('Broadcast routes (list, draft, open, edit, delete, send, cancel)', () 
       expect(dataOf<BroadcastAnswer>(read).status).toBe('draft');
     });
 
-    it('refuses the send on a broken account and at the month limit with 409', async () => {
+    it('refuses the send with 422 broadcast_incomplete naming conditions when a condition names a deleted custom property (feat-audience AU-D30)', async () => {
+      const property = await insertContactProperty({
+        organizationId: team.organization.id,
+        channelAccountId: account.channel_account_id,
+      });
+      const draft = await createBroadcast({
+        messages: [TEXT_MESSAGE],
+        conditions: {
+          op: 'and',
+          items: [{ field: 'property', property_id: property.public_id, operator: 'is_set' }],
+        },
+      });
+      // Deleted after the draft was saved — past RC-5's in-use refusal (a race).
+      await operatorQuery`DELETE FROM app.contact_properties WHERE id = ${property.id}`;
+      const refused = await send(draft.id);
+      expect(refused.statusCode).toBe(422);
+      expect(errorOf(refused).reason).toBe('broadcast_incomplete');
+      expect(errorOf(refused).errors).toEqual([
+        expect.objectContaining({ field: 'conditions', reason: 'conditions_invalid' }),
+      ]);
+      const read = await injectAuthenticated(app, {
+        url: broadcastPath(draft.id),
+        token: team.ownerToken,
+      });
+      expect(dataOf<BroadcastAnswer>(read).status).toBe('draft');
+    });
+
+    it('refuses the send with 422 broadcast_incomplete naming conditions when the stored tree no longer reads (feat-audience BS4, BCC2)', async () => {
+      const draft = await createCompleteDraft();
+      // A field this build no longer knows (a rollback): planted past the route's own validation.
+      const unreadable = JSON.stringify({ op: 'and', items: [{ field: 'zodiac', sign: 'leo' }] });
+      await operatorQuery`
+        UPDATE app.broadcasts SET conditions = ${unreadable}::jsonb WHERE public_id = ${draft.id}`;
+
+      const refused = await send(draft.id);
+
+      expect(refused.statusCode, refused.body).toBe(422);
+      expect(errorOf(refused).reason).toBe('broadcast_incomplete');
+      expect(errorOf(refused).errors).toEqual([
+        expect.objectContaining({ field: 'conditions', reason: 'conditions_invalid' }),
+      ]);
+      const read = await injectAuthenticated(app, {
+        url: broadcastPath(draft.id),
+        token: team.ownerToken,
+      });
+      expect(dataOf<BroadcastAnswer>(read).status).toBe('draft');
+    });
+
+    it('refuses the send on a broken account with 409; a send over the old Creator month count goes (change-flowdm-no-limits BR1)', async () => {
       const broadcast = await createCompleteDraft();
       await operatorQuery`
         INSERT INTO app.message_month_counts (organization_id, period_start, slot, count)
         VALUES (${team.organization.id}, date_trunc('month', now() AT TIME ZONE 'UTC')::date, 0, 100000),
                (${team.organization.id}, date_trunc('month', now() AT TIME ZONE 'Asia/Kolkata')::date, 1, 100000)
         ON CONFLICT DO NOTHING`;
-      const limited = await send(broadcast.id);
-      expect(limited.statusCode).toBe(409);
-      expect(errorOf(limited).reason).toBe('message_month_limit_reached');
-      // change-plan-gates AP4, P6, P38 — the one planned wire change: the entitlement module's month
-      // refusal gains the ceiling, this month's count and the day it starts again, after the reason
-      // and the detail; no upgrade hint.
-      const monthRefusal = (limited.json() as { error: Record<string, unknown> }).error;
-      expect(monthRefusal).toEqual({
-        type: 'request_error',
-        code: 'conflict',
-        reason: 'message_month_limit_reached',
-        detail: expect.any(String),
-        limit: CREATOR_PLAN_FEATURES.message_month_limit,
-        used: expect.any(Number),
-        // The calendar month's 1st with BILLING_PERIOD_COUNTERS_ENABLED off; with it on (the harness)
-        // the billing period's end date (fix-dm-engine-hardening BP4, D45).
-        resets_on: env.BILLING_PERIOD_COUNTERS_ENABLED
-          ? expect.stringMatching(/^\d{4}-\d{2}-\d{2}$/)
-          : expect.stringMatching(/^\d{4}-\d{2}-01$/),
-        documentation_url: expect.stringMatching(/\/errors\/conflict$/),
-      });
-      expect(monthRefusal.used).toBeGreaterThanOrEqual(100000);
-      // change-instagram-ux-polish ML2: the detail names resets_on.
-      expect(monthRefusal.detail).toBe(
-        `You used all your DMs for this period. Upgrade, or wait until ${String(monthRefusal.resets_on)}.`,
-      );
-      expect(Object.keys(monthRefusal)).toEqual([
-        'type',
-        'code',
-        'reason',
-        'detail',
-        'limit',
-        'used',
-        'resets_on',
-        'documentation_url',
-      ]);
       await operatorQuery`
         UPDATE app.channel_accounts SET connection_status = 'error' WHERE id = ${account.channel_account_id}`;
       const broken = await send(broadcast.id);
@@ -548,76 +615,11 @@ describe('Broadcast routes (list, draft, open, edit, delete, send, cancel)', () 
       const [row] = await operatorQuery<{ status: string }[]>`
         SELECT status FROM app.broadcasts WHERE public_id = ${broadcast.id}`;
       expect(row?.status).toBe('draft');
-    });
-
-    describe('the month refusal names the day sending resumes (change-instagram-ux-polish ML2, AC-1.1, AC-1.3)', () => {
-      const counting = env.BILLING_PERIOD_COUNTERS_ENABLED;
-
-      afterEach(() => {
-        env.BILLING_PERIOD_COUNTERS_ENABLED = counting;
-      });
-
-      /** Route 75 in `language` at the limit: the refusal's detail and `resets_on`. */
-      async function sendAtLimit({
-        broadcastPublicId,
-        language,
-      }: {
-        broadcastPublicId: string;
-        language: 'en' | 'es';
-      }): Promise<{ detail: unknown; resetsOn: unknown }> {
-        const refused = await injectAuthenticated(app, {
-          method: 'POST',
-          url: broadcastPath(broadcastPublicId, 'send'),
-          token: team.ownerToken,
-          payload: { mode: 'now' },
-          headers: { 'x-idempotency-key': randomUUID(), 'accept-language': language },
-        });
-        expect(refused.statusCode).toBe(409);
-        const error = (refused.json() as { error: Record<string, unknown> }).error;
-        expect(error.reason).toBe('message_month_limit_reached');
-        return { detail: error.detail, resetsOn: error.resets_on };
-      }
-
-      it('calendar counting: the next 1st, en and es', async () => {
-        env.BILLING_PERIOD_COUNTERS_ENABLED = false;
-        const broadcast = await createCompleteDraft();
-        await operatorQuery`
-          INSERT INTO app.message_month_counts (organization_id, period_start, slot, count)
-          VALUES (${team.organization.id}, date_trunc('month', now() AT TIME ZONE 'UTC')::date, 0, 100000),
-                 (${team.organization.id}, date_trunc('month', now() AT TIME ZONE 'Asia/Kolkata')::date, 1, 100000)
-          ON CONFLICT DO NOTHING`;
-        const english = await sendAtLimit({ broadcastPublicId: broadcast.id, language: 'en' });
-        expect(english.resetsOn).toMatch(/^\d{4}-\d{2}-01$/);
-        expect(english.detail).toBe(
-          `You used all your DMs for this period. Upgrade, or wait until ${String(english.resetsOn)}.`,
-        );
-        const spanish = await sendAtLimit({ broadcastPublicId: broadcast.id, language: 'es' });
-        expect(spanish.resetsOn).toBe(english.resetsOn);
-        expect(spanish.detail).toBe(
-          `Usaste todos tus DM de este periodo. Mejora tu plan o espera al ${String(english.resetsOn)}.`,
-        );
-      });
-
-      it("billing-period counting: the period's end", async () => {
-        env.BILLING_PERIOD_COUNTERS_ENABLED = true;
-        const broadcast = await createCompleteDraft();
-        // The subscription's period anchored on the 15th, so its end is never a calendar 1st; the
-        // count stands on both candidate period starts (before or after this month's 15th).
-        await operatorQuery`
-          UPDATE billing.subscriptions
-          SET current_period_start = (date_trunc('month', now() AT TIME ZONE 'UTC') - interval '1 month' + interval '14 days 12 hours') AT TIME ZONE 'UTC'
-          WHERE organization_id = ${team.organization.id}`;
-        await operatorQuery`
-          INSERT INTO app.message_month_counts (organization_id, period_start, slot, count)
-          VALUES (${team.organization.id}, (date_trunc('month', now() AT TIME ZONE 'UTC') - interval '1 month' + interval '14 days')::date, 0, 100000),
-                 (${team.organization.id}, (date_trunc('month', now() AT TIME ZONE 'UTC') + interval '14 days')::date, 0, 100000)
-          ON CONFLICT DO NOTHING`;
-        const english = await sendAtLimit({ broadcastPublicId: broadcast.id, language: 'en' });
-        expect(english.resetsOn).toMatch(/^\d{4}-\d{2}-15$/);
-        expect(english.detail).toBe(
-          `You used all your DMs for this period. Upgrade, or wait until ${String(english.resetsOn)}.`,
-        );
-      });
+      await operatorQuery`
+        UPDATE app.channel_accounts SET connection_status = 'connected' WHERE id = ${account.channel_account_id}`;
+      const sent = await send(broadcast.id);
+      expect(sent.statusCode).toBe(200);
+      expect(dataOf<BroadcastAnswer>(sent).status).toBe('sending');
     });
 
     it('cancels a draft, scheduled, sending or waiting broadcast and refuses a done or cancelled one (AC-9.7)', async () => {

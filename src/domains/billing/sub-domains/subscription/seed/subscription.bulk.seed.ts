@@ -11,7 +11,8 @@
  * feat-instagram-dm-sending (R24): a `TRIALING` live row also gets its `billing.trial_accounts` row (a
  * synthetic Instagram user id derived from the organization id — the table keeps a copied id, no key),
  * and an `ACTIVE` live row of every third organization carries a scheduled move down to the cheapest
- * plan at its period end (`scheduled_plan_id`, `scheduled_change_at`, `downgrade_keep` `[]`).
+ * plan at its period end (`scheduled_plan_id`, `scheduled_change_at`; `downgrade_keep` `null` — a move
+ * down keeps every account, change-flowdm-no-limits SB1).
  *
  * Idempotency: every bulk row carries a deterministic marker `provider_subscription_id` of the
  * form `sub_bulk_<organizationId>_<index>`. The seeder counts existing markers per organization and only
@@ -20,6 +21,8 @@
 import { and, eq, like } from 'drizzle-orm';
 import { getRequestDatabase } from '@/infrastructure/database/contexts/database-context-runtime.js';
 import { plans } from '@/domains/billing/sub-domains/plan/plan.schema.js';
+import { planPriceAmountOrZero } from '@/domains/billing/sub-domains/plan/plan-price.schema.js';
+import { DEFAULT_PLAN_PRICE_CURRENCY } from '@/domains/billing/sub-domains/plan/plan.constants.js';
 import { subscriptions } from '@/domains/billing/sub-domains/subscription/subscription.schema.js';
 import { trial_accounts } from '@/domains/billing/sub-domains/subscription/trial-account.schema.js';
 import { generatePublicId } from '@/shared/utils/identity/public-id.util.js';
@@ -75,7 +78,15 @@ export async function seedSubscriptionsBulk(context: SeedContext): Promise<void>
   const planPool: PlanReference[] = await database
     .select({ id: plans.id })
     .from(plans)
-    .orderBy(plans.price_monthly, plans.id);
+    // Cheapest first, by the default currency's monthly price (Free, with none, first).
+    .orderBy(
+      planPriceAmountOrZero({
+        planId: plans.id,
+        currency: DEFAULT_PLAN_PRICE_CURRENCY,
+        billingCycle: 'MONTHLY',
+      }),
+      plans.id,
+    );
   if (planPool.length === 0) {
     context.logger.warn(
       'seed.bulk.subscription: empty plan catalog; run the plan reference seed first',
@@ -180,7 +191,9 @@ async function seedSubscriptionsForOrganization(options: {
         created_by_user_id: organization.ownerUserId,
         scheduled_plan_id: scheduledPlan?.id ?? null,
         scheduled_change_at: scheduledPlan ? window.current_period_end : null,
-        downgrade_keep: scheduledPlan ? [] : null,
+        // A move down on the row's own interval (change-billing-and-team D10).
+        scheduled_billing_cycle: scheduledPlan ? window.billing_cycle : null,
+        downgrade_keep: null,
       })
       .returning({ id: subscriptions.id });
     if (status === 'TRIALING' && inserted) {

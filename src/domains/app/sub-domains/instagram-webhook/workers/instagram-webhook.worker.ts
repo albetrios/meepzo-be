@@ -29,7 +29,6 @@ import { runInstagramInsightSnapshotSweepJob } from '@/domains/app/sub-domains/i
 import { AUTOMATION_BACKFILL_WATCH_JOB_NAME } from '@/domains/app/sub-domains/automation/automation-backfill/workers/automation-backfill-watch.constants.js';
 import { runAutomationBackfillWatchJob } from '@/domains/app/sub-domains/automation/automation-backfill/workers/automation-backfill-watch.processor.js';
 import { AUTOMATION_NEXT_POST_LINKING_SWEEP_JOB_NAME } from '@/domains/app/sub-domains/automation/workers/automation-next-post-linking.constants.js';
-import type { MessageMonthNoticeService } from '@/domains/app/sub-domains/instagram-sending/message-month-notice.service.js';
 import { INSTAGRAM_OWNER_PROBLEM_EMAIL_JOB_NAME } from '@/domains/app/sub-domains/instagram-sending/workers/instagram-owner-problem-email.constants.js';
 import { runInstagramOwnerProblemEmailJob } from '@/domains/app/sub-domains/instagram-sending/workers/instagram-owner-problem-email.processor.js';
 import { MESSAGE_MONTH_NOTICE_CHECK_JOB_NAME } from '@/domains/app/sub-domains/instagram-sending/workers/message-month-notice-check.constants.js';
@@ -38,7 +37,6 @@ import { HEALTH_EVALUATION_SWEEP_JOB_NAME } from '@/domains/app/sub-domains/heal
 import { runHealthEvaluationSweepJob } from '@/domains/app/sub-domains/health-problem/workers/health-evaluation.processor.js';
 import { INSTAGRAM_CONVERSATION_WINDOW_CHECK_JOB_NAME } from '@/domains/app/sub-domains/instagram-conversation/workers/instagram-conversation-window-check.constants.js';
 import { runInstagramConversationWindowCheckJob } from '@/domains/app/sub-domains/instagram-conversation/workers/instagram-conversation-window-check.processor.js';
-import { runMessageMonthNoticeCheckJob } from '@/domains/app/sub-domains/instagram-sending/workers/message-month-notice-check.processor.js';
 import { runAutomationNextPostLinkingSweepJob } from '@/domains/app/sub-domains/automation/workers/automation-next-post-linking.processor.js';
 import { createInstagramNextPostLinkingEnqueue } from './instagram-next-post-linking.processor.js';
 import { INSTAGRAM_PAST_COMMENT_READ_QUEUE } from './instagram-past-comment-read.processor.js';
@@ -67,8 +65,6 @@ export interface InstagramWebhookWorkerServices {
   enqueueProfileRead: InstagramContactProfileReadEnqueue | null;
   /** A late comment's own time from Meta (WH12 step 2, R39); absent — the received time. */
   readLateCommentTime?: InstagramLateCommentTimeReader | undefined;
-  /** The month notices' backup check (WC-56, R53); absent — the check finds nothing to do. */
-  monthNotice?: Pick<MessageMonthNoticeService, 'tellMonthLine'> | undefined;
 }
 
 /**
@@ -86,10 +82,11 @@ export interface InstagramWebhookWorkerServices {
  *   (feat-instagram-insights WC-1); the watch ({@link AUTOMATION_BACKFILL_WATCH_JOB_NAME})
  *   and the linking sweep ({@link AUTOMATION_NEXT_POST_LINKING_SWEEP_JOB_NAME}) run their
  *   channel-neutral processors with Instagram's task enqueues; the owners' problem emails
- *   ({@link INSTAGRAM_OWNER_PROBLEM_EMAIL_JOB_NAME}) and the month notices' backup check
- *   ({@link MESSAGE_MONTH_NOTICE_CHECK_JOB_NAME}) run every minute (WC-57, WC-56); the team inbox's
- *   window-closing check ({@link INSTAGRAM_CONVERSATION_WINDOW_CHECK_JOB_NAME}) every five minutes
- *   (feat-instagram-inbox WC-9); `intake-tag-events` validates its payload
+ *   ({@link INSTAGRAM_OWNER_PROBLEM_EMAIL_JOB_NAME}) run every minute (WC-57); a month notices'
+ *   backup check ({@link MESSAGE_MONTH_NOTICE_CHECK_JOB_NAME}) left in Redis from the removed
+ *   scheduler answers `{ skipped: true }` (release 1 only, change-flowdm-no-limits NT3); the team
+ *   inbox's window-closing check ({@link INSTAGRAM_CONVERSATION_WINDOW_CHECK_JOB_NAME}) every five
+ *   minutes (feat-instagram-inbox WC-9); `intake-tag-events` validates its payload
  *   and runs {@link processInstagramTagEventIntakeJob}; `intake-messages`, `intake-live` and
  *   `intake-comments` validate theirs and run {@link processInstagramWebhookIntakeJob} — every unit
  *   of work in a slot of the process's Instagram database limiter (`getInstagramDatabaseSlotLimiter`,
@@ -139,15 +136,14 @@ export function createInstagramWebhookWorker({
           enqueueByChannel: { instagram: createInstagramNextPostLinkingEnqueue() },
         });
       }
-      // The owners' problem emails and the month notices' backup check ride this queue too (R53):
-      // every minute, each its own scheduled run (WC-56, WC-57).
+      // The owners' problem emails ride this queue too (R53): every minute (WC-57).
       if (job.name === INSTAGRAM_OWNER_PROBLEM_EMAIL_JOB_NAME) {
         return runInstagramOwnerProblemEmailJob();
       }
+      // Release 1 only — a job left from the removed scheduler (change-flowdm-no-limits NT3, D34):
+      // the month notices are gone, so it does nothing. Release 2 removes this branch.
       if (job.name === MESSAGE_MONTH_NOTICE_CHECK_JOB_NAME) {
-        const monthNotice = services.monthNotice;
-        if (monthNotice === undefined) return { skipped: true };
-        return runMessageMonthNoticeCheckJob({ monthNotice });
+        return { skipped: true };
       }
       // The health evaluation's sweep rides this queue too (feat-automation-health HPC3); its
       // per-organization tasks run on `instagram-database-tasks`.

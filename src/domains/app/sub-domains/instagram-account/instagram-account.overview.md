@@ -118,8 +118,8 @@ stays here (`InstagramAccountErasureService`).
 ## Key invariants
 
 - **Many accounts per organization, one organization per live account.** An organization holds
-  as many not-revoked accounts as its plan's `channel_accounts_max` (counted at the pick under the
-  organization lock, D26); one row that is not `revoked` per Instagram account across all
+  any number of not-revoked accounts — no plan caps them (change-flowdm-no-limits CC1; the pick
+  still runs under the organization lock, D26); one row that is not `revoked` per Instagram account across all
   organizations (`idx_instagram_accounts_instagram_user_live`) — a pick race answers
   `409 instagram_account_connected_elsewhere`.
 - **No soft delete.** A disconnect sets `revoked` and `disconnected_at`
@@ -264,8 +264,8 @@ The Instagram app's settings and scopes:
 
 ## Failure modes
 
-- **The connect's own failures** (the code refused, permissions missing, the plan's limit, Meta
-  down) are the channel connection's (`../channel-connection/channel-connection.overview.md`).
+- **The connect's own failures** (the code refused, permissions missing, Meta down) are the
+  channel connection's (`../channel-connection/channel-connection.overview.md`).
 - **The set-up fails after a pick** → never fails the pick: the task tries again after 1, 5, 15 and
   60 minutes, then hourly, and emails the owners once; the 10-minute subscription check stamps an
   account it finds fully subscribed, and route 7's `is_webhook_subscribed` lets the page warn that no

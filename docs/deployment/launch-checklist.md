@@ -11,14 +11,20 @@ snapshots; the frontend's half of this list is
 - [ ] **A lapsed plan turns read-only after a grace period.** Decided 2026-10-17 (D3): 14 days of
       grace, then read-only; the owner and admins are never suspended and no data is deleted.
       **Built, switched off:** behind `LAPSED_PLAN_READ_ONLY_ENABLED` (default `false`) — a TEAM
-      organization without a paid plan gets 14 days from its creation (or
-      `BILLING_DUNNING_GRACE_DAYS` after a lapsed subscription's period), then every write that
+      organization whose paid plan lapsed keeps writing for `BILLING_DUNNING_GRACE_DAYS` after its
+      period end (a cancelled paid plan until its period end; Free never ends, so an organization
+      that never paid stays active), then every write that
       declares the `read_only` plan gate (go-live and broadcast send, behind the entitlement
       module's one plan guard) answers 403 `organization_read_only`; `GET /auth/me/context` reports `active_organization.plan_access`
       ([unpaid-organization-read-only-flow](../../src/FLOWS.md#unpaid-organization-read-only-flow)).
-      It stays off until organizations can pay — on now, an unpaid organization would have no way
-      out. Tick this when the flag is on in production. Switching it on turns every unpaid
-      organization already past its grace read-only at once.
+      **On in production from the B4 deploy** (change-billing-and-team D13; the schema default stays
+      `false`) — the owner's step, before that release deploy: set
+      `LAPSED_PLAN_READ_ONLY_ENABLED=true` in the gitignored `.env.production`, then run
+      `pnpm github:sync production --dry-run` and `pnpm github:sync production`; the deploy carries
+      it to the API and the worker
+      ([runbook](runbooks/environment-variables.md#switching-read-only-on-in-production-the-owners-step)).
+      Tick this when the flag is on in production. Switching it on turns every organization whose
+      paid plan lapsed and whose grace is already over read-only at once.
 - [ ] **Restore drills proven.** The weekly smoke and monthly RTO drills
       ([restore-drill.md](restore-drill.md)) restore and migrate fine; their smoke ran a test suite
       that truncates every table, refused only by a missing privilege on the copy. It now runs the
@@ -40,9 +46,10 @@ snapshots; the frontend's half of this list is
 - [x] **No staff lock-out on a lapsed plan** (2026-10-17) — a lapsed entitlement no longer
       suspends members: the Stripe-event path logs `billing.entitlement_lost`, the hourly
       seat-reconcile job logs `subscription-seat-reconcile.entitlement_lapsed`. The Free plan's
-      single seat had suspended every non-owner member. (Since feat-instagram-dm-sending R52 the
-      seat sync and its reconcile are off — members are unlimited — and a lapsed grace ends through
-      the 15-minute plan-state check, which stops the accounts' lanes with `plan_ended`.)
+      single seat had suspended every non-owner member. (The seat sync and its reconcile were
+      switched off at feat-instagram-dm-sending R52 and removed at change-flowdm-no-limits R4 —
+      members are unlimited — and a lapsed grace ends through the 15-minute plan-state check,
+      which stops the accounts' lanes with `plan_ended`.)
 
 ## Owner actions that don't wait on code
 

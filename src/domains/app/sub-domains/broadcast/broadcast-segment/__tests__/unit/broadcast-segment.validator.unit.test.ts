@@ -11,20 +11,22 @@ import {
 const ACCOUNT_ID = publicIdPlaceholderFor('channelAccount');
 const AUTOMATION_ID = publicIdPlaceholderFor('automation');
 
-/** One valid condition of each of the eight fields (BC12). */
+/**
+ * A tree of the one condition language (feat-audience BS3): a segment field, a twin and a group.
+ * Every field's shape, the levels, the 20-condition count and the 4,000-character cap are the
+ * condition schema's test (`broadcast-segment-condition.dto.unit.test.ts`).
+ */
 const EVERY_FIELD = [
   { field: 'tags', match: 'any', values: ['vip'] },
   { field: 'automation', automation_id: AUTOMATION_ID, state: 'finished' },
-  { field: 'automation', automation_id: AUTOMATION_ID, state: 'got_message', message_number: 2 },
-  { field: 'came_in', via: 'first_automation', value: AUTOMATION_ID },
-  { field: 'came_in', via: 'ref', value: 'spring' },
-  { field: 'came_in', via: 'ad' },
-  { field: 'commented', post: '18030000000000001', days: 7, keyword: 'price', at_least: 2 },
-  { field: 'commented', post: 'any' },
-  { field: 'active', last_message_within_hours: 24 },
-  { field: 'details', has: 'neither' },
-  { field: 'story_activity', days: 30 },
-  { field: 'no_broadcast', days: 7 },
+  { field: 'has_email', value: true },
+  {
+    op: 'or',
+    items: [
+      { field: 'details', has: 'neither' },
+      { field: 'opted_out', value: false },
+    ],
+  },
 ] as const;
 
 /** The create body with these conditions. */
@@ -43,69 +45,41 @@ function refusedFields(parse: () => unknown): string[] {
   throw new Error('expected a ValidationError');
 }
 
-/** The segment validators (routes-final § 7.B.8, 7.B.9; BC12): every field and the tree's limits. */
+/**
+ * The segment validators (routes-final § 7.B.8, 7.B.9; BC12): the bodies take the one condition
+ * language (feat-audience BSC2) and refuse a bad tree at `conditions`.
+ */
 describe('broadcast-segment validator', () => {
-  it('accepts every field of the eight, trims the name (AC-9.2)', () => {
+  it('accepts a tree of the condition language and trims the name (AC-9.2)', () => {
     const parsed = validateCreateSegmentBody(createBody({ op: 'and', items: EVERY_FIELD }));
     expect(parsed.name).toBe('VIPs');
     expect(parsed.conditions.items).toHaveLength(EVERY_FIELD.length);
   });
 
-  it('accepts a second level and refuses a third (AC-9.2)', () => {
-    const inner = { op: 'or', items: [{ field: 'details', has: 'email' }] };
-    expect(() =>
-      validateCreateSegmentBody(createBody({ op: 'and', items: [inner] })),
-    ).not.toThrow();
-    const third = { op: 'or', items: [{ op: 'and', items: [{ field: 'details', has: 'email' }] }] };
-    expect(
-      refusedFields(() => validateCreateSegmentBody(createBody({ op: 'and', items: [third] }))),
-    ).toEqual(['conditions']);
-  });
-
-  it('accepts 20 conditions and refuses 21, counted over every group (AC-9.2)', () => {
-    const condition = { field: 'details', has: 'email' };
-    const twenty = {
-      op: 'and',
-      items: [{ op: 'or', items: Array(10).fill(condition) }, ...Array(10).fill(condition)],
-    };
-    expect(() => validateCreateSegmentBody(createBody(twenty))).not.toThrow();
-    const twentyOne = { ...twenty, items: [...twenty.items, condition] };
-    expect(refusedFields(() => validateCreateSegmentBody(createBody(twentyOne)))).toEqual([
+  it.each([
+    ['an unknown field', { op: 'and', items: [{ field: 'birthday', days: 1 }] }],
+    [
+      'a third level',
+      { op: 'and', items: [{ op: 'or', items: [{ op: 'and', items: [EVERY_FIELD[2]] }] }] },
+    ],
+    [
+      'more than 4,000 characters',
+      {
+        op: 'and',
+        items: [
+          { field: 'came_in', via: 'ref', value: 'x'.repeat(64) },
+          ...Array(19).fill({
+            field: 'tags',
+            match: 'any',
+            values: Array(20).fill('y'.repeat(50)),
+          }),
+        ],
+      },
+    ],
+  ])('refuses %s at conditions', (_label, conditions) => {
+    expect(refusedFields(() => validateCreateSegmentBody(createBody(conditions)))).toEqual([
       'conditions',
     ]);
-  });
-
-  it.each([
-    ['an unknown field', { field: 'birthday', days: 1 }],
-    ['an unknown key', { field: 'details', has: 'email', extra: true }],
-    [
-      'got_message without its number',
-      { field: 'automation', automation_id: AUTOMATION_ID, state: 'got_message' },
-    ],
-    [
-      'a number without got_message',
-      { field: 'automation', automation_id: AUTOMATION_ID, state: 'started', message_number: 1 },
-    ],
-    [
-      'a malformed automation id',
-      { field: 'automation', automation_id: 'aut_1', state: 'started' },
-    ],
-    [
-      'first_automation without an automation id',
-      { field: 'came_in', via: 'first_automation', value: 'spring' },
-    ],
-    ['a value on an ad', { field: 'came_in', via: 'ad', value: 'x' }],
-    ['a post that is not a media id', { field: 'commented', post: 'abc' }],
-    [
-      'active with two windows',
-      { field: 'active', last_message_within_hours: 2, last_message_within_days: 2 },
-    ],
-    ['active with none', { field: 'active' }],
-    ['more than 365 days', { field: 'no_broadcast', days: 366 }],
-  ])('refuses %s on conditions', (_label, condition) => {
-    expect(
-      refusedFields(() => validateCreateSegmentBody(createBody({ op: 'and', items: [condition] }))),
-    ).toEqual(['conditions']);
   });
 
   it('refuses an empty group, a missing account and an empty name', () => {

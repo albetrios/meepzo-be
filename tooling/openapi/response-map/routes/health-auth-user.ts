@@ -118,11 +118,6 @@ export const healthAuthUserRouteResponses: Record<string, ResponseDefinition> = 
   },
 
   // ── Auth ──
-  'POST /api/v1/auth/login': {
-    statusCode: 200,
-    schema: wrapSuccess(schemas.accessTokenSchema, schemas.accessTokenExample),
-    example: null,
-  },
   'POST /api/v1/auth/logout': { statusCode: 200, schema: null, example: null },
   'POST /api/v1/auth/email/send-code': {
     statusCode: 200,
@@ -139,6 +134,18 @@ export const healthAuthUserRouteResponses: Record<string, ResponseDefinition> = 
     schema: wrapSuccess(schemas.emailConfirmedSchema, schemas.emailConfirmedExample),
     example: null,
   },
+  // ── Auth: Email change (change-sign-in routes 13–15) ──
+  'POST /api/v1/auth/me/email-change': {
+    statusCode: 200,
+    schema: wrapSuccess(schemas.emailChangeRequestedSchema, schemas.emailChangeRequestedExample),
+    example: null,
+  },
+  'POST /api/v1/auth/me/email-change/confirm': {
+    statusCode: 200,
+    schema: wrapSuccess(schemas.emailChangedSchema, schemas.emailChangedExample),
+    example: null,
+  },
+  'DELETE /api/v1/auth/me/email-change': { statusCode: 204, schema: null, example: null },
   'GET /api/v1/auth/oauth/providers': {
     statusCode: 200,
     schema: wrapSuccess(schemas.oauthProvidersSchema, { providers: ['google', 'apple'] }),
@@ -166,19 +173,6 @@ export const healthAuthUserRouteResponses: Record<string, ResponseDefinition> = 
     schema: wrapSuccess(schemas.accessTokenSchema, schemas.accessTokenExample),
     example: null,
   },
-  'POST /api/v1/auth/password/forgot': {
-    statusCode: 200,
-    schema: wrapSuccess(schemas.messageSchema, {
-      message: 'If that email exists, a reset link has been sent',
-    }),
-    example: null,
-  },
-  'POST /api/v1/auth/password/reset': {
-    statusCode: 200,
-    schema: wrapSuccess(schemas.accessTokenSchema, schemas.accessTokenExample),
-    example: null,
-  },
-  'POST /api/v1/auth/password/change': { statusCode: 200, schema: null, example: null },
   'POST /api/v1/auth/me/mfa/enroll': {
     statusCode: 200,
     schema: wrapSuccess(schemas.mfaEnrollSchema, schemas.mfaEnrollExample),
@@ -331,6 +325,20 @@ export const healthAuthUserRouteResponses: Record<string, ResponseDefinition> = 
   'DELETE /api/v1/auth/me/sessions': { statusCode: 204, schema: null, example: null },
   'DELETE /api/v1/auth/me/sessions/{session_id}': { statusCode: 204, schema: null, example: null },
 
+  // ── Auth: Trusted Devices ──
+  'GET /api/v1/auth/me/trusted-devices': {
+    statusCode: 200,
+    schema: wrapSuccess({ type: 'array', items: schemas.trustedDeviceSchema }, [
+      schemas.trustedDeviceExample,
+    ]),
+    example: null,
+  },
+  'DELETE /api/v1/auth/me/trusted-devices/{trusted_device_id}': {
+    statusCode: 204,
+    schema: null,
+    example: null,
+  },
+
   // ── Auth: Auth Methods ──
   'GET /api/v1/auth/me/auth-methods': {
     statusCode: 200,
@@ -387,9 +395,27 @@ export const healthAuthUserRouteResponses: Record<string, ResponseDefinition> = 
     ]),
     example: null,
   },
+  'PATCH /api/v1/auth/me/webauthn/credentials/{credential_id}': {
+    statusCode: 200,
+    schema: wrapSuccess(schemas.webauthnCredentialSchema, schemas.webauthnCredentialExample),
+    example: null,
+  },
   'DELETE /api/v1/auth/me/webauthn/credentials/{credential_id}': {
     statusCode: 204,
     schema: null,
+    example: null,
+  },
+  'POST /api/v1/auth/me/webauthn/step-up/options': {
+    statusCode: 200,
+    schema: wrapSuccess(
+      schemas.webauthnCeremonyOptionsSchema,
+      schemas.webauthnStepUpOptionsExample,
+    ),
+    example: null,
+  },
+  'POST /api/v1/auth/me/webauthn/step-up/verify': {
+    statusCode: 200,
+    schema: wrapSuccess(schemas.webauthnStepUpSchema, schemas.webauthnStepUpExample),
     example: null,
   },
   'POST /api/v1/auth/webauthn/authenticate/options': {
@@ -406,7 +432,7 @@ export const healthAuthUserRouteResponses: Record<string, ResponseDefinition> = 
     example: null,
   },
 
-  // ── Step-up + MFA enrollment confirm ──
+  // ── Step-up + MFA enrollment confirm + recovery codes ──
   'POST /api/v1/auth/step-up': {
     statusCode: 200,
     schema: wrapSuccess(schemas.stepUpSchema, schemas.stepUpExample),
@@ -415,6 +441,11 @@ export const healthAuthUserRouteResponses: Record<string, ResponseDefinition> = 
   'POST /api/v1/auth/me/mfa/enroll/confirm': {
     statusCode: 200,
     schema: wrapSuccess(schemas.mfaEnrollConfirmSchema, schemas.mfaEnrollConfirmExample),
+    example: null,
+  },
+  'POST /api/v1/auth/me/mfa/recovery-codes': {
+    statusCode: 200,
+    schema: wrapSuccess(schemas.mfaRecoveryCodesSchema, schemas.mfaRecoveryCodesExample),
     example: null,
   },
 

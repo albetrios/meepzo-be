@@ -42,8 +42,8 @@ export interface WeeklySummaryAccount {
 }
 
 /**
- * The organization's week (UN12): one entry per live channel account, plus this month's DM count
- * and the plan's limit (`null` = no limit).
+ * The organization's week (UN12): one entry per live channel account, plus this month's DM count —
+ * no limit (change-flowdm-no-limits NT2).
  *
  * @remarks
  * - **Algorithm:** a value shape.
@@ -54,7 +54,6 @@ export interface WeeklySummaryAccount {
 export interface WeeklySummary {
   accounts: readonly WeeklySummaryAccount[];
   monthUsed: number;
-  monthLimit: number | null;
 }
 
 /**
@@ -210,12 +209,7 @@ export async function processNotificationWeeklySummaryJob({
                 topAutomation: account.topAutomationName ?? '—',
               },
             })),
-            summary.monthLimit === null
-              ? { key: 'weeklySummaryMonthLine', values: { used: summary.monthUsed } }
-              : {
-                  key: 'weeklySummaryMonthLimitLine',
-                  values: { used: summary.monthUsed, limit: summary.monthLimit },
-                },
+            { key: 'weeklySummaryMonthLine', values: { used: summary.monthUsed } },
           ],
         },
         dedupeKey: `weekly:${organizationPublicId}:${weekStart}`,

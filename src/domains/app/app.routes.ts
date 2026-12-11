@@ -11,6 +11,8 @@ import { instagramAccountHealthRoutes } from './sub-domains/instagram-account/in
 import { instagramInsightRoutes } from './sub-domains/instagram-account/instagram-insight/instagram-insight.routes.js';
 import { instagramStoryInsightRoutes } from './sub-domains/instagram-account/instagram-insight/instagram-story-insight/instagram-story-insight.routes.js';
 import { channelConnectionMetaCallbackRoutes } from './sub-domains/channel-connection/channel-connection-meta-callback.routes.js';
+import { contactPropertyRoutes } from './sub-domains/contact/contact-property/contact-property.routes.js';
+import { contactExportRoutes } from './sub-domains/contact/contact-export/contact-export.routes.js';
 import { contactRoutes } from './sub-domains/contact/contact.routes.js';
 import { instagramWebhookRoutes } from './sub-domains/instagram-webhook/instagram-webhook.routes.js';
 import { automationRoutes } from './sub-domains/automation/automation.routes.js';
@@ -35,7 +37,8 @@ import { instagramAccountRoutes } from '@/domains/app/sub-domains/instagram-acco
  * (`/social/instagram/accounts/{channel_account_id}/settings`), its sending status
  * (`/social/instagram/accounts/{channel_account_id}/sending-status`) and the organization's DM meter
  * (`/usage`) — the sending sub-domain's two reads — its post and story pickers
- * (`/social/instagram/accounts/{channel_account_id}/media`, `…/stories`), contacts (`/contacts`), the
+ * (`/social/instagram/accounts/{channel_account_id}/media`, `…/stories`), contacts (`/contacts`),
+ * their custom properties (`/contact-properties`) and CSV exports (`/contact-exports`), the
  * Instagram webhook (Meta's `/social/channel-connections/meta/webhooks/instagram` and the team's
  * `/social/instagram/webhook-events`), automations (`/automations`) and their past-comments reads
  * (`/automations/{automation_id}/backfills`), broadcasts (`/broadcasts`) and segments (`/segments`).
@@ -69,6 +72,8 @@ export const appRoutesPlugin: FastifyPluginAsync = async (app) => {
   await app.register(instagramStoryInsightRoutes(appDomain.instagramStoryInsightService));
   await app.register(instagramSendingRoutes(appDomain.instagramSendingService));
   await app.register(contactRoutes(appDomain.contactService));
+  await app.register(contactPropertyRoutes(appDomain.contactPropertyService));
+  await app.register(contactExportRoutes(appDomain.contactExportService));
   await app.register(
     automationRoutes({
       automationService: appDomain.automationService,

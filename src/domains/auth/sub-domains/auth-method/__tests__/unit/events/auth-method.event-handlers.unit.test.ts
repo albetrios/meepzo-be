@@ -1,6 +1,9 @@
 import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { enterOnCommitScope, eventBus } from '@/core/events/event-bus.js';
-import { AUTH_EVENT } from '@/domains/auth/sub-domains/auth-method/events/auth.events.js';
+import {
+  ACCOUNT_SECURITY_NOTICE,
+  AUTH_EVENT,
+} from '@/domains/auth/sub-domains/auth-method/events/auth.events.js';
 import { logger } from '@/shared/utils/infrastructure/logger.util.js';
 import { registerAuthMethodEventHandlers } from '@/domains/auth/sub-domains/auth-method/events/auth.event-handlers.js';
 import { isMailConfigured } from '@/infrastructure/mail/mail.service.js';
@@ -70,6 +73,19 @@ describe('auth event handlers', () => {
       'Inicia sesión en tu cuenta',
       'caduca en 15 minutos',
     ],
+    // change-sign-in EM10: the email-change code rides the sign-in code's event with a purpose.
+    [
+      AUTH_EVENT.EMAIL_VERIFICATION_CODE_REQUESTED,
+      { verification_code: '482913', expires_in_minutes: 15, purpose: 'email_change' },
+      'Confirma tu nueva dirección de correo',
+      'caduca en 15 minutos',
+    ],
+    [
+      AUTH_EVENT.EMAIL_CHANGE_ADDRESS_TAKEN,
+      {},
+      'Esta dirección de correo ya tiene una cuenta',
+      'ya tiene una cuenta',
+    ],
   ])(
     "writes %s in the requester's language",
     async (eventType, fields, expectedSubject, expectedBodyText) => {
@@ -112,6 +128,8 @@ describe('auth event handlers', () => {
       AUTH_EVENT.EMAIL_VERIFICATION_CODE_REQUESTED,
       { email: 'user@example.com', verification_code: '482913', expires_in_minutes: 15 },
     ],
+    // EM3: a taken address answers 503 with mail off, exactly like a free one.
+    [AUTH_EVENT.EMAIL_CHANGE_ADDRESS_TAKEN, { email: 'taken@example.com', locale: 'en' }],
   ])('throws when mail is not configured for %s', async (eventType, payload) => {
     vi.mocked(isMailConfigured).mockReturnValue(false);
 
@@ -189,13 +207,103 @@ describe('auth event handlers', () => {
     );
   });
 
+  it.each([
+    ['en', 'Your two-factor recovery codes were replaced', 'no longer work', "This wasn't me?"],
+    [
+      'es',
+      'Se reemplazaron tus códigos de recuperación del acceso en dos pasos',
+      'ya no funcionan',
+      '¿No fuiste tú?',
+    ],
+  ] as const)(
+    'change-sign-in MF5: the recovery-codes-changed notice is written in %s with the not-me line and no code',
+    async (locale, expectedSubject, expectedBodyText, expectedNotMeText) => {
+      await emitAndFlushOnCommit({
+        type: AUTH_EVENT.ACCOUNT_SECURITY_NOTICE_REQUESTED,
+        payload: {
+          email: 'owner@example.com',
+          notice: ACCOUNT_SECURITY_NOTICE.RECOVERY_CODES_CHANGED,
+          locale,
+        },
+        timestamp: new Date(),
+      });
+
+      expect(recordOutboxEmailMock).toHaveBeenCalledOnce();
+      expect(recordOutboxEmailMock).toHaveBeenCalledWith(
+        expect.objectContaining({
+          to: 'owner@example.com',
+          subject: expectedSubject,
+          html: expect.stringContaining(expectedBodyText),
+          tags: [{ name: 'category', value: 'account-security-notice' }],
+        }),
+      );
+      expect(recordOutboxEmailMock.mock.calls[0]?.[0]).toMatchObject({
+        html: expect.stringContaining(expectedNotMeText),
+      });
+      expect(dispatchOutboxEmailMock).toHaveBeenCalledOnce();
+    },
+  );
+
+  it('change-sign-in EM10: the email-change code carries its own copy and the code, the sign-in copy stays the default', async () => {
+    await emitAndFlushOnCommit({
+      type: AUTH_EVENT.EMAIL_VERIFICATION_CODE_REQUESTED,
+      payload: {
+        email: 'new@example.com',
+        verification_code: '482913',
+        expires_in_minutes: 15,
+        locale: 'en',
+        purpose: 'email_change',
+      },
+      timestamp: new Date(),
+    });
+
+    expect(recordOutboxEmailMock).toHaveBeenCalledOnce();
+    const mail = recordOutboxEmailMock.mock.calls[0]?.[0] as { subject: string; html: string };
+    expect(mail.subject).toBe('Confirm your new email address');
+    expect(mail.html).toContain('482913');
+    expect(mail.html).not.toContain('Sign in to your account');
+  });
+
+  it.each([
+    [
+      'en',
+      'The email address of your account was changed',
+      'no longer signs in',
+      "This wasn't me?",
+    ],
+    ['es', 'Se cambió la dirección de correo de tu cuenta', 'ya no sirve', '¿No fuiste tú?'],
+  ] as const)(
+    'change-sign-in EM8: the email-changed notice is written in %s with the not-me line',
+    async (locale, expectedSubject, expectedBodyText, expectedNotMeText) => {
+      await emitAndFlushOnCommit({
+        type: AUTH_EVENT.ACCOUNT_SECURITY_NOTICE_REQUESTED,
+        payload: {
+          email: 'old@example.com',
+          notice: ACCOUNT_SECURITY_NOTICE.EMAIL_CHANGED,
+          locale,
+        },
+        timestamp: new Date(),
+      });
+
+      expect(recordOutboxEmailMock).toHaveBeenCalledOnce();
+      const mail = recordOutboxEmailMock.mock.calls[0]?.[0] as {
+        to: string;
+        subject: string;
+        html: string;
+      };
+      expect(mail).toMatchObject({ to: 'old@example.com', subject: expectedSubject });
+      expect(mail.html).toContain(expectedBodyText);
+      expect(mail.html).toContain(expectedNotMeText);
+    },
+  );
+
   it('A-1: without mail configured an account security notice is skipped, not thrown', async () => {
     vi.mocked(isMailConfigured).mockReturnValue(false);
     const handlerFailure = vi.spyOn(logger, 'error');
 
     await emitAndFlushOnCommit({
       type: AUTH_EVENT.ACCOUNT_SECURITY_NOTICE_REQUESTED,
-      payload: { email: 'owner@example.com', notice: 'password_changed', locale: 'en' },
+      payload: { email: 'owner@example.com', notice: 'sessions_revoked', locale: 'en' },
       timestamp: new Date(),
     });
 

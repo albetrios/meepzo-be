@@ -219,7 +219,11 @@ export const CHANNEL_ACCOUNT_BLOCKERS = [
 /** One value of {@link CHANNEL_ACCOUNT_BLOCKERS}. */
 export type ChannelAccountBlocker = (typeof CHANNEL_ACCOUNT_BLOCKERS)[number];
 
-/** The fix of each blocker (feat-meta-connect-flow AC2); a stop that ends by itself is `none`. */
+/**
+ * The fix of each blocker (feat-meta-connect-flow AC2); a stop that ends by itself is `none` —
+ * `plan_limit` and `plan_downgrade` too: nothing writes them any more and the release after the
+ * deploy ends a stored one, so upgrading no longer lifts it (change-flowdm-no-limits CA6).
+ */
 export const CHANNEL_ACCOUNT_BLOCKER_FIXES: Readonly<
   Record<ChannelAccountBlocker, ChannelCapabilityFix>
 > = {
@@ -233,9 +237,9 @@ export const CHANNEL_ACCOUNT_BLOCKER_FIXES: Readonly<
   blocked: 'none',
   instagram_down: 'none',
   too_fast: 'none',
-  plan_limit: 'upgrade',
+  plan_limit: 'none',
   plan_ended: 'upgrade',
-  plan_downgrade: 'upgrade',
+  plan_downgrade: 'none',
   messages_webhook_missing: 'reconnect_with_page',
   paused: 'resume',
 };

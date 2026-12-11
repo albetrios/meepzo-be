@@ -17,10 +17,16 @@ import { seedRecentStepUpForTestUser } from '@/tests/helpers/test-step-up.helper
 import { generatePublicId } from '@/shared/utils/identity/public-id.util.js';
 import { getOperatorDatabase } from '@/tests/helpers/operator-database.js';
 import { auth_methods } from '@/domains/auth/sub-domains/auth-method/auth-method.schema.js';
+import { mfa_recovery_codes } from '@/domains/auth/sub-domains/auth-mfa/auth-mfa-recovery-code.schema.js';
+import { webauthn_credentials } from '@/domains/auth/sub-domains/auth-webauthn/webauthn-credential.schema.js';
+import { audit_outbox } from '@/domains/audit/audit-outbox.schema.js';
 import { mail_outbox } from '@/infrastructure/mail/mail-outbox.schema.js';
+import { redisConnection } from '@/infrastructure/cache/redis.client.js';
 import { PROVISIONAL_FACTOR_PERIOD_SECONDS } from '@/shared/constants/security.constants.js';
+import type { StepUpFactor } from '@/shared/utils/auth/recent-step-up.util.js';
 import { and, eq, isNull } from 'drizzle-orm';
 import type { FastifyInstance } from 'fastify';
+import { randomBytes, randomUUID } from 'node:crypto';
 
 /** Codes each TOTP secret has already spent in this file — the server refuses a replayed code. */
 const spentTotpCodesBySecret = new Map<string, Set<string>>();
@@ -512,6 +518,385 @@ describe('MFA Sub-Domain — Integration', () => {
         .where(eq(mail_outbox.subject, 'Your other sessions were signed out'));
       expect(notices.map((notice) => notice.to)).toContainEqual([user.email]);
     });
+  });
+
+  /**
+   * change-sign-in R5 — route 12, `POST /auth/me/mfa/recovery-codes` (routes-final § 4, MFC6,
+   * AC-16): a strong re-sign-in replaces the codes in place; without an authenticator app it is a
+   * 409; the answer is never replayed; the old codes stop working at sign-in.
+   */
+  describe('POST /api/v1/auth/me/mfa/recovery-codes', () => {
+    const recoveryCodesUrl = testApiPath('/auth/me/mfa/recovery-codes');
+
+    type ErrorEnvelope = { error: { code: string; reason?: string; detail?: string } };
+
+    /** A signed-in person (verified email) with a session and, optionally, a seeded window. */
+    async function signedInPerson(window?: StepUpFactor) {
+      const user = await createTestUser({ isEmailVerified: true });
+      const { token, sessionPublicId } = await generateTestTokenAndSession({
+        userId: user.public_id,
+      });
+      if (window) await seedRecentStepUpForTestUser(user.public_id, sessionPublicId, window);
+      return { user, token, sessionPublicId };
+    }
+
+    /** Enrolls an authenticator app over the API on a settled `mfa` window; returns its codes. */
+    async function personWithApp() {
+      const person = await signedInPerson('mfa');
+      const enroll = await injectAuthenticated(app, {
+        method: 'POST',
+        url: testApiPath('/auth/me/mfa/enroll'),
+        token: person.token,
+        payload: { method_type: 'MFA_TOTP' },
+      });
+      expect(enroll.statusCode, enroll.body).toBe(200);
+      const { secret } = (enroll.json() as { data: { secret: string } }).data;
+      const confirm = await injectAuthenticated(app, {
+        method: 'POST',
+        url: testApiPath('/auth/me/mfa/enroll/confirm'),
+        token: person.token,
+        payload: { code: await unspentTotpCode(secret) },
+      });
+      expect(confirm.statusCode, confirm.body).toBe(200);
+      const { recovery_codes: enrollmentCodes } = (
+        confirm.json() as { data: { recovery_codes: string[] } }
+      ).data;
+      return { ...person, secret, enrollmentCodes };
+    }
+
+    function replaceCodes(options: {
+      token: string;
+      payload?: unknown;
+      headers?: Record<string, string>;
+    }) {
+      return injectAuthenticated(app, {
+        method: 'POST',
+        url: recoveryCodesUrl,
+        token: options.token,
+        payload: options.payload ?? {},
+        ...(options.headers ? { headers: options.headers } : {}),
+      });
+    }
+
+    /** Signs in by email code and answers the 2FA challenge with `recoveryCode`. */
+    async function signInWithRecoveryCode(options: { email: string; recoveryCode: string }) {
+      const login = await signInWithEmailCode(app, { email: options.email });
+      expect(login.statusCode, login.body).toBe(200);
+      const { mfa_session_token: mfaSessionToken } = (
+        login.json() as { data: { mfa_session_token: string } }
+      ).data;
+      expect(mfaSessionToken).toBeTypeOf('string');
+      return injectUnauthenticated(app, {
+        method: 'POST',
+        url: testApiPath('/auth/mfa/login'),
+        payload: { mfa_session_token: mfaSessionToken, recovery_code: options.recoveryCode },
+      });
+    }
+
+    it('returns 401 without authentication', async () => {
+      const response = await injectUnauthenticated(app, {
+        method: 'POST',
+        url: recoveryCodesUrl,
+        payload: {},
+      });
+      expect(response.statusCode, response.body).toBe(401);
+    });
+
+    it('returns 403 without a re-sign-in on this session', async () => {
+      // The enrolling session holds a strong window; another session of the same person holds none.
+      const { user } = await personWithApp();
+      const otherToken = await generateTestToken({ userId: user.public_id });
+      const response = await replaceCodes({ token: otherToken });
+      expect(response.statusCode, response.body).toBe(403);
+      const { error } = response.json() as ErrorEnvelope;
+      expect(error.detail).toBeTypeOf('string');
+      expect(error.reason).toBeUndefined();
+    });
+
+    it.each(['provisional_mfa', 'provisional_passkey'] as const)(
+      'returns 403 on a weak %s window (K3)',
+      async (window) => {
+        const { user, sessionPublicId, token } = await personWithApp();
+        await seedRecentStepUpForTestUser(user.public_id, sessionPublicId, window);
+        const response = await replaceCodes({ token });
+        expect(response.statusCode, response.body).toBe(403);
+        expect((response.json() as ErrorEnvelope).error.reason).toBeUndefined();
+      },
+    );
+
+    it('returns 409 mfa_not_enabled without an authenticator app — a passkey alone does not count', async () => {
+      const { user, token } = await signedInPerson('email_code');
+      await getOperatorDatabase()
+        .insert(webauthn_credentials)
+        .values({
+          public_id: generatePublicId('webauthnCredential'),
+          user_id: user.id,
+          credential_id: randomBytes(32).toString('base64url'),
+          public_key: randomBytes(32).toString('base64url'),
+          transports: ['internal'],
+        });
+
+      const response = await replaceCodes({ token });
+      expect(response.statusCode, response.body).toBe(409);
+      expect((response.json() as ErrorEnvelope).error.reason).toBe('mfa_not_enabled');
+
+      // Nothing written: no recovery code, no audit row, no email.
+      const codes = await getOperatorDatabase()
+        .select({ id: mfa_recovery_codes.id })
+        .from(mfa_recovery_codes)
+        .where(eq(mfa_recovery_codes.user_id, user.id));
+      expect(codes).toHaveLength(0);
+      const audits = await getOperatorDatabase()
+        .select({ id: audit_outbox.id })
+        .from(audit_outbox)
+        .where(eq(audit_outbox.action, 'auth.mfa.recovery_codes_regenerate'));
+      expect(audits).toHaveLength(0);
+    });
+
+    it('returns 400 for any body field and for a missing body (the route schema wants {})', async () => {
+      const { token } = await personWithApp();
+      const response = await replaceCodes({ token, payload: { count: 5 } });
+      expect(response.statusCode, response.body).toBe(400);
+      const missingBody = await injectAuthenticated(app, {
+        method: 'POST',
+        url: recoveryCodesUrl,
+        token,
+      });
+      expect(missingBody.statusCode, missingBody.body).toBe(400);
+    });
+
+    it('replaces the codes: 10 new ones, no-store, the old ones fail at sign-in, the new ones pass, one email and one audit row', async () => {
+      const { user, token, enrollmentCodes } = await personWithApp();
+
+      const response = await replaceCodes({ token });
+      expect(response.statusCode, response.body).toBe(200);
+      expect(String(response.headers['cache-control'])).toContain('no-store');
+      const { recovery_codes: newCodes } = (
+        response.json() as { data: { recovery_codes: string[] } }
+      ).data;
+      expect(newCodes).toHaveLength(10);
+      expect(new Set(newCodes).size).toBe(10);
+      for (const code of newCodes) expect(code).toMatch(/^[A-Z2-9]{12}$/);
+      expect(newCodes.some((code) => enrollmentCodes.includes(code))).toBe(false);
+
+      // Exactly 10 live codes remain; the enrollment's are marked used, not deleted.
+      const liveCodes = await getOperatorDatabase()
+        .select({ id: mfa_recovery_codes.id })
+        .from(mfa_recovery_codes)
+        .where(and(eq(mfa_recovery_codes.user_id, user.id), isNull(mfa_recovery_codes.used_at)));
+      expect(liveCodes).toHaveLength(10);
+      const allCodes = await getOperatorDatabase()
+        .select({ id: mfa_recovery_codes.id })
+        .from(mfa_recovery_codes)
+        .where(eq(mfa_recovery_codes.user_id, user.id));
+      expect(allCodes).toHaveLength(20);
+
+      const notices = await getOperatorDatabase()
+        .select({ to: mail_outbox.to_addresses, html: mail_outbox.html })
+        .from(mail_outbox)
+        .where(eq(mail_outbox.subject, 'Your two-factor recovery codes were replaced'));
+      expect(notices).toHaveLength(1);
+      expect(notices[0]?.to).toEqual([user.email]);
+      // The email never carries a code.
+      for (const code of newCodes) expect(notices[0]?.html).not.toContain(code);
+
+      const audits = await getOperatorDatabase()
+        .select({
+          actor: audit_outbox.actor_user_public_id,
+          severity: audit_outbox.severity,
+          metadata: audit_outbox.metadata,
+        })
+        .from(audit_outbox)
+        .where(eq(audit_outbox.action, 'auth.mfa.recovery_codes_regenerate'));
+      expect(audits).toHaveLength(1);
+      expect(audits[0]).toMatchObject({ actor: user.public_id, severity: 'WARNING' });
+      expect(audits[0]?.metadata).toMatchObject({
+        mfa_method_id: expect.stringMatching(/^am_[a-z0-9]{21}$/),
+      });
+      for (const code of newCodes) expect(JSON.stringify(audits[0])).not.toContain(code);
+
+      // An old code stops working at sign-in; a new one passes.
+      const withOldCode = await signInWithRecoveryCode({
+        email: user.email,
+        recoveryCode: enrollmentCodes[0]!,
+      });
+      expect(withOldCode.statusCode, withOldCode.body).toBe(401);
+      const withNewCode = await signInWithRecoveryCode({
+        email: user.email,
+        recoveryCode: newCodes[0]!,
+      });
+      expect(withNewCode.statusCode, withNewCode.body).toBe(200);
+    });
+
+    it('never replays the answer: the same X-Idempotency-Key twice gives two different sets (MF4)', async () => {
+      const { user, token } = await personWithApp();
+      const idempotencyKey = `idem-${randomUUID()}`;
+
+      const first = await replaceCodes({
+        token,
+        headers: { 'x-idempotency-key': idempotencyKey },
+      });
+      expect(first.statusCode, first.body).toBe(200);
+      const second = await replaceCodes({
+        token,
+        headers: { 'x-idempotency-key': idempotencyKey },
+      });
+      expect(second.statusCode, second.body).toBe(200);
+      expect(second.headers['x-idempotency-replay']).toBeUndefined();
+
+      const firstCodes = (first.json() as { data: { recovery_codes: string[] } }).data
+        .recovery_codes;
+      const secondCodes = (second.json() as { data: { recovery_codes: string[] } }).data
+        .recovery_codes;
+      expect(secondCodes.some((code) => firstCodes.includes(code))).toBe(false);
+
+      // The first set stopped working when the second was made.
+      const withFirstSet = await signInWithRecoveryCode({
+        email: user.email,
+        recoveryCode: firstCodes[0]!,
+      });
+      expect(withFirstSet.statusCode, withFirstSet.body).toBe(401);
+    });
+
+    it('a person whose only app is still provisional passes the strong gate with an email code', async () => {
+      // §4.10: no settled 2FA, so the email-code window is strong (AT15).
+      const { user, token, sessionPublicId } = await signedInPerson('email_code');
+      const enroll = await injectAuthenticated(app, {
+        method: 'POST',
+        url: testApiPath('/auth/me/mfa/enroll'),
+        token,
+        payload: { method_type: 'MFA_TOTP' },
+      });
+      const { secret } = (enroll.json() as { data: { secret: string } }).data;
+      const confirm = await injectAuthenticated(app, {
+        method: 'POST',
+        url: testApiPath('/auth/me/mfa/enroll/confirm'),
+        token,
+        payload: { code: await unspentTotpCode(secret) },
+      });
+      expect(confirm.statusCode, confirm.body).toBe(200);
+      await seedRecentStepUpForTestUser(user.public_id, sessionPublicId, 'email_code');
+
+      const response = await replaceCodes({ token });
+      expect(response.statusCode, response.body).toBe(200);
+    });
+  });
+
+  /**
+   * D-F1 (K2, AC-20 — the authenticator-app half): an app added during a weak re-sign-in is not
+   * settled for 72 hours, and always on the session that added it. Before R5 only an email-code
+   * window marked it, so a 72-hour provisional factor could turn into a settled one in minutes.
+   */
+  describe('D-F1: an app enrolled under a not-settled window is provisional (AC-20)', () => {
+    /** Inits and confirms an authenticator app on `token`'s session; returns its secret. */
+    async function enrollApp(token: string): Promise<string> {
+      const enroll = await injectAuthenticated(app, {
+        method: 'POST',
+        url: testApiPath('/auth/me/mfa/enroll'),
+        token,
+        payload: { method_type: 'MFA_TOTP' },
+      });
+      expect(enroll.statusCode, enroll.body).toBe(200);
+      const { secret } = (enroll.json() as { data: { secret: string } }).data;
+      const confirm = await injectAuthenticated(app, {
+        method: 'POST',
+        url: testApiPath('/auth/me/mfa/enroll/confirm'),
+        token,
+        payload: { code: await unspentTotpCode(secret) },
+      });
+      expect(confirm.statusCode, confirm.body).toBe(200);
+      return secret;
+    }
+
+    /** The live app's two "not settled" marks. */
+    async function liveAppMarks(userId: number) {
+      const [row] = await getOperatorDatabase()
+        .select({
+          provisionalUntil: auth_methods.provisional_until,
+          enrolledOn: auth_methods.enrolled_on_session_public_id,
+        })
+        .from(auth_methods)
+        .where(
+          and(
+            eq(auth_methods.user_id, userId),
+            eq(auth_methods.method_type, 'MFA_TOTP'),
+            isNull(auth_methods.revoked_at),
+          ),
+        );
+      return row;
+    }
+
+    async function verifyTotp(options: { token: string; code: string }) {
+      const verify = await injectAuthenticated(app, {
+        method: 'POST',
+        url: testApiPath('/auth/me/mfa/verify'),
+        token: options.token,
+        payload: { code: options.code },
+      });
+      expect(verify.statusCode, verify.body).toBe(200);
+    }
+
+    it('regression: app A under email_code → re-sign-in with A (provisional_mfa) → app B is provisional', async () => {
+      const user = await createTestUser({ isEmailVerified: true });
+      const adding = await generateTestTokenAndSession({ userId: user.public_id });
+      await seedRecentStepUpForTestUser(user.public_id, adding.sessionPublicId, 'email_code');
+
+      const secretA = await enrollApp(adding.token);
+      await verifyTotp({ token: adding.token, code: await unspentTotpCode(secretA) });
+      expect(await redisConnection.get(`step-up:${user.public_id}:${adding.sessionPublicId}`)).toBe(
+        'provisional_mfa',
+      );
+
+      // App B, added under the weak provisional_mfa window, replaces A — and is not settled.
+      const secretB = await enrollApp(adding.token);
+      const marks = await liveAppMarks(user.id);
+      expect(marks?.enrolledOn).toBe(adding.sessionPublicId);
+      const provisionalForMilliseconds = (marks?.provisionalUntil?.getTime() ?? 0) - Date.now();
+      expect(provisionalForMilliseconds).toBeGreaterThan(
+        (PROVISIONAL_FACTOR_PERIOD_SECONDS - 60) * 1000,
+      );
+
+      // On another session B's code opens only a weak window, which cannot sign out everywhere.
+      const other = await generateTestTokenAndSession({ userId: user.public_id });
+      await verifyTotp({ token: other.token, code: await unspentTotpCode(secretB) });
+      expect(await redisConnection.get(`step-up:${user.public_id}:${other.sessionPublicId}`)).toBe(
+        'provisional_mfa',
+      );
+      const signOutEverywhereElse = await injectAuthenticated(app, {
+        method: 'DELETE',
+        url: testApiPath('/auth/me/sessions'),
+        token: other.token,
+      });
+      expect(signOutEverywhereElse.statusCode, signOutEverywhereElse.body).toBe(403);
+    });
+
+    it.each(['provisional_mfa', 'provisional_passkey'] as const)(
+      'an app enrolled under a %s window carries both marks',
+      async (window) => {
+        const user = await createTestUser({ isEmailVerified: true });
+        const { token, sessionPublicId } = await generateTestTokenAndSession({
+          userId: user.public_id,
+        });
+        await seedRecentStepUpForTestUser(user.public_id, sessionPublicId, window);
+        await enrollApp(token);
+        const marks = await liveAppMarks(user.id);
+        expect(marks?.enrolledOn).toBe(sessionPublicId);
+        expect(marks?.provisionalUntil).toBeInstanceOf(Date);
+      },
+    );
+
+    it.each(['mfa', 'passkey'] as const)(
+      'an app enrolled under a settled %s window is settled at once',
+      async (window) => {
+        const user = await createTestUser({ isEmailVerified: true });
+        const { token, sessionPublicId } = await generateTestTokenAndSession({
+          userId: user.public_id,
+        });
+        await seedRecentStepUpForTestUser(user.public_id, sessionPublicId, window);
+        await enrollApp(token);
+        expect(await liveAppMarks(user.id)).toEqual({ provisionalUntil: null, enrolledOn: null });
+      },
+    );
   });
 
   describe('pre-hijacking guard: unverified email cannot seed a login factor', () => {

@@ -7,7 +7,7 @@ import {
 import { generatePublicId } from '@/shared/utils/identity/public-id.util.js';
 import { trial_accounts } from './trial-account.schema.js';
 
-/** What one trial start or one pick during a trial writes (routes-final § 8.B BL7). */
+/** What one pick during a trial writes (routes-final § 8.B BL7). */
 export interface TrialAccountInsertValues {
   organizationId: number;
   planId: number;
@@ -27,8 +27,9 @@ export interface TrialAccountInsertValues {
  *   organization leaves the caller's transaction usable and the caller sees fewer rows written.
  * - **Failure modes:** a query failure propagates.
  * - **Side effects:** inserts `billing.trial_accounts` rows; never updates or deletes them.
- * - **Notes:** the insert runs in the caller's unit of work (the organization context of route 102's
- *   create commit, or the pick's commit), so its RLS `WITH CHECK` holds the row to that organization.
+ * - **Notes:** the insert runs in the caller's unit of work (the organization context of the pick's
+ *   commit), so its RLS `WITH CHECK` holds the row to that organization. Route 102 no longer writes
+ *   here: no new trial starts (change-flowdm-no-limits SB5, D6).
  */
 export class TrialAccountRepository {
   constructor(private readonly databaseHandle?: RequestScopedPostgresDatabase) {}

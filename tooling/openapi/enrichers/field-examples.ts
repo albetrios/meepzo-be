@@ -35,11 +35,6 @@ export function generateFieldExample(fieldName: string, schema: Record<string, u
     return faker.internet.email({ firstName: 'john', lastName: 'doe' });
   }
 
-  // ── Password fields ──
-  if (lowerField.includes('password')) {
-    return 'P@ssw0rd!2026secure';
-  }
-
   // ── Name fields ──
   if (lowerField === 'first_name') return faker.person.firstName();
   if (lowerField === 'last_name') return faker.person.lastName();

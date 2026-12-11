@@ -66,4 +66,10 @@ describe('the capability read fixes (feat-meta-connect-flow AC2, AC3)', () => {
       expect(blockers.has(reason)).toBe(true);
     }
   });
+
+  it('gives plan_limit and plan_downgrade the fix none — a stop that ends by itself; plan_ended keeps upgrade (change-flowdm-no-limits CA6)', () => {
+    expect(CHANNEL_ACCOUNT_BLOCKER_FIXES.plan_limit).toBe('none');
+    expect(CHANNEL_ACCOUNT_BLOCKER_FIXES.plan_downgrade).toBe('none');
+    expect(CHANNEL_ACCOUNT_BLOCKER_FIXES.plan_ended).toBe('upgrade');
+  });
 });

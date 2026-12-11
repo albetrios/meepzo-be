@@ -579,7 +579,7 @@ describe('MembershipInvitationService — the invitee flows (launch D84) and the
       expect(result).toBe(revoked);
     });
 
-    it('lets an expired invitation be declined too (it frees the seat at once)', async () => {
+    it('lets an expired invitation be declined too (its membership ends at once)', async () => {
       vi.mocked(invitationRepository.findByPublicId).mockResolvedValueOnce(
         makeInvitationRow({ expires_at: pastDate }) as never,
       );

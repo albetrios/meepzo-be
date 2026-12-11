@@ -37,8 +37,8 @@ vi.mock('@/domains/billing/sub-domains/subscription/stripe-payment-provider.js',
 const SUBSCRIPTION_PERMISSIONS = ['subscription:read', 'subscription:manage'];
 
 /**
- * Subscription changes decide what an organization pays for and how many seats it has, yet none of
- * them reached the audit log although `docs/reference/security/audit-logs.md` listed them. Each
+ * Subscription changes decide what an organization pays for and what it may do, yet none of them
+ * reached the audit log although `docs/reference/security/audit-logs.md` listed them. Each
  * case drives the real route, reads the staged outbox row, then runs the real drain.
  */
 describe('billing audit trail — subscription changes reach the audit log', () => {
@@ -137,6 +137,30 @@ describe('billing audit trail — subscription changes reach the audit log', () 
     ]);
   });
 
+  it('a create that still sends is_trial is recorded as a plain start, never a trial start (change-flowdm-no-limits SB8, D20)', async () => {
+    const { user, organization, token } = await createBillingContext();
+    const plan = await createTestPlan({ stripePriceMonthlyId: 'price_test_fake' });
+
+    const response = await post({
+      token,
+      path: '/billing/subscriptions',
+      payload: { plan_id: plan.public_id, billing_cycle: 'monthly', is_trial: true },
+    });
+    expect(response.statusCode, response.body).toBe(200);
+    const subscriptionId = (response.json() as { data: { id: string } }).data.id;
+
+    expect(await stagedRows('billing.subscription.create')).toEqual([
+      expect.objectContaining({
+        actor_user_public_id: user.public_id,
+        organization_public_id: organization.public_id,
+        metadata: { subscription_public_id: subscriptionId, plan_public_id: plan.public_id },
+      }),
+    ]);
+    expect(await stagedRows('billing.subscription.trial_start')).toEqual([]);
+    await expectEveryStagedRowToDrain();
+    expect(await persistedRows('billing.subscription.trial_start')).toEqual([]);
+  });
+
   it('records a plan change, a cancellation and a resumption', async () => {
     const { user, organization, token } = await createBillingContext();
     const plan = await createTestPlan({ stripePriceMonthlyId: 'price_test_fake' });
@@ -147,8 +171,9 @@ describe('billing audit trail — subscription changes reach the audit log', () 
       status: 'ACTIVE',
       providerSubscriptionId: null,
     });
+    // A Stripe price names one price row (unique), so the second plan carries its own.
     const newPlan = await createTestPlan({
-      stripePriceMonthlyId: 'price_test_fake',
+      stripePriceMonthlyId: 'price_test_fake_bigger',
       name: 'Bigger Plan',
     });
     const path = `/billing/subscriptions/${subscription.public_id}`;
@@ -172,9 +197,10 @@ describe('billing audit trail — subscription changes reach the audit log', () 
           metadata: {
             subscription_public_id: subscription.public_id,
             plan_public_id: newPlan.public_id,
-            // feat-instagram-dm-sending BL10: a plan change says whether it waits for the period end.
+            // feat-instagram-dm-sending BL10: a plan change says whether it waits for the period end
+            // (no kept-account count since change-flowdm-no-limits SB1).
             ...(action === 'billing.subscription.change_plan'
-              ? { is_scheduled: false, scheduled_change_at: null, kept_channel_account_count: 0 }
+              ? { is_scheduled: false, scheduled_change_at: null }
               : {}),
           },
         }),
@@ -194,7 +220,7 @@ describe('billing audit trail — subscription changes reach the audit log', () 
             subscription_public_id: subscription.public_id,
             plan_public_id: newPlan.public_id,
             ...(action === 'billing.subscription.change_plan'
-              ? { is_scheduled: false, scheduled_change_at: null, kept_channel_account_count: 0 }
+              ? { is_scheduled: false, scheduled_change_at: null }
               : {}),
           },
         }),

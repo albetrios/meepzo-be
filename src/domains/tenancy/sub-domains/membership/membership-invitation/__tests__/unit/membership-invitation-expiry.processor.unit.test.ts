@@ -22,7 +22,7 @@ vi.mock('@/infrastructure/database/contexts/database-context.js', async (importO
 vi.mock(
   '@/domains/tenancy/sub-domains/membership/membership-invitation/membership-invitation.repository.js',
   () => ({
-    findInvitedMembershipsDueForSeatRelease: vi.fn(async () => dueRows.value),
+    findInvitedMembershipsDueForRelease: vi.fn(async () => dueRows.value),
   }),
 );
 

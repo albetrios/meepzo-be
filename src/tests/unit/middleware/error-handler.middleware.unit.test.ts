@@ -65,33 +65,24 @@ async function createErrorHandlerApp() {
         grace_ends_at: '2026-11-01T00:00:00.000Z',
         upgrade_required: true,
         feature: 'broadcasts',
-        limit: 3,
-        used: 2,
       });
   });
   application.get('/plan-refusal-with-wrong-kinds', async () => {
-    const error = new AppError('CONFLICT', 409, 'errors:planAccountLimit', undefined, 'Limit');
+    const error = new AppError('FORBIDDEN', 403, 'errors:planLacksFeature', undefined, 'Plan');
     // A value of the wrong kind (only reachable around the type) is dropped, never sent.
     error.fields = {
-      limit: 2.5,
-      used: Number.NaN,
+      tries_left: 2.5,
+      retry_after_seconds: Number.NaN,
       feature: '',
       grace_ends_at: 'not a date',
       upgrade_required: 'yes',
-      resets_on: '2026-12-01T00:00:00.000Z',
+      // Retired names are unknown now (change-flowdm-no-limits EN6: the month refusal's `resets_on`
+      // and the seat refusal's `limit` / `used`; CC2: the account refusal's `plan_room`).
+      resets_on: '2026-12-01',
+      limit: 3,
+      used: 3,
+      plan_room: { accounts_max: 3, accounts_used: 3, accounts_free: 0 },
       unknown_field: 1,
-    } as unknown as NonNullable<AppError['fields']>;
-    throw error;
-  });
-  application.get('/month-refusal-with-fields', async () => {
-    throw new AppError('CONFLICT', 409, 'errors:messageMonthLimitReached', undefined, 'Month')
-      .withReason('message_month_limit_reached')
-      .withFields({ limit: 1000, used: 1000, resets_on: '2026-12-01' });
-  });
-  application.get('/plan-room-with-extra-key', async () => {
-    const error = new AppError('CONFLICT', 409, 'errors:planAccountLimit', undefined, 'Limit');
-    error.fields = {
-      plan_room: { accounts_max: 3, accounts_used: 3, accounts_free: 0, internal_id: 42 },
     } as unknown as NonNullable<AppError['fields']>;
     throw error;
   });
@@ -218,20 +209,6 @@ describe('error-handler.middleware', () => {
       grace_ends_at: '2026-11-01T00:00:00.000Z',
       upgrade_required: true,
       feature: 'broadcasts',
-      limit: 3,
-      used: 2,
-    });
-  });
-
-  it('change-plan-gates P6: serializes the month refusal numbers, resets_on a calendar date', async () => {
-    application = await createErrorHandlerApp();
-    const response = await application.inject({ method: 'GET', url: '/month-refusal-with-fields' });
-    expect(response.statusCode).toBe(409);
-    expect(response.json().error).toMatchObject({
-      reason: 'message_month_limit_reached',
-      limit: 1000,
-      used: 1000,
-      resets_on: '2026-12-01',
     });
   });
 
@@ -243,26 +220,19 @@ describe('error-handler.middleware', () => {
     });
     const error = response.json().error;
     for (const name of [
-      'limit',
-      'used',
+      'tries_left',
+      'retry_after_seconds',
       'feature',
       'grace_ends_at',
       'upgrade_required',
-      'resets_on',
     ]) {
       expect(error[name]).toBeUndefined();
     }
+    expect(error.resets_on).toBeUndefined();
+    expect(error.limit).toBeUndefined();
+    expect(error.used).toBeUndefined();
+    expect(error.plan_room).toBeUndefined();
     expect(error.unknown_field).toBeUndefined();
-  });
-
-  it('sends a plan room with its three keys only (feat-meta-connect-flow CN6)', async () => {
-    application = await createErrorHandlerApp();
-    const response = await application.inject({ method: 'GET', url: '/plan-room-with-extra-key' });
-    expect(response.json().error.plan_room).toEqual({
-      accounts_max: 3,
-      accounts_used: 3,
-      accounts_free: 0,
-    });
   });
 
   it('AT3: never serializes the extra fields on a masked 5xx', async () => {

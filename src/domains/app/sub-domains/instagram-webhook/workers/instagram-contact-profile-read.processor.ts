@@ -74,6 +74,9 @@ function toContactProfile(profile: InstagramUserProfile): ContactProfileInput {
     ...(profile.isUserFollowingBusiness === null
       ? {}
       : { isFollowingAccount: profile.isUserFollowingBusiness }),
+    ...(profile.isBusinessFollowingUser === null
+      ? {}
+      : { isFollowedByAccount: profile.isBusinessFollowingUser }),
   };
 }
 

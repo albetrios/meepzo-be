@@ -1,7 +1,11 @@
 import { randomUUID } from 'node:crypto';
 import type { FastifyInstance } from 'fastify';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
-import { seedAllPermissions } from '@/domains/tenancy/__tests__/factories/permission.factory.js';
+import {
+  createMembership,
+  createRoleWithPermissions,
+  seedAllPermissions,
+} from '@/domains/tenancy/__tests__/factories/permission.factory.js';
 import { APP_PERMISSIONS } from '@/domains/app/app.permissions.js';
 import {
   CREATOR_PLAN_FEATURES,
@@ -9,6 +13,8 @@ import {
 } from '@/domains/billing/sub-domains/plan/seed/plan.reference.seed.js';
 import { createTestSubscription } from '@/domains/billing/__tests__/factories/subscription.factory.js';
 import { createTestPlan } from '@/tests/factories/plan.factory.js';
+import { createTestUser } from '@/tests/factories/user.factory.js';
+import { generateTestToken } from '@/tests/helpers/test-auth.js';
 import { organization_entitlement_overrides } from '@/domains/billing/sub-domains/entitlement/entitlement-override.schema.js';
 import { getOperatorDatabase, operatorQuery } from '@/tests/helpers/operator-database.js';
 import { generatePublicId } from '@/shared/utils/identity/public-id.util.js';
@@ -438,6 +444,81 @@ describe('Segment routes (list, save, open, change, delete, count)', () => {
       }
     });
 
+    it('lets an Editor save, change and delete a segment through contact:update (BS1, AU-D14)', async () => {
+      const saved = await create({ token: team.editorToken });
+      expect(saved.statusCode).toBe(200);
+      const segment = (saved.json() as { data: SegmentAnswer }).data;
+      const changed = await injectAuthenticated(app, {
+        method: 'PATCH',
+        url: segmentPath(segment.id),
+        token: team.editorToken,
+        payload: { name: 'Renamed' },
+      });
+      expect(changed.statusCode).toBe(200);
+      const deleted = await injectAuthenticated(app, {
+        method: 'DELETE',
+        url: segmentPath(segment.id),
+        token: team.editorToken,
+      });
+      expect(deleted.statusCode).toBe(204);
+    });
+
+    it('refuses all six routes to a member holding only the automation codes (BS1, AU-D14)', async () => {
+      const segment = await createSegment();
+      const member = await createTestUser();
+      const role = await createRoleWithPermissions({
+        organizationId: team.organization.id,
+        permissionCodes: [
+          APP_PERMISSIONS.AUTOMATION_READ,
+          APP_PERMISSIONS.AUTOMATION_CREATE,
+          APP_PERMISSIONS.AUTOMATION_UPDATE,
+          APP_PERMISSIONS.AUTOMATION_DELETE,
+        ],
+      });
+      await createMembership({
+        userId: member.id,
+        organizationId: team.organization.id,
+        roleId: role.id,
+      });
+      const automationOnlyToken = await generateTestToken({
+        userId: member.public_id,
+        organizationPublicId: team.organization.public_id,
+      });
+      const refusals = [
+        await injectAuthenticated(app, {
+          method: 'GET',
+          url: `${SEGMENTS_PATH}?channel_account_id=${account.public_id}`,
+          token: automationOnlyToken,
+        }),
+        await injectAuthenticated(app, {
+          method: 'GET',
+          url: segmentPath(segment.id),
+          token: automationOnlyToken,
+        }),
+        await create({ token: automationOnlyToken }),
+        await injectAuthenticated(app, {
+          method: 'PATCH',
+          url: segmentPath(segment.id),
+          token: automationOnlyToken,
+          payload: { name: 'No' },
+        }),
+        await injectAuthenticated(app, {
+          method: 'DELETE',
+          url: segmentPath(segment.id),
+          token: automationOnlyToken,
+        }),
+        await post({
+          url: AUDIENCE_COUNT_PATH,
+          token: automationOnlyToken,
+          payload: { channel_account_id: account.public_id, segment_id: segment.id },
+        }),
+      ];
+      for (const refused of refusals) {
+        expect(refused.statusCode).toBe(403);
+        expect(errorOf(refused).reason).toBe('missing_permission');
+      }
+    });
+
     it("answers 404 segment_not_found for another organization's segment and leaves it unchanged (K1)", async () => {
       const otherTeam = await createInstagramTeam();
       const otherAccount = await insertInstagramAccount({
@@ -583,7 +664,7 @@ describe('Segment routes (list, save, open, change, delete, count)', () => {
 
   it('is team-only: a personal organization reads 404 team_organization_required and writes 422', async () => {
     const personal = await createPersonalOrganizationWithInstagramCodes({
-      permissionCodes: [APP_PERMISSIONS.AUTOMATION_READ, APP_PERMISSIONS.AUTOMATION_CREATE],
+      permissionCodes: [APP_PERMISSIONS.CONTACT_READ, APP_PERMISSIONS.CONTACT_UPDATE],
     });
     const read = await injectAuthenticated(app, {
       method: 'GET',

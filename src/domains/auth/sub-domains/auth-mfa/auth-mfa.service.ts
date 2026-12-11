@@ -5,7 +5,12 @@ import {
   decryptFieldSecret,
   encryptFieldSecret,
 } from '@/shared/utils/security/field-secret-encryption.util.js';
-import { ForbiddenError, RateLimitedError, UnauthorizedError } from '@/shared/errors/index.js';
+import {
+  ConflictError,
+  ForbiddenError,
+  RateLimitedError,
+  UnauthorizedError,
+} from '@/shared/errors/index.js';
 import {
   assertEmailVerifiedForCredentialEnrollment,
   assertUserAccountActive,
@@ -50,9 +55,10 @@ import {
 } from './auth-mfa-recovery-code.repository.js';
 import { generateMfaRecoveryCodes } from './auth-mfa-recovery-code.util.js';
 import { sessionExpiresAtFromNow } from '@/domains/auth/sub-domains/auth-session/session-lifetime.js';
-import { findRecentStepUpFactor } from '@/shared/utils/auth/recent-step-up.util.js';
-import { PROVISIONAL_FACTOR_PERIOD_SECONDS } from '@/shared/constants/security.constants.js';
-import { MILLISECONDS_PER_SECOND } from '@/shared/constants/ttl.constants.js';
+import {
+  isProvisionalFactor,
+  provisionalFieldsForEnrollment,
+} from '@/domains/auth/shared/provisional-factor.util.js';
 import {
   PRINCIPAL_SCOPE,
   withAppDatabaseContext,
@@ -77,6 +83,20 @@ export const MFA_SIGN_IN_FAILURE_REASON = {
   MFA_SESSION_INVALID: 'mfa_session_invalid',
 } as const;
 
+/**
+ * The stable `error.reason` of the recovery-codes replacement (`POST /auth/me/mfa/recovery-codes`,
+ * change-sign-in route 12, MF2).
+ *
+ * @remarks
+ * - **Notes:** `mfa_not_enabled` is a `409` (detail `errors:mfaNotEnabled`) when the person has no
+ *   live authenticator app — a passkey alone does not count (D-C5). The sign-in and re-sign-in
+ *   verify keep their reasonless `401 errors:mfaNotEnabled`. Listed in
+ *   `docs/reference/api/response-codes.md`.
+ */
+export const MFA_RECOVERY_CODES_FAILURE_REASON = {
+  MFA_NOT_ENABLED: 'mfa_not_enabled',
+} as const;
+
 /** `401 mfa_code_wrong` with the tries the sign-in counter has left after `attempts` (AT16). */
 function mfaCodeWrongError(attempts: number): UnauthorizedError {
   return new UnauthorizedError('errors:mfaCodeWrong')
@@ -97,25 +117,6 @@ const MFA_VERIFICATION_FAILURE_KEY_PREFIX = 'mfa:verify:fail:';
  * every step-up (and the other way round).
  */
 type MfaVerificationFlow = 'login' | 'step_up';
-
-/**
- * Whether a second factor is still provisional for a step-up on `sessionPublicId` (A-1): it was
- * enrolled under an email-code window and its `provisional_until` has not passed, or this is the
- * session that enrolled it.
- */
-function isProvisionalFactor({
-  factor,
-  sessionPublicId,
-  now = new Date(),
-}: {
-  factor: { provisional_until: Date | null; enrolled_on_session_public_id: string | null };
-  sessionPublicId: string | undefined;
-  now?: Date;
-}): boolean {
-  if (factor.provisional_until === null) return false;
-  if (factor.provisional_until > now) return true;
-  return sessionPublicId === undefined || factor.enrolled_on_session_public_id === sessionPublicId;
-}
 
 function mfaVerificationFailureKey(options: {
   userPublicId: string;
@@ -182,7 +183,9 @@ export class MfaService {
 
   /**
    * Whether the person holds a **settled** 2FA factor on `sessionPublicId` (AT15): a live `MFA_TOTP`
-   * method that is not provisional (A-1). An email-code step-up is strong only when this is false.
+   * method that is not provisional (A-1, the shared `isProvisionalFactor`). An email-code step-up is
+   * strong only when this is false. Authenticator apps only (D-C5, MF7): a passkey is not 2FA, so a
+   * person with only passkeys keeps the email-code re-sign-in.
    */
   async hasSettledSecondFactor(options: {
     owner: TrustedDeviceOwner;
@@ -484,9 +487,10 @@ export class MfaService {
   /**
    * Verify TOTP code for the current user. Requires authenticated request (user public_id).
    *
-   * @remarks A-1 — `factor` is the step-up factor the verification earns on `sessionPublicId`:
+   * @remarks A-1, K2 — `factor` is the step-up factor the verification earns on `sessionPublicId`:
    * `mfa`, or the weak `provisional_mfa` while the TOTP factor is provisional (enrolled under an
-   * email-code window: until its `provisional_until`, and always on the session that enrolled it).
+   * email-code or not-settled window: until its `provisional_until`, and always on the session that
+   * enrolled it — the shared `isProvisionalFactor`).
    */
   async verify({
     userPublicId,
@@ -598,7 +602,9 @@ export class MfaService {
    * and on success persists the auth_methods row, generates {@link MFA_RECOVERY_CODE_COUNT}
    * recovery codes, hashes them via SHA-256 and bulk-inserts the hashes, then flips
    * `is_mfa_enabled`. Returns the plaintext recovery codes EXACTLY ONCE — the server
-   * never holds them again.
+   * never holds them again. The new app is provisional (not settled for
+   * `PROVISIONAL_FACTOR_PERIOD_SECONDS`, and always on this session) when this session's step-up
+   * window is `email_code`, `provisional_mfa` or `provisional_passkey`, or unreadable (D-F1, K2).
    *
    * Failure modes:
    * - Stage key expired or missing → `errors:mfaEnrollExpired` (user must restart INIT)
@@ -619,9 +625,13 @@ export class MfaService {
     const parsed = validateMfaEnrollConfirm(body);
     const user = await this.userService.requireUserRecordByPublicId(userPublicId);
     if (!user) throw new UnauthorizedError(ERROR_KEY_MFA_USER_NOT_FOUND);
-    // A-1: an enrollment authorized by an email-code step-up window (all that brief mailbox access
-    // opens on a passwordless account) yields a provisional factor.
-    const provisionalFields = await this.provisionalFieldsForEnrollment({
+    // A-1, D-F1 (K2): an enrollment authorized by an email-code or a not-settled window
+    // (`provisional_mfa`, `provisional_passkey`) — or by no readable window (fail closed) — yields a
+    // provisional factor; only an `mfa` or `passkey` window settles it at once. The shared helper is
+    // the one the passkey registration uses; it refuses a token without a session (403), which the
+    // route's step-up gate has already refused.
+    const provisionalFields = await provisionalFieldsForEnrollment({
+      redis: this.redis,
       userPublicId: user.public_id,
       sessionPublicId,
     });
@@ -648,10 +658,7 @@ export class MfaService {
     // immediate step-up verify within the replay window.
     await this.rejectReplayedTotpCode({ userPublicId: user.public_id, totpCode: parsed.code });
 
-    const plaintextRecoveryCodes = generateMfaRecoveryCodes(MFA_RECOVERY_CODE_COUNT);
-    const recoveryCodeHashes = plaintextRecoveryCodes.map(hashMfaRecoveryCode);
-
-    const record = await withAppDatabaseContext({
+    const { record, recoveryCodes } = await withAppDatabaseContext({
       scope: PRINCIPAL_SCOPE.VERIFIED({ userPublicId: user.public_id }),
       callback: async () => {
         // Serialize against every other credential mutation for this user (deleteMfa takes the same
@@ -677,7 +684,6 @@ export class MfaService {
             });
           }
         }
-        await invalidateAllUnusedRecoveryCodesForUser(user.id);
 
         const created = await this.authMethodService.createAuthMethodRecord({
           user_id: user.id,
@@ -687,7 +693,9 @@ export class MfaService {
           created_by_user_id: user.id,
           ...provisionalFields,
         });
-        await insertMfaRecoveryCodes(user.id, recoveryCodeHashes);
+        // The old unused codes stop working and 10 new ones are written — the same step the
+        // recovery-codes replacement runs (change-sign-in MFC1).
+        const replacedRecoveryCodes = await this.replaceRecoveryCodes(user.id);
         // sec-re-06: flip is_mfa_enabled INSIDE the same withAppDatabaseContext (user scope)
         // callback so it is part of the same transaction as the auth_methods insert
         // and recovery-codes insert. Previously it ran AFTER commit on a separate
@@ -698,39 +706,70 @@ export class MfaService {
         // (the outer callback is still inside the same transaction), so no separate
         // transaction is opened — all three writes still commit atomically.
         await this.userService.updateMfaEnabled({ public_id: user.public_id, enabled: true });
-        return created;
+        return { record: created, recoveryCodes: replacedRecoveryCodes };
       },
     });
 
     return {
-      recovery_codes: plaintextRecoveryCodes,
+      recovery_codes: recoveryCodes,
       method_public_id: record.public_id,
     };
   }
 
   /**
-   * The provisional-factor columns for a factor enrolled now on `sessionPublicId` (A-1): set when the
-   * session's step-up window was opened by an email code, empty otherwise.
+   * Replaces the person's 2FA recovery codes in place (change-sign-in route 12, MF1, MF3).
+   *
+   * @remarks
+   * - **Algorithm:** one `withAppDatabaseContext(PRINCIPAL_SCOPE.VERIFIED)` unit of work — the
+   *   credential-mutation lock (serializes with enroll confirm and delete), the live `MFA_TOTP`
+   *   method read under it, then {@link replaceRecoveryCodes}: every unused code is marked used and
+   *   {@link MFA_RECOVERY_CODE_COUNT} fresh codes are stored as SHA-256 hashes. The plaintext codes
+   *   leave only in the return value, once.
+   * - **Failure modes:** `UnauthorizedError('errors:mfaUserNotFound')` for an unknown person;
+   *   `ConflictError('errors:mfaNotEnabled')` with reason `mfa_not_enabled` when the person has no
+   *   live authenticator app (a passkey alone does not count, D-C5) — nothing is written.
+   * - **Side effects:** writes `auth.mfa_recovery_codes` (old unused rows get `used_at`, new rows
+   *   inserted). The app, `is_mfa_enabled`, the session's 2FA mark and trusted devices are
+   *   untouched. The audit row and the security email are the handler's, after the commit.
+   * - **Notes:** the strong re-sign-in is the route's preHandler. Never cached or replayed: a body
+   *   carrying `recovery_codes` is excluded from the idempotency cache and sent `no-store` (MF4).
    */
-  private async provisionalFieldsForEnrollment({
+  async regenerateRecoveryCodes({
     userPublicId,
-    sessionPublicId,
   }: {
     userPublicId: string;
-    sessionPublicId: string | undefined;
-  }): Promise<{ provisional_until?: Date; enrolled_on_session_public_id?: string }> {
-    const stepUpFactor = await findRecentStepUpFactor({
-      redis: this.redis,
-      userPublicId,
-      sessionPublicId,
+  }): Promise<{ recovery_codes: string[]; method_public_id: string }> {
+    const user = await this.userService.requireUserRecordByPublicId(userPublicId);
+    if (!user) throw new UnauthorizedError(ERROR_KEY_MFA_USER_NOT_FOUND);
+    return withAppDatabaseContext({
+      scope: PRINCIPAL_SCOPE.VERIFIED({ userPublicId: user.public_id }),
+      callback: async () => {
+        // The lock serializes with enroll confirm and delete: a concurrent one sees either the old
+        // set or the new one, never both.
+        await this.authMethodService.acquireCredentialMutationLock(user.id);
+        const totpMethod = await this.authMethodService.findTotpByUserId(user.id);
+        if (!totpMethod) {
+          throw new ConflictError('errors:mfaNotEnabled').withReason(
+            MFA_RECOVERY_CODES_FAILURE_REASON.MFA_NOT_ENABLED,
+          );
+        }
+        const recoveryCodes = await this.replaceRecoveryCodes(user.id);
+        return { recovery_codes: recoveryCodes, method_public_id: totpMethod.public_id };
+      },
     });
-    if (stepUpFactor !== 'email_code' || !sessionPublicId) return {};
-    return {
-      provisional_until: new Date(
-        Date.now() + PROVISIONAL_FACTOR_PERIOD_SECONDS * MILLISECONDS_PER_SECOND,
-      ),
-      enrolled_on_session_public_id: sessionPublicId,
-    };
+  }
+
+  /**
+   * Marks every unused recovery code of `userId` used, then stores {@link MFA_RECOVERY_CODE_COUNT}
+   * fresh ones as hashes; returns the plaintext codes. The one "replace the set" step of enroll
+   * confirm and {@link regenerateRecoveryCodes} — callers run it inside their user-scope unit of
+   * work, under the credential-mutation lock.
+   */
+  private async replaceRecoveryCodes(userId: number): Promise<string[]> {
+    const plaintextRecoveryCodes = generateMfaRecoveryCodes(MFA_RECOVERY_CODE_COUNT);
+    await invalidateAllUnusedRecoveryCodesForUser(userId);
+    await insertMfaRecoveryCodes(userId, plaintextRecoveryCodes.map(hashMfaRecoveryCode));
+    return plaintextRecoveryCodes;
   }
 
   /**

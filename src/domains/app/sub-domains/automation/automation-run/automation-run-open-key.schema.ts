@@ -70,8 +70,15 @@ export const automation_run_open_keys = appSchema
         table.automation_run_id,
         table.automation_run_started_at,
       ),
-      // The contact reference and her open runs (the lock order, the erase).
-      index('idx_automation_run_open_keys_contact').on(table.organization_id, table.contact_id),
+      // The contact reference and her open runs (the lock order, the erase), newest first: the
+      // contact list's `current_automation` reads one contact's newest open run straight off it,
+      // with no sort (feat-audience R2, migration 20261209100320).
+      index('idx_automation_run_open_keys_contact_started_run').on(
+        table.organization_id,
+        table.contact_id,
+        table.automation_run_started_at.desc(),
+        table.automation_run_id.desc(),
+      ),
       pgPolicy('automation_run_open_keys_tenant_isolation', {
         as: 'permissive',
         for: 'all',

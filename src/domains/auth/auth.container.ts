@@ -14,8 +14,8 @@ import { AuthSessionRepository } from './sub-domains/auth-session/auth-session.r
 import { AuthService } from './auth.service.js';
 import { AuthMethodService } from './sub-domains/auth-method/auth-method.service.js';
 import { EmailLoginService } from './sub-domains/auth-method/email-login.service.js';
-import { PasswordAuthService } from './sub-domains/auth-method/password-auth.service.js';
 import { EmailConfirmationService } from './sub-domains/auth-method/email-confirmation.service.js';
+import { EmailChangeService } from './sub-domains/auth-method/email-change.service.js';
 import { OAuthService } from './sub-domains/auth-method/oauth/oauth.service.js';
 import { MfaService } from './sub-domains/auth-mfa/auth-mfa.service.js';
 import { WebauthnService } from './sub-domains/auth-webauthn/webauthn.service.js';
@@ -31,21 +31,20 @@ export type AuthContainer = {
   authService: AuthService;
   authMethodService: AuthMethodService;
   emailLoginService: EmailLoginService;
-  /**
-   * PASSWORD-ROUTES-DISABLED: the four password routes' flows, built always but reached only when
-   * `PASSWORD_ROUTES_ENABLED` registers the routes (owner 2026-11-25, P251).
-   */
-  passwordAuthService: PasswordAuthService;
   /** Confirm your email (feat-instagram-dm-sending § 11.B): route 133 in the user routes, route 134 here. */
   emailConfirmationService: EmailConfirmationService;
+  /** Email change (change-sign-in § 5): routes 13–15 at `/auth/me/email-change`. */
+  emailChangeService: EmailChangeService;
   oauthService: OAuthService;
   mfaService: MfaService;
   webauthnService: WebauthnService;
   authSessionService: AuthSessionService;
+  /** The 30-day trusted devices: list and revoke one (change-sign-in TD1, routes 10–11). */
+  trustedDeviceService: TrustedDeviceService;
   authMeContextService: AuthMeContextService;
 };
 
-/** Builds the auth-domain {@link AuthContainer}: instantiates auth-method, email verification-code, password (PASSWORD-ROUTES-DISABLED), confirm-email, OAuth, MFA, WebAuthn, and session services with their repositories and Redis. */
+/** Builds the auth-domain {@link AuthContainer}: instantiates auth-method, email verification-code, confirm-email, email-change, OAuth, MFA, WebAuthn, session and trusted-device services with their repositories and Redis. */
 export function createAuthContainer({
   userService,
   organizationSettingsService,
@@ -73,7 +72,7 @@ export function createAuthContainer({
   const verificationTokenRepository = new VerificationTokenRepository();
   const authSessionRepository = new AuthSessionRepository();
 
-  const trustedDeviceService = new TrustedDeviceService(new TrustedDeviceRepository());
+  const trustedDeviceService = new TrustedDeviceService(new TrustedDeviceRepository(), userService);
   const authSessionService = new AuthSessionService(
     userService,
     authSessionRepository,
@@ -103,17 +102,15 @@ export function createAuthContainer({
     authMethodService,
     redisConnection,
   );
-  const passwordAuthService = new PasswordAuthService(
-    userService,
-    authSessionService,
-    mfaService,
-    organizationSettingsService,
-    verificationTokenRepository,
-    redisConnection,
-  );
   const emailConfirmationService = new EmailConfirmationService(
     userService,
     verificationTokenRepository,
+  );
+  const emailChangeService = new EmailChangeService(
+    userService,
+    verificationTokenRepository,
+    authSessionService,
+    redisConnection,
   );
   const webauthnCredentialRepository = new WebauthnCredentialRepository();
   const webauthnService = new WebauthnService(
@@ -147,12 +144,13 @@ export function createAuthContainer({
     authService,
     authMethodService,
     emailLoginService,
-    passwordAuthService,
     emailConfirmationService,
+    emailChangeService,
     oauthService,
     mfaService,
     webauthnService,
     authSessionService,
+    trustedDeviceService,
     authMeContextService,
   };
 }

@@ -97,16 +97,6 @@ const errorResponseSchema = {
           description:
             "The plan feature key a feature refusal names (one of the plan `features.feature_switches` keys) — on `plan_lacks_feature` and the feature check's `channel_lacks_feature`, `permission_not_granted`, `feature_not_offered`. Absent otherwise.",
         },
-        limit: {
-          type: 'integer',
-          description:
-            "The plan's limit a limit refusal hit — `plan_account_limit` (`channel_accounts_max`), `seat_limit_reached` (seats), `message_month_limit_reached` (`message_month_limit`). Absent otherwise.",
-        },
-        used: {
-          type: 'integer',
-          description:
-            'How much of `limit` the organization uses before this write — beside `limit` on `plan_account_limit`, `seat_limit_reached` and `message_month_limit_reached`. Absent otherwise.',
-        },
         grace_ends_at: {
           type: ['string', 'null'],
           format: 'date-time',
@@ -116,13 +106,7 @@ const errorResponseSchema = {
         upgrade_required: {
           type: 'boolean',
           description:
-            '`true` when a plan change is what lifts the refusal (`plan_lacks_feature`, `plan_account_limit`, `seat_limit_reached`, `organization_read_only`); pick the plan from `GET /billing/plans` by `feature` / `limit`. Absent otherwise.',
-        },
-        resets_on: {
-          type: 'string',
-          format: 'date',
-          description:
-            "When the DM count starts again (`YYYY-MM-DD`) — the next 1st, or the billing period's end with billing-period counting — on `message_month_limit_reached`. Absent otherwise.",
+            '`true` when a plan change is what lifts the refusal (`plan_lacks_feature`, `organization_read_only`); pick the plan from `GET /billing/plans` by `feature`. Absent otherwise.',
         },
         missing_permissions: {
           type: 'array',
@@ -134,16 +118,6 @@ const errorResponseSchema = {
           type: 'string',
           description:
             'The business portfolio a reconnect expected — on `channel_connection_business_mismatch` (feat-meta-connect-flow CN3). Absent otherwise.',
-        },
-        plan_room: {
-          type: 'object',
-          properties: {
-            accounts_max: { type: 'integer' },
-            accounts_used: { type: 'integer' },
-            accounts_free: { type: 'integer' },
-          },
-          description:
-            "The plan's room for channel accounts — beside `limit` / `used` on `plan_account_limit` (feat-meta-connect-flow CN6). Absent otherwise.",
         },
         permission: {
           type: 'string',
@@ -248,6 +222,20 @@ function permissionDeniedExample(): Record<string, unknown> {
 const GET_ROUTE_KEYS_ANSWERING_CONFLICT = new Set<string>([
   'GET /api/v1/auth/oauth/{provider}/callback',
   'GET /api/v1/app/social/channel-connections/{channel_connection_id}/shared-assets',
+]);
+
+/**
+ * The GET routes that answer 422 (response-codes.md: 422 is for mutating routes) — a read that
+ * previews a write and refuses what the write refuses.
+ *
+ * @remarks
+ * `GET /billing/subscriptions/{subscription_id}/change-plan/preview` runs change-plan's own checks
+ * (change-billing-and-team routes-final § 3, D9): a personal organization, a terminal subscription,
+ * `plan_not_available_for_billing_cycle` and `subscription_required` are its 422s too. Keyed by
+ * `"<METHOD> <openapi-path>"`.
+ */
+const GET_ROUTE_KEYS_ANSWERING_UNPROCESSABLE = new Set<string>([
+  'GET /api/v1/billing/subscriptions/{subscription_id}/change-plan/preview',
 ]);
 
 /**
@@ -388,7 +376,7 @@ export function buildResponses(
   responses['401'] = {
     description: translate(
       'unauthorized',
-      'Unauthorized — the Authorization header is missing, malformed, or carries an expired/revoked access token. Obtain a token via POST /api/v1/auth/login (or /auth/refresh) and send it as `Authorization: Bearer <ACCESS_TOKEN>`.',
+      'Unauthorized — the Authorization header is missing, malformed, or carries an expired/revoked access token. Obtain a token via POST /api/v1/auth/email/login (or /auth/refresh) and send it as `Authorization: Bearer <ACCESS_TOKEN>`.',
     ),
     content: {
       'application/json': withCapturedExample(routeKey, 401, {
@@ -396,7 +384,7 @@ export function buildResponses(
         example: errorExample(
           'request_error',
           'unauthorized',
-          'Access token missing, expired, or revoked — authenticate via POST /api/v1/auth/login and retry with Authorization: Bearer <ACCESS_TOKEN>',
+          'Access token missing, expired, or revoked — authenticate via POST /api/v1/auth/email/login and retry with Authorization: Bearer <ACCESS_TOKEN>',
         ),
       }),
     },
@@ -453,10 +441,11 @@ export function buildResponses(
       },
     };
   }
-  if (isMutating) {
-    // 422 covers business-rule rejections (UnprocessableEntityError) and the
-    // idempotency middleware's key-reuse-with-different-payload fingerprint check,
-    // which guards every mutating route accepting X-Idempotency-Key.
+  if (isMutating || GET_ROUTE_KEYS_ANSWERING_UNPROCESSABLE.has(routeKey)) {
+    // 422 covers business-rule rejections (UnprocessableEntityError) and, on a mutating
+    // route, the idempotency middleware's key-reuse-with-different-payload fingerprint check
+    // (X-Idempotency-Key). A GET in GET_ROUTE_KEYS_ANSWERING_UNPROCESSABLE takes no key: its
+    // 422 is the business rule alone.
     responses['422'] = {
       description: translate('unprocessableEntity', 'Unprocessable Entity'),
       content: {
@@ -465,7 +454,9 @@ export function buildResponses(
           example: errorExample(
             'request_error',
             'unprocessable_entity',
-            'Business rule violation or X-Idempotency-Key reused with a different payload',
+            isMutating
+              ? 'Business rule violation or X-Idempotency-Key reused with a different payload'
+              : 'Business rule violation',
           ),
         }),
       },

@@ -133,22 +133,22 @@ flowchart TD
     G -- yes --> H[src/routes.ts onRoute hook puts the plan guard FIRST in preHandler]
     H --> Q[authenticate → plan guard → permission → idempotency claim]
     Q --> S[resolve once → read_only? 403 organization_read_only : request.entitlementSnapshot]
-    G -- feature: / limit: --> U[Enforced at point of use: the service's can / limit, the counter's lock]
+    G -- feature: --> U[Enforced at point of use: the service's can]
 ```
 
-- **Declaration on every write.** `{ gates: [...] }` with `read_only`, `feature:<switch key>` or `limit:<limit key>` — an unknown key fails to compile — or `{ open: '<one line>' }`. The coverage test fails on a write with no declaration, an empty or multi-line reason, a gate not in the registry, and a `read_only` set that differs from the routes the guard was attached to.
+- **Declaration on every write.** `{ gates: [...] }` with `read_only` or `feature:<switch key>` (no `limit:` gate since change-flowdm-no-limits EN1 — the registry holds switches only) — an unknown key fails to compile — or `{ open: '<one line>' }`. The coverage test fails on a write with no declaration, an empty or multi-line reason, a gate not in the registry, and a `read_only` set that differs from the routes the guard was attached to.
 - **One guard for read-only.** The guard enforces `read_only` only (P29): it resolves the organization's entitlement once, refuses with `buildPlanRefusal`, and otherwise leaves the snapshot on `request.entitlementSnapshot` (P24). Prepended by the route hook, it runs before the permission check and before the idempotency claim the idempotency plugin appends, so a refused write holds no key (P4).
-- **Enforcement at point of use.** `feature:` and `limit:` gates need the request body or a transaction, so the service checks them with `can()` / `limit()` on one snapshot and counters keep their locks (K4); moving them ahead of validation would change which error a caller sees (K1).
-- **Declaration on every job.** Each job a registered queue runs declares the same shape (JG1–JG3): a send meets the claim's `limit:message_month_limit` + `limit:channel_accounts_max`, a job that reads a switch when it starts declares `feature:<key>`, every other job is `open` with a reason ("enforces a plan, does no paid work" for the plan-change follow-up, the month wake-up, the plan-stop repair and the plan-state check). A declaration only — no job reads it (P12). The coverage test fails on a job with no declaration, an invalid one, or one for a job the queue never runs.
-- **The module is the one plan reader** (K3): no other domain reads plan access; it asks the entitlement module for a snapshot, a switch, a limit or a refusal.
+- **Enforcement at point of use.** `feature:` gates need the request body or a transaction, so the service checks them with `can()` on one snapshot (K4); moving them ahead of validation would change which error a caller sees (K1).
+- **Declaration on every job.** Each job a registered queue runs declares the same shape (JG1–JG3): a send is `open` (sending has no plan limit: the month is counted and the accounts are not capped — change-flowdm-no-limits IS11; the claim still meets the account's plan stop), a job that reads a switch when it starts declares `feature:<key>`, every other job is `open` with a reason ("enforces a plan, does no paid work" for the plan-change follow-up, the month wake-up, the plan-stop repair and the plan-state check). A declaration only — no job reads it (P12). The coverage test fails on a job with no declaration, an invalid one, or one for a job the queue never runs.
+- **The module is the one plan reader** (K3): no other domain reads plan access; it asks the entitlement module for a snapshot, a switch or a refusal.
 
 ### How to apply
 
 - Add a write route: put `planGate` in its `config` beside `idempotencyRequired` (merge with a rate-limit preset as `config: { ...PRESET.config, planGate }`). Cite a `PLAN_GATE_OPEN_REASON` when one fits; otherwise write the one-line reason inline.
 - Add a queue job: declare it in its queue's `jobPlanGates` in the worker registry — its gates, or a `JOB_PLAN_GATE_OPEN_REASON` / inline one-line reason.
 - Gate a route on a read-only plan: add `read_only` to its gates — never attach a guard by hand.
-- Gate work on a feature or a limit: declare it on the route, then check it in the service from one snapshot (`can` / `limit`) and refuse with `buildPlanRefusal`.
-- Reuse the guard's snapshot: on a `read_only` route the controller passes `request.entitlementSnapshot` to its service, which hands it to every plan check of the request (go-live's month and feature checks, the broadcast send's), so the request reads the plan once (RG5). The app's services take the module through `ChannelAccountEntitlementService` and `readEntitlementSnapshot` ([channel-account-entitlement.util.ts](src/domains/app/sub-domains/channel-account/channel-account-entitlement.util.ts)) — the caller's snapshot, else one resolve.
+- Gate work on a feature: declare it on the route, then check it in the service from one snapshot (`can`) and refuse with `buildPlanRefusal`.
+- Reuse the guard's snapshot: on a `read_only` route the controller passes `request.entitlementSnapshot` to its service, which hands it to every plan check of the request (go-live's feature checks, the broadcast send's), so the request reads the plan once (RG5). The app's services take the module through `ChannelAccountEntitlementService` and `readEntitlementSnapshot` ([channel-account-entitlement.util.ts](src/domains/app/sub-domains/channel-account/channel-account-entitlement.util.ts)) — the caller's snapshot, else one resolve.
 
 ## soft-delete
 

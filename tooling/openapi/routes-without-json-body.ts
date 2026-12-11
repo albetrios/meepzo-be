@@ -7,6 +7,7 @@ export const ROUTES_WITHOUT_JSON_BODY = new Set([
   'POST /api/v1/auth/refresh',
   'POST /api/v1/auth/switch-to-personal',
   'POST /api/v1/auth/me/webauthn/register/options',
+  'POST /api/v1/auth/me/webauthn/step-up/options',
   'DELETE /api/v1/auth/me/sessions',
   'POST /api/v1/users/me/data-export',
   'DELETE /api/v1/users/me',

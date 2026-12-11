@@ -24,11 +24,10 @@ import { roles } from '@/domains/tenancy/sub-domains/member-roles/member-role.sc
 import { role_permissions } from '@/domains/tenancy/sub-domains/member-roles/member-role-permission/member-role-permission.schema.js';
 import { generatePublicId } from '@/shared/utils/identity/public-id.util.js';
 import { runInsertWithPublicIdentifierRetry } from '@/shared/utils/infrastructure/postgres-error.util.js';
-import {
-  type DepartingUserMembershipRow,
-  type MembershipProfileData,
-  type MembershipRow,
-  SEAT_CONSUMING_MEMBERSHIP_STATUSES,
+import type {
+  DepartingUserMembershipRow,
+  MembershipProfileData,
+  MembershipRow,
 } from './membership.types.js';
 import { omitUndefined } from '@/shared/utils/validation/omit-undefined.util.js';
 import { countWithCap } from '@/infrastructure/database/utils/capped-count.util.js';
@@ -102,6 +101,7 @@ export interface MembershipOrganizationUserDataExportRow {
 /**
  * Raw user summary from {@link MembershipRepository.resolveUserSummariesByInternalIds}. `avatar_url`
  * is the RAW stored object key (or absolute provider URL) — the service presigns it before serializing.
+ * `last_active_at` is the user's last sign-in refresh (null = never; change-billing-and-team D12).
  */
 export interface MembershipUserSummaryRow {
   public_id: string;
@@ -109,6 +109,7 @@ export interface MembershipUserSummaryRow {
   first_name: string | null;
   last_name: string | null;
   avatar_url: string | null;
+  last_active_at: Date | null;
 }
 
 /** Raw role summary from {@link MembershipRepository.resolveRoleSummariesByInternalIds}. */
@@ -293,11 +294,12 @@ export class MembershipRepository {
   }
 
   /**
-   * Maps internal user ids to display SUMMARIES (public id + email + name + raw avatar key) for the
-   * membership serializer's embedded `user` object. `auth.users` is FORCE RLS (self-scoped) and
-   * these reads run under organization-only context, so a plain join would match zero rows under the app
-   * role — delegate to the SECURITY DEFINER batch resolver (RLS bypass by ownership). Batched to
-   * avoid an N+1 per list page; `avatar_url` is the RAW stored key — the service presigns it.
+   * Maps internal user ids to display SUMMARIES (public id + email + name + raw avatar key + last
+   * activity time) for the membership serializer's embedded `user` object. `auth.users` is FORCE
+   * RLS (self-scoped) and these reads run under organization-only context, so a plain join would
+   * match zero rows under the app role — delegate to the SECURITY DEFINER batch resolver (RLS
+   * bypass by ownership). Batched to avoid an N+1 per list page; `avatar_url` is the RAW stored
+   * key — the service presigns it.
    */
   async resolveUserSummariesByInternalIds(
     userInternalIds: readonly number[],
@@ -310,7 +312,7 @@ export class MembershipRepository {
       sql`, `,
     );
     const result = await getContextFreeDatabase().execute(
-      sql`SELECT id, public_id, email, first_name, last_name, avatar_url FROM auth.resolve_user_summaries_by_ids(ARRAY[${userIdValues}]::bigint[])`,
+      sql`SELECT id, public_id, email, first_name, last_name, avatar_url, last_active_at FROM auth.resolve_user_summaries_by_ids(ARRAY[${userIdValues}]::bigint[])`,
     );
     const rows = (
       Array.isArray(result) ? result : ((result as { rows?: unknown[] }).rows ?? [])
@@ -321,6 +323,7 @@ export class MembershipRepository {
       first_name: string | null;
       last_name: string | null;
       avatar_url: string | null;
+      last_active_at: Date | string | null;
     }[];
     return new Map(
       rows.map((row) => [
@@ -331,6 +334,7 @@ export class MembershipRepository {
           first_name: row.first_name,
           last_name: row.last_name,
           avatar_url: row.avatar_url,
+          last_active_at: row.last_active_at === null ? null : new Date(row.last_active_at),
         },
       ]),
     );
@@ -471,8 +475,7 @@ export class MembershipRepository {
    * value is used in a binary decision (>0 → block), and `(role_id, organization_id)`
    * is well-indexed via the partial unique index on `(user_id, organization_id)`
    * plus the explicit `idx_memberships_role_id` if present — at worst this is a
-   * sequential scan over a single org's membership rows, which is bounded by the
-   * organization member cap.
+   * sequential scan over a single organization's membership rows.
    */
   async countActiveByRoleId(role_id: number, organization_id: number): Promise<number> {
     const rows = await getRequestDatabase()
@@ -523,31 +526,6 @@ export class MembershipRepository {
         asc(roles.id),
       );
     return rows.map((row) => ({ ...row, count: Number(row.count) }));
-  }
-
-  /**
-   * Counts the seat-occupying memberships in an organization (REQ-4).
-   *
-   * @remarks
-   * A "seat" is consumed by any membership that is either ACTIVE or still INVITED
-   * (`deleted_at IS NULL`) — an outstanding invitation already reserves a seat so a
-   * burst of invites cannot exceed the plan limit once everyone accepts. The count
-   * is exact (no LIMIT) because it feeds a binary `used >= total` seat-availability
-   * check; it is bounded by the per-organization member cap. Mirrors {@link countActiveByRoleId}.
-   * SUSPENDED members are intentionally NOT counted (a suspended seat is not in use).
-   */
-  async countActiveByOrganization(organization_id: number): Promise<number> {
-    const rows = await getRequestDatabase()
-      .select({ count: sql<number>`count(*)::int` })
-      .from(memberships)
-      .where(
-        and(
-          eq(memberships.organization_id, organization_id),
-          inArray(memberships.status, [...SEAT_CONSUMING_MEMBERSHIP_STATUSES]),
-          isNull(memberships.deleted_at),
-        ),
-      );
-    return rows[0]?.count ?? 0;
   }
 
   async findByUserAndOrganization(

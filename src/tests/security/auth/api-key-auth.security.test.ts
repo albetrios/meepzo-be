@@ -66,10 +66,12 @@ describe('Security: Organization API key authentication', () => {
       organizationId: organization.id,
       roleId: role.id,
     });
-    // Flat api-key routes resolve the organization from the JWT `org` claim.
+    // Flat api-key routes resolve the organization from the JWT `org` claim. Minting a key needs a
+    // strong re-sign-in on this session (change-sign-in AK1).
     const token = await generateTestToken({
       userId: user.public_id,
       organizationPublicId: organization.public_id,
+      stepUp: true,
     });
 
     const createResponse = await injectAuthenticated(app, {
@@ -263,9 +265,11 @@ describe('Security: Organization API key authentication', () => {
         organizationId: organization.id,
         roleId: memberRole.id,
       });
+      // The member mints the key below: a strong re-sign-in on this session (AK1).
       const memberToken = await generateTestToken({
         userId: member.public_id,
         organizationPublicId: organization.public_id,
+        stepUp: true,
       });
       const created = await injectAuthenticated(app, {
         method: 'POST',
@@ -423,8 +427,13 @@ describe('Security: Organization API key authentication', () => {
         organizationId: organization.id,
         roleId: managerRole.id,
       });
+      // Both mint a key: a strong re-sign-in on each session (AK1).
       const tokenFor = (userPublicId: string) =>
-        generateTestToken({ userId: userPublicId, organizationPublicId: organization.public_id });
+        generateTestToken({
+          userId: userPublicId,
+          organizationPublicId: organization.public_id,
+          stepUp: true,
+        });
       const seniorToken = await tokenFor(senior.public_id);
       const managerToken = await tokenFor(manager.public_id);
       const createKey = async (token: string) => {

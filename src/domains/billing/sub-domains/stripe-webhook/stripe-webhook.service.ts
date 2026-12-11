@@ -69,28 +69,17 @@ interface PlanStateBefore {
 }
 
 /**
- * Resolves the local `billing_cycle` ('monthly' | 'yearly') for a Stripe price
- * id by matching against the plan's `stripe_price_*_id` columns. Falls back to
- * 'monthly' when neither column matches — a defensive default for a Stripe
- * dashboard that has only one of the two price ids populated, so the sec-B9
- * fallback INSERT path still creates a row instead of dropping the event. The
- * upstream `customer.subscription.updated` handler will reconcile any actual
- * billing-cycle drift on the next event.
+ * Resolves the local `billing_cycle` ('monthly' | 'yearly') of a Stripe price: the interval of the
+ * `billing.plan_prices` row that holds it — `PlanRepository.findByStripePriceId`'s `matchedPrice`,
+ * matched in any currency (change-billing-and-team routes-final § 1.10). The price row names its
+ * interval, so the sec-B9 fallback INSERT and the cancellation tombstone take Stripe's own interval.
  */
 function resolveBillingCycleForStripePrice({
-  stripePriceId,
-  plan,
+  matchedPrice,
 }: {
-  stripePriceId: string | undefined;
-  plan: {
-    stripe_price_monthly_id: string | null;
-    stripe_price_yearly_id: string | null;
-  };
+  matchedPrice: { billing_cycle: string };
 }): 'monthly' | 'yearly' {
-  if (stripePriceId !== undefined && plan.stripe_price_yearly_id === stripePriceId) {
-    return 'yearly';
-  }
-  return 'monthly';
+  return matchedPrice.billing_cycle === 'YEARLY' ? 'yearly' : 'monthly';
 }
 
 /** Read current item-level periods, retaining compatibility with older webhook API versions. */
@@ -526,22 +515,25 @@ export class StripeWebhookService {
     const firstItem = stripeSubscription.items.data[0];
     const { start: periodStart, end: periodEnd } =
       resolveStripeSubscriptionPeriod(stripeSubscription);
-    // REQ-4: reconcile the purchased seat quantity FROM Stripe (the subscription item quantity).
-    // Stripe is the source of truth for `seats`, so a Dashboard-driven quantity change flows here.
-    const seats =
-      typeof firstItem?.quantity === 'number' && firstItem.quantity >= 0
-        ? firstItem.quantity
-        : undefined;
+    // The item's quantity is not copied (change-flowdm-no-limits SW2): Stripe bills one and nothing
+    // reads `seats`, so an event whose only change is the quantity moves nothing but the watermark.
 
     // sec-B7: the price's plan flows into `plan_id` (see resolvePlanForStripePrice).
     const stripePriceId = firstItem?.price?.id;
     // Track the matched plan so the sec-B9 fallback INSERT path can derive `billing_cycle` from
-    // whether the Stripe price id is the monthly or yearly column on the plan row.
+    // the interval of the plan price that holds the Stripe price id.
     const matchedPlanForCreate = await this.resolvePlanForStripePrice({
       stripePriceId,
       providerSubscriptionId,
     });
     const resolvedPlanId = matchedPlanForCreate?.id;
+    // change-billing-and-team WC-1, D10: the interval follows Stripe's price — the interval of the
+    // `billing.plan_prices` row that holds it, in any currency (stored upper-case).
+    const resolvedBillingCycle = matchedPlanForCreate
+      ? resolveBillingCycleForStripePrice({
+          matchedPrice: matchedPlanForCreate.matchedPrice,
+        }).toUpperCase()
+      : undefined;
 
     // The customer-visible state before the sync: the same-second reconciliation can re-apply what
     // an HTTP mutation already wrote (and announced), and that must not emit a second event.
@@ -549,10 +541,11 @@ export class StripeWebhookService {
       providerSubscriptionId,
       repositoryOverride: subscriptionRepository,
     });
-    // § 8.D BL22 case 3: Stripe's schedule flipped the price to the scheduled plan — the three
-    // schedule columns clear in the same write.
+    // § 8.D BL22 case 3: Stripe's schedule flipped the price to the scheduled plan and interval —
+    // the schedule columns (the scheduled interval too) clear in the same write.
     const isScheduledMove =
-      previous !== null && isScheduledMoveApplied({ before: previous, resolvedPlanId });
+      previous !== null &&
+      isScheduledMoveApplied({ before: previous, resolvedPlanId, resolvedBillingCycle });
     const planStateBefore = await this.readPlanStateBefore({
       stripeEventId,
       previous,
@@ -571,9 +564,7 @@ export class StripeWebhookService {
         current_period_start: periodStart,
         current_period_end: periodEnd,
         plan_id: resolvedPlanId,
-        // REQ-4: sync the seat quantity from Stripe so local `subscriptions.seats` (and thus
-        // seats_total) stays in lockstep with the provider.
-        seats,
+        billing_cycle: resolvedBillingCycle,
         ...(isScheduledMove ? CLEARED_SCHEDULED_CHANGE : {}),
       }),
       stripe_event_created_at: stripeEventCreatedAt,
@@ -800,8 +791,7 @@ export class StripeWebhookService {
     // so normalise before the INSERT (the prior code inserted 'monthly' and would
     // have failed the CHECK on the real DB).
     const billingCycle = resolveBillingCycleForStripePrice({
-      stripePriceId,
-      plan: matchedPlanForCreate,
+      matchedPrice: matchedPlanForCreate.matchedPrice,
     }).toUpperCase();
     const inserted = await this.subscriptionService.createFromStripeWebhookEvent({
       providerSubscriptionId,
@@ -998,8 +988,8 @@ export class StripeWebhookService {
    * - **Algorithm:** {@link decideEndedPlanChange}. An unpaid trial end (`trial_ended`) or a scheduled
    *   move to Free (`moved_down`) inserts the local `ACTIVE` Free row in this commit (the scheduled
    *   plan, or the catalog's Free plan for a trial) and announces it; a cancelled paid plan
-   *   (`plan_ended`) inserts nothing. After the commit, `PLAN_STATE_CHANGED` with the row's kept
-   *   accounts (`downgrade_keep`) on a move to Free.
+   *   (`plan_ended`) inserts nothing. After the commit, `PLAN_STATE_CHANGED` — no kept accounts:
+   *   every account takes the organization's plan (change-flowdm-no-limits SW3).
    * - **Failure modes:** a catalog with no Free plan skips the insert with an alert (the trial then
    *   ends as a cancelled plan would); a live row the organization already holds keeps it (no insert).
    * - **Side effects:** at most one subscription row, `subscription.created` for it, one
@@ -1031,8 +1021,6 @@ export class StripeWebhookService {
       change,
       previous: planStateBefore.access,
       systemActor: { source: 'stripe', stripeEventId: planStateBefore.stripeEventId },
-      keptChannelAccountPublicIds:
-        change === PLAN_STATE_CHANGE.PLAN_ENDED ? null : previous.downgrade_keep,
     });
   }
 
@@ -1073,7 +1061,9 @@ export class StripeWebhookService {
    * @remarks
    * - **Algorithm:** {@link decideSyncedPlanChange}; a plan changed outside a schedule is compared on
    *   the row's cycle with route 103's own rule ({@link decideChangePlanDirection}). After the commit,
-   *   `PLAN_STATE_CHANGED` — with the kept accounts when the scheduled move was applied.
+   *   `PLAN_STATE_CHANGED` — no kept accounts, also when the scheduled move was applied
+   *   (change-flowdm-no-limits SW3); the flip still clears `downgrade_keep` with the schedule
+   *   (`CLEARED_SCHEDULED_CHANGE`).
    * - **Side effects:** one `subscription.plan_state_changed` after commit (only when the entitlement
    *   moved); a row that just entered dunning tells the billing managers once
    *   ({@link tellPaymentFailed}, WC-57).
@@ -1123,7 +1113,6 @@ export class StripeWebhookService {
       change,
       previous: planStateBefore.access,
       systemActor: { source: 'stripe', stripeEventId: planStateBefore.stripeEventId },
-      keptChannelAccountPublicIds: isScheduledMove ? previous.downgrade_keep : null,
     });
   }
 
@@ -1161,7 +1150,10 @@ export class StripeWebhookService {
     });
   }
 
-  /** Whether Stripe moved the row to a plan cheaper on its own cycle (a Dashboard change). */
+  /**
+   * Whether Stripe moved the row to a plan cheaper on its own cycle (a Dashboard change), both plans
+   * priced in the currency of the Stripe price it moved to.
+   */
   private async isCheaperPlan({
     previousPlanId,
     matchedPlan,
@@ -1177,6 +1169,7 @@ export class StripeWebhookService {
       decideChangePlanDirection({
         currentPlan: previousPlan,
         targetPlan: matchedPlan,
+        currency: matchedPlan.matchedPrice.currency,
         billingCycle: row.billing_cycle === 'YEARLY' ? 'yearly' : 'monthly',
       }) === 'down'
     );
@@ -1230,8 +1223,7 @@ export class StripeWebhookService {
     }
 
     const billingCycle = resolveBillingCycleForStripePrice({
-      stripePriceId,
-      plan: matchedPlan,
+      matchedPrice: matchedPlan.matchedPrice,
     }).toUpperCase();
     const periodStart = new Date(firstItem.current_period_start * 1000);
     const periodEnd = new Date(firstItem.current_period_end * 1000);

@@ -49,6 +49,7 @@ describe('permission catalog (policy)', () => {
       ['contact:read', 'contacts'],
       ['contact:update', 'contacts'],
       ['contact:delete', 'contacts'],
+      ['contact:export', 'contacts'],
     ]);
   });
 });

@@ -17,6 +17,7 @@ src/
     │   │   │   ├── automation-health-flow.e2e.test.ts
     │   │   │   ├── instagram-acceptance-gaps.e2e.test.ts
     │   │   │   ├── instagram-acceptance-gaps.helper.ts
+    │   │   │   ├── instagram-audience-flow.e2e.test.ts
     │   │   │   ├── instagram-broadcast-flow.e2e.test.ts
     │   │   │   ├── instagram-broadcast-flow.helper.ts
     │   │   │   ├── instagram-broadcast-quick-reply.e2e.test.ts
@@ -43,6 +44,7 @@ src/
     │   │   │   ├── events/
     │   │   │       └── worker/
     │   │   │       │   └── app-partition-upkeep.worker.unit.test.ts
+    │   │   │   ├── app-contact-inbox.repository.db.unit.test.ts
     │   │   │   ├── app-partition-upkeep.db.unit.test.ts
     │   │   │   ├── app-partition-upkeep.processor.unit.test.ts
     │   │   │   ├── app-query-plans.db.unit.test.ts
@@ -231,6 +233,9 @@ src/
     │   │   │   │   │   │   ├── broadcast-segment-count-once.integration.test.ts
     │   │   │   │   │   │   └── broadcast-segment.integration.test.ts
     │   │   │   │   │   └── unit/
+    │   │   │   │   │   │   ├── broadcast-segment-condition.dto.unit.test.ts
+    │   │   │   │   │   │   ├── broadcast-segment-condition.repository.db.unit.test.ts
+    │   │   │   │   │   │   ├── broadcast-segment-condition.service.unit.test.ts
     │   │   │   │   │   │   ├── broadcast-segment.repository.db.unit.test.ts
     │   │   │   │   │   │   ├── broadcast-segment.serializer.unit.test.ts
     │   │   │   │   │   │   ├── broadcast-segment.service.unit.test.ts
@@ -242,6 +247,10 @@ src/
     │   │   │   │   │   └── index.ts
     │   │   │   │   ├── workers/
     │   │   │   │   │   └── broadcast-segment-count.processor.ts
+    │   │   │   │   ├── broadcast-segment-condition.constants.ts
+    │   │   │   │   ├── broadcast-segment-condition.dto.ts
+    │   │   │   │   ├── broadcast-segment-condition.repository.ts
+    │   │   │   │   ├── broadcast-segment-condition.service.ts
     │   │   │   │   ├── broadcast-segment-count.cache.ts
     │   │   │   │   ├── broadcast-segment.constants.ts
     │   │   │   │   ├── broadcast-segment.controller.ts
@@ -283,7 +292,6 @@ src/
     │   │   │   │   └── unit/
     │   │   │   │   │   ├── channel-account-capabilities.constants.unit.test.ts
     │   │   │   │   │   ├── channel-account-feature-check.service.unit.test.ts
-    │   │   │   │   │   ├── channel-account-plan-stop.util.unit.test.ts
     │   │   │   │   │   ├── channel-account.serializer.unit.test.ts
     │   │   │   │   │   ├── channel-account.service.unit.test.ts
     │   │   │   │   │   └── channel-account.validator.unit.test.ts
@@ -294,7 +302,6 @@ src/
     │   │   │   ├── channel-account-entitlement.util.ts
     │   │   │   ├── channel-account-error.util.ts
     │   │   │   ├── channel-account-plan-stop.service.ts
-    │   │   │   ├── channel-account-plan-stop.util.ts
     │   │   │   ├── channel-account.constants.ts
     │   │   │   ├── channel-account.controller.ts
     │   │   │   ├── channel-account.dto.ts
@@ -402,6 +409,8 @@ src/
     │   │   │   │   │   ├── contact-channel-neutral.policy.unit.test.ts
     │   │   │   │   │   ├── contact-chat-window.policy.unit.test.ts
     │   │   │   │   │   ├── contact-chat-window.util.unit.test.ts
+    │   │   │   │   │   ├── contact-open-run.repository.db.unit.test.ts
+    │   │   │   │   │   ├── contact-routes-rate-limit.policy.unit.test.ts
     │   │   │   │   │   ├── contact-tag-count-fold.db.unit.test.ts
     │   │   │   │   │   ├── contact.repository.db.unit.test.ts
     │   │   │   │   │   ├── contact.serializer.unit.test.ts
@@ -416,6 +425,51 @@ src/
     │   │   │   │   ├── contact-bulk-action.repository.ts
     │   │   │   │   ├── contact-bulk-action.schema.ts
     │   │   │   │   └── contact-bulk-action.types.ts
+    │   │   │   ├── contact-export/
+    │   │   │   │   ├── __tests__/
+    │   │   │   │   │   ├── integration/
+    │   │   │   │   │   │   └── contact-export.integration.test.ts
+    │   │   │   │   │   └── unit/
+    │   │   │   │   │   │   ├── contact-export.processor.db.unit.test.ts
+    │   │   │   │   │   │   └── contact-export.service.db.unit.test.ts
+    │   │   │   │   ├── queues/
+    │   │   │   │   │   └── contact-export.job.schema.ts
+    │   │   │   │   ├── workers/
+    │   │   │   │   │   └── contact-export.processor.ts
+    │   │   │   │   ├── contact-export.constants.ts
+    │   │   │   │   ├── contact-export.controller.ts
+    │   │   │   │   ├── contact-export.dto.ts
+    │   │   │   │   ├── contact-export.overview.md
+    │   │   │   │   ├── contact-export.repository.ts
+    │   │   │   │   ├── contact-export.routes.ts
+    │   │   │   │   ├── contact-export.schema.ts
+    │   │   │   │   ├── contact-export.serializer.ts
+    │   │   │   │   ├── contact-export.service.ts
+    │   │   │   │   ├── contact-export.types.ts
+    │   │   │   │   └── contact-export.validator.ts
+    │   │   │   ├── contact-property/
+    │   │   │   │   ├── __tests__/
+    │   │   │   │   │   ├── factories/
+    │   │   │   │   │   │   └── contact-property.factory.ts
+    │   │   │   │   │   ├── integration/
+    │   │   │   │   │   │   └── contact-property.integration.test.ts
+    │   │   │   │   │   └── unit/
+    │   │   │   │   │   │   ├── contact-property.repository.db.unit.test.ts
+    │   │   │   │   │   │   └── contact-property.validator.unit.test.ts
+    │   │   │   │   ├── seed/
+    │   │   │   │   │   ├── contact-property.bulk.seed.ts
+    │   │   │   │   │   └── index.ts
+    │   │   │   │   ├── contact-property.constants.ts
+    │   │   │   │   ├── contact-property.controller.ts
+    │   │   │   │   ├── contact-property.dto.ts
+    │   │   │   │   ├── contact-property.overview.md
+    │   │   │   │   ├── contact-property.repository.ts
+    │   │   │   │   ├── contact-property.routes.ts
+    │   │   │   │   ├── contact-property.schema.ts
+    │   │   │   │   ├── contact-property.serializer.ts
+    │   │   │   │   ├── contact-property.service.ts
+    │   │   │   │   ├── contact-property.types.ts
+    │   │   │   │   └── contact-property.validator.ts
     │   │   │   ├── contact-tag-event/
     │   │   │   │   ├── __tests__/
     │   │   │   │   │   └── unit/
@@ -446,6 +500,7 @@ src/
     │   │   │   ├── contact-activity.schema.ts
     │   │   │   ├── contact-chat-window.repository.ts
     │   │   │   ├── contact-chat-window.util.ts
+    │   │   │   ├── contact-open-run.repository.ts
     │   │   │   ├── contact-tag-count-delta.schema.ts
     │   │   │   ├── contact-tag-count.schema.ts
     │   │   │   ├── contact.constants.ts
@@ -809,7 +864,6 @@ src/
     │   │   ├── instagram-sending/
     │   │   │   ├── __tests__/
     │   │   │   │   ├── e2e/
-    │   │   │   │   │   ├── instagram-month-limit.e2e.test.ts
     │   │   │   │   │   └── instagram-reconnect-flow.e2e.test.ts
     │   │   │   │   ├── factories/
     │   │   │   │   │   ├── instagram-lane-harness.factory.ts
@@ -832,6 +886,7 @@ src/
     │   │   │   │   │   ├── instagram-fast-lane.service.db.unit.test.ts
     │   │   │   │   │   ├── instagram-follow-ask-profile-link.db.unit.test.ts
     │   │   │   │   │   ├── instagram-owner-problem-email.unit.test.ts
+    │   │   │   │   │   ├── instagram-plan-change.processor.unit.test.ts
     │   │   │   │   │   ├── instagram-reply-lane.service.db.unit.test.ts
     │   │   │   │   │   ├── instagram-send-access.service.unit.test.ts
     │   │   │   │   │   ├── instagram-send-core.service.db.unit.test.ts
@@ -840,7 +895,6 @@ src/
     │   │   │   │   │   ├── instagram-send-fast.processor.unit.test.ts
     │   │   │   │   │   ├── instagram-send-fast.queue.job-id.unit.test.ts
     │   │   │   │   │   ├── instagram-send-fence.db.unit.test.ts
-    │   │   │   │   │   ├── instagram-send-gate.month-cap.db.unit.test.ts
     │   │   │   │   │   ├── instagram-send-lane.held-wake.db.unit.test.ts
     │   │   │   │   │   ├── instagram-send-lane.idle-wake.db.unit.test.ts
     │   │   │   │   │   ├── instagram-send-lane.service.db.unit.test.ts
@@ -940,8 +994,7 @@ src/
     │   │   │   │   ├── instagram-sending-watch.processor.ts
     │   │   │   │   ├── instagram-tasks.processor.ts
     │   │   │   │   ├── instagram-tasks.worker.ts
-    │   │   │   │   ├── message-month-notice-check.constants.ts
-    │   │   │   │   └── message-month-notice-check.processor.ts
+    │   │   │   │   └── message-month-notice-check.constants.ts
     │   │   │   ├── instagram-broadcast-lane.service.ts
     │   │   │   ├── instagram-canary.repository.ts
     │   │   │   ├── instagram-canary.service.ts
@@ -982,7 +1035,6 @@ src/
     │   │   │   ├── message-month-count.repository.ts
     │   │   │   ├── message-month-count.schema.ts
     │   │   │   ├── message-month-count.service.ts
-    │   │   │   ├── message-month-notice.service.ts
     │   │   │   ├── sending-state.repository.ts
     │   │   │   ├── sending-state.schema.ts
     │   │   │   └── sending-state.service.ts
@@ -1110,6 +1162,7 @@ src/
     │   │   ├── app-partition-upkeep.worker.ts
     │   │   ├── app-table-clean-up.constants.ts
     │   │   └── app-table-clean-up.processor.ts
+    │   ├── app-contact-inbox.repository.ts
     │   ├── app-organization-active.repository.ts
     │   ├── app.channel-ports.ts
     │   ├── app.container.ts
@@ -1192,15 +1245,17 @@ src/
     │   │   │   ├── auth-me-context.integration.test.ts
     │   │   │   ├── auth-route-smoke.integration.test.ts
     │   │   │   ├── auth.integration.test.ts
+    │   │   │   ├── email-change.integration.test.ts
     │   │   │   ├── login-restores-last-organization.integration.test.ts
     │   │   │   ├── logout-revokes-token.integration.test.ts
     │   │   │   ├── organization-mfa-enforcement.integration.test.ts
-    │   │   │   ├── password-routes.integration.test.ts
     │   │   │   ├── refresh-preserves-active-organization.integration.test.ts
+    │   │   │   ├── refresh-records-last-active.integration.test.ts
     │   │   │   ├── refresh-reuse-detection.integration.test.ts
     │   │   │   ├── refresh-rotates-token-hash.integration.test.ts
     │   │   │   ├── refresh-session-lifetime.integration.test.ts
-    │   │   │   └── step-up-email-code.integration.test.ts
+    │   │   │   ├── step-up-email-code.integration.test.ts
+    │   │   │   └── step-up-passkey.integration.test.ts
     │   │   ├── unit/
     │   │   │   ├── auth-me-context.serializer.unit.test.ts
     │   │   │   ├── auth-me-context.service.unit.test.ts
@@ -1221,13 +1276,14 @@ src/
     │   │   └── index.ts
     │   ├── handlers/
     │   │   ├── auth-auth-method.handlers.ts
+    │   │   ├── auth-email-change.handlers.ts
     │   │   ├── auth-email-confirmation.handlers.ts
     │   │   ├── auth-email-login.handlers.ts
     │   │   ├── auth-me-context.handlers.ts
     │   │   ├── auth-mfa.handlers.ts
     │   │   ├── auth-oauth.handlers.ts
-    │   │   ├── auth-password.handlers.ts
     │   │   ├── auth-session.handlers.ts
+    │   │   ├── auth-trusted-device.handlers.ts
     │   │   └── auth-webauthn.handlers.ts
     │   ├── seed/
     │   │   └── index.ts
@@ -1235,9 +1291,11 @@ src/
     │   │   ├── __tests__/
     │   │   │   └── unit/
     │   │   │   │   ├── audit-login.util.unit.test.ts
-    │   │   │   │   └── complete-first-factor-auth.unit.test.ts
+    │   │   │   │   ├── complete-first-factor-auth.unit.test.ts
+    │   │   │   │   └── provisional-factor.util.unit.test.ts
     │   │   ├── audit-login.util.ts
-    │   │   └── complete-first-factor-auth.ts
+    │   │   ├── complete-first-factor-auth.ts
+    │   │   └── provisional-factor.util.ts
     │   ├── sub-domains/
     │   │   ├── auth-method/
     │   │   │   ├── __tests__/
@@ -1252,6 +1310,7 @@ src/
     │   │   │   │   │   ├── auth-method.service.last-method-guard.unit.test.ts
     │   │   │   │   │   ├── auth-method.service.unit.test.ts
     │   │   │   │   │   ├── auth-method.validator.unit.test.ts
+    │   │   │   │   │   ├── email-change.service.unit.test.ts
     │   │   │   │   │   ├── email-confirmation.service.unit.test.ts
     │   │   │   │   │   ├── email-login.service.unit.test.ts
     │   │   │   │   │   ├── email-login.verify-atomicity.db.unit.test.ts
@@ -1304,9 +1363,9 @@ src/
     │   │   │   ├── auth-method.schema.ts
     │   │   │   ├── auth-method.service.ts
     │   │   │   ├── auth-method.types.ts
+    │   │   │   ├── email-change.service.ts
     │   │   │   ├── email-confirmation.service.ts
     │   │   │   ├── email-login.service.ts
-    │   │   │   ├── password-auth.service.ts
     │   │   │   └── verification-code.ts
     │   │   ├── auth-mfa/
     │   │   │   ├── __tests__/
@@ -1380,13 +1439,18 @@ src/
     │   │   │   │   ├── integration/
     │   │   │   │   │   └── auth-trusted-device.integration.test.ts
     │   │   │   │   └── unit/
-    │   │   │   │   │   └── auth-trusted-device.service.unit.test.ts
+    │   │   │   │   │   ├── auth-trusted-device.serializer.unit.test.ts
+    │   │   │   │   │   ├── auth-trusted-device.service.unit.test.ts
+    │   │   │   │   │   └── auth-trusted-device.validator.unit.test.ts
     │   │   │   ├── auth-trusted-device.constants.ts
+    │   │   │   ├── auth-trusted-device.dto.ts
     │   │   │   ├── auth-trusted-device.overview.md
     │   │   │   ├── auth-trusted-device.repository.ts
     │   │   │   ├── auth-trusted-device.schema.ts
+    │   │   │   ├── auth-trusted-device.serializer.ts
     │   │   │   ├── auth-trusted-device.service.ts
-    │   │   │   └── auth-trusted-device.types.ts
+    │   │   │   ├── auth-trusted-device.types.ts
+    │   │   │   └── auth-trusted-device.validator.ts
     │   │   └── auth-webauthn/
     │   │   │   ├── __tests__/
     │   │   │       ├── integration/
@@ -1396,12 +1460,14 @@ src/
     │   │   │       │   ├── webauthn-config.expected-origin.unit.test.ts
     │   │   │       │   ├── webauthn-credential.repository.counter-monotonicity.db.unit.test.ts
     │   │   │       │   ├── webauthn-credential.repository.counter-monotonicity.unit.test.ts
+    │   │   │       │   ├── webauthn-default-name.util.unit.test.ts
     │   │   │       │   ├── webauthn-user-verification.policy.unit.test.ts
     │   │   │       │   ├── webauthn.serializer.unit.test.ts
     │   │   │       │   ├── webauthn.service.authenticate-options.unit.test.ts
     │   │   │       │   ├── webauthn.service.ceremonies.unit.test.ts
     │   │   │       │   ├── webauthn.service.credential-management.unit.test.ts
     │   │   │       │   ├── webauthn.service.registration-cap.unit.test.ts
+    │   │   │       │   ├── webauthn.service.step-up.unit.test.ts
     │   │   │       │   └── webauthn.validator.unit.test.ts
     │   │   │   ├── seed/
     │   │   │       ├── auth-webauthn.bulk.seed.ts
@@ -1411,6 +1477,7 @@ src/
     │   │   │   ├── webauthn-challenge.ts
     │   │   │   ├── webauthn-credential.repository.ts
     │   │   │   ├── webauthn-credential.schema.ts
+    │   │   │   ├── webauthn-default-name.util.ts
     │   │   │   ├── webauthn.config.ts
     │   │   │   ├── webauthn.dto.ts
     │   │   │   ├── webauthn.serializer.ts
@@ -1500,6 +1567,7 @@ src/
     │   │   │   │   └── plan.reference.seed.ts
     │   │   │   ├── plan-catalog-memo.ts
     │   │   │   ├── plan-features.util.ts
+    │   │   │   ├── plan-price.schema.ts
     │   │   │   ├── plan.constants.ts
     │   │   │   ├── plan.controller.ts
     │   │   │   ├── plan.dto.ts
@@ -1576,28 +1644,25 @@ src/
     │   │   │   ├── __tests__/
     │   │   │       ├── integration/
     │   │   │       │   ├── subscription-happy.integration.test.ts
+    │   │   │       │   ├── subscription-interval-switch.integration.test.ts
     │   │   │       │   ├── subscription-lifecycle.integration.test.ts
     │   │   │       │   ├── subscription-payment-method.integration.test.ts
     │   │   │       │   ├── subscription-plan-state-check.integration.test.ts
     │   │   │       │   ├── subscription-refusals.integration.test.ts
-    │   │   │       │   ├── subscription-seat-ceiling.integration.test.ts
-    │   │   │       │   ├── subscription-seat-entitlement.integration.test.ts
     │   │   │       │   ├── subscription-trial-move-down.integration.test.ts
     │   │   │       │   └── subscription.integration.test.ts
     │   │   │       └── unit/
     │   │   │       │   ├── billing-account.serializer.unit.test.ts
     │   │   │       │   ├── payment-provider.port.unit.test.ts
     │   │   │       │   ├── stripe-payment-provider.email.unit.test.ts
+    │   │   │       │   ├── stripe-payment-provider.replay.unit.test.ts
     │   │   │       │   ├── subscription-entitlement.util.unit.test.ts
     │   │   │       │   ├── subscription-period.util.unit.test.ts
     │   │   │       │   ├── subscription-plan-change.util.unit.test.ts
     │   │   │       │   ├── subscription-plan-state.util.unit.test.ts
     │   │   │       │   ├── subscription-quota-period.db.unit.test.ts
     │   │   │       │   ├── subscription-routes-rate-limit.policy.unit.test.ts
-    │   │   │       │   ├── subscription-seat-sync.job.schema.unit.test.ts
-    │   │   │       │   ├── subscription-seat-sync.processor.unit.test.ts
-    │   │   │       │   ├── subscription-seat-sync.queue.unit.test.ts
-    │   │   │       │   ├── subscription-seat-sync.worker.unit.test.ts
+    │   │   │       │   ├── subscription-scheduled-billing-cycle.db.unit.test.ts
     │   │   │       │   ├── subscription-trial.service.unit.test.ts
     │   │   │       │   ├── subscription.controller.auth-matrix.unit.test.ts
     │   │   │       │   ├── subscription.controller.unit.test.ts
@@ -1610,7 +1675,6 @@ src/
     │   │   │       │   ├── subscription.service.billing-guard.unit.test.ts
     │   │   │       │   ├── subscription.service.cancel-resume.unit.test.ts
     │   │   │       │   ├── subscription.service.plan-access.unit.test.ts
-    │   │   │       │   ├── subscription.service.seats.unit.test.ts
     │   │   │       │   ├── subscription.service.stripe-reconciliation.unit.test.ts
     │   │   │       │   ├── subscription.service.unit.test.ts
     │   │   │       │   ├── subscription.stripe-idempotency-key.unit.test.ts
@@ -1619,20 +1683,14 @@ src/
     │   │   │       └── subscription.events.ts
     │   │   │   ├── queues/
     │   │   │       ├── subscription-plan-state-check.job.schema.ts
-    │   │   │       ├── subscription-plan-state-check.queue.ts
-    │   │   │       ├── subscription-seat-sync.job.schema.ts
-    │   │   │       └── subscription-seat-sync.queue.ts
+    │   │   │       └── subscription-plan-state-check.queue.ts
     │   │   │   ├── seed/
     │   │   │       ├── subscription.bulk.seed.ts
     │   │   │       └── subscription.faker.ts
     │   │   │   ├── workers/
     │   │   │       ├── subscription-plan-state-check.constants.ts
     │   │   │       ├── subscription-plan-state-check.processor.ts
-    │   │   │       ├── subscription-plan-state-check.worker.ts
-    │   │   │       ├── subscription-seat-reconcile.constants.ts
-    │   │   │       ├── subscription-seat-reconcile.processor.ts
-    │   │   │       ├── subscription-seat-sync.processor.ts
-    │   │   │       └── subscription-seat-sync.worker.ts
+    │   │   │       └── subscription-plan-state-check.worker.ts
     │   │   │   ├── billing-account.serializer.ts
     │   │   │   ├── payment-provider.port.ts
     │   │   │   ├── stripe-payment-provider.ts
@@ -2025,6 +2083,7 @@ src/
     │   │   │   ├── __tests__/
     │   │   │   │   ├── integration/
     │   │   │   │   │   ├── organization-audit-logs.integration.test.ts
+    │   │   │   │   │   ├── organization-currency.integration.test.ts
     │   │   │   │   │   ├── organization-profile-fields.integration.test.ts
     │   │   │   │   │   ├── organization-slug-logo-color.integration.test.ts
     │   │   │   │   │   ├── organization-status.integration.test.ts
@@ -2032,6 +2091,7 @@ src/
     │   │   │   │   └── unit/
     │   │   │   │   │   ├── default-active-organization.db.unit.test.ts
     │   │   │   │   │   ├── organization-capability.unit.test.ts
+    │   │   │   │   │   ├── organization-currency-migration.db.unit.test.ts
     │   │   │   │   │   ├── organization-logo-color.db.unit.test.ts
     │   │   │   │   │   ├── organization-membership-lookups.db.unit.test.ts
     │   │   │   │   │   ├── organization-offboarding-reconcile.processor.unit.test.ts
@@ -2159,6 +2219,7 @@ src/
     │   │   │       ├── integration/
     │   │   │       │   └── permissions.integration.test.ts
     │   │   │       └── unit/
+    │   │   │       │   ├── assert-grantable-permissions.util.unit.test.ts
     │   │   │       │   ├── authorization.service.configuration.unit.test.ts
     │   │   │       │   ├── authorization.service.unit.test.ts
     │   │   │       │   ├── permission-cache-lock-order.policy.unit.test.ts
@@ -2773,6 +2834,7 @@ src/
     │   ├── settle-check.config.ts
     │   ├── settle-check.evaluate.ts
     │   ├── settle-check.ts
+    │   ├── stripe-subscription-quantity-reset.ts
     │   ├── stripe-subscription-reconcile.ts
     │   ├── verify-base.ts
     │   └── worker-drain.ts
@@ -2996,7 +3058,6 @@ src/
     │   │   ├── field-secret-encryption.util.ts
     │   │   ├── image-location.util.ts
     │   │   ├── jwt.util.ts
-    │   │   ├── password.util.ts
     │   │   ├── response-encryption-keyring.util.ts
     │   │   ├── safe-webhook-url-for-logs.util.ts
     │   │   ├── secrets-sub-key.util.ts
@@ -3120,6 +3181,7 @@ src/
     │   │   │   ├── customer.create.response.json
     │   │   │   ├── customer.retrieve.default-pm.response.json
     │   │   │   ├── customer.update.default-pm.response.json
+    │   │   │   ├── invoice.create-preview.response.json
     │   │   │   ├── invoices.list.response.json
     │   │   │   ├── payment-method.detach.response.json
     │   │   │   ├── payment-method.retrieve.response.json
@@ -3164,6 +3226,7 @@ src/
     │   ├── turnstile.live.contract.test.ts
     │   └── webhook-request-id-forward.contract.test.ts
     ├── e2e/
+    │   ├── account-security.e2e.test.ts
     │   ├── billing-onboarding.e2e.test.ts
     │   ├── data-export-deletion.e2e.test.ts
     │   ├── e2e.overview.md
@@ -3177,6 +3240,7 @@ src/
     │   ├── organization-api-key.factory.ts
     │   ├── organization-notification-policy.factory.ts
     │   ├── organization.factory.ts
+    │   ├── plan-price.factory.ts
     │   ├── plan.factory.ts
     │   ├── user-data-export.factory.ts
     │   ├── user.factory.ts
@@ -3335,7 +3399,6 @@ src/
     │   │   ├── provider-outage-pause.integration.test.ts
     │   │   ├── readiness-provider-pause.integration.test.ts
     │   │   ├── stripe-webhook-enqueue-dedupe.integration.test.ts
-    │   │   ├── subscription-seat-sync-serialization.integration.test.ts
     │   │   ├── transactional-outbox.integration.test.ts
     │   │   ├── worker-database-slot-limiter.integration.test.ts
     │   │   ├── worker-failure-redaction.integration.test.ts
@@ -3454,7 +3517,8 @@ src/
     │   │   ├── oauth-callback.security.test.ts
     │   │   ├── open-redirect.security.test.ts
     │   │   ├── privilege-escalation.security.test.ts
-    │   │   └── session-invalidation.security.test.ts
+    │   │   ├── session-invalidation.security.test.ts
+    │   │   └── strong-step-up-gate-matrix.security.test.ts
     │   ├── authz/
     │   │   ├── admin-only.security.test.ts
     │   │   ├── auth-token-flow.security.test.ts
@@ -3545,6 +3609,7 @@ src/
     │   │   ├── tenant-rls-concurrency.security.test.ts
     │   │   ├── upload-rls.security.test.ts
     │   │   ├── uploads-offboarding-rls.security.test.ts
+    │   │   ├── user-last-active.security.test.ts
     │   │   ├── user-public-id-resolver.security.test.ts
     │   │   ├── worker-context-rls-backstop.security.test.ts
     │   │   ├── worker-rls-context.security.test.ts
@@ -3813,6 +3878,7 @@ src/
     │   │   ├── secrets-key-rotate.db.unit.test.ts
     │   │   ├── settle-check.config.unit.test.ts
     │   │   ├── settle-check.evaluate.unit.test.ts
+    │   │   ├── stripe-subscription-quantity-reset.unit.test.ts
     │   │   ├── validate-domain.unit.test.ts
     │   │   └── validate-test-naming.unit.test.ts
     │   ├── services/
@@ -3939,7 +4005,6 @@ src/
     │   │   │   ├── image-location.util.unit.test.ts
     │   │   │   ├── jwt-key-material.unit.test.ts
     │   │   │   ├── jwt.util.unit.test.ts
-    │   │   │   ├── password.util.unit.test.ts
     │   │   │   ├── response-encryption-keyring.util.unit.test.ts
     │   │   │   ├── secrets-sub-key.util.unit.test.ts
     │   │   │   ├── sensitive-redaction.util.unit.test.ts

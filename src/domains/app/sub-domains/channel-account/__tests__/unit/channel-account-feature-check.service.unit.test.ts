@@ -79,7 +79,6 @@ function serviceWith({
     trialEndsAt: null,
     plan: features === null ? null : { publicId: 'pln_x', name: 'Plan' },
     features,
-    seatLimit: null,
     defaultedKeys: [],
     overrides: [],
     isPlanChoiceRequired: false,
@@ -143,15 +142,15 @@ describe('ChannelAccountService.canChannelAccountUseFeature (CA11, P50, P61)', (
     });
   });
 
-  it('refuses every PRO switch Free keeps off, allows broadcasts and segments on Free (change-plan-gates P13) and every PRO switch on Creator (P83)', async () => {
+  it('refuses only email_ask, phone_ask and reply_like_person on Free, allows every other PRO switch on Free (change-plan-gates P13, change-flowdm-no-limits PL1) and every PRO switch on Creator (P83)', async () => {
     const free = serviceWith({ features: FREE_PLAN_FEATURES });
     const creator = serviceWith({ features: CREATOR_PLAN_FEATURES });
-    const onForFree: readonly string[] = ['broadcasts', 'segments'];
+    const offForFree: readonly string[] = ['email_ask', 'phone_ask', 'reply_like_person'];
     for (const feature of PRO_PLAN_FEATURE_KEYS) {
       expect(await check(free, feature), feature).toEqual(
-        onForFree.includes(feature)
-          ? { isAllowed: true }
-          : { isAllowed: false, reason: 'plan_lacks_feature' },
+        offForFree.includes(feature)
+          ? { isAllowed: false, reason: 'plan_lacks_feature' }
+          : { isAllowed: true },
       );
       expect(await check(creator, feature)).toEqual({ isAllowed: true });
     }

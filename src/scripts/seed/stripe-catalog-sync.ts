@@ -1,7 +1,7 @@
 /**
  * The Stripe sandbox catalog sync behind `pnpm db:seed:stripe-catalog`: gives each paid plan the
- * Stripe product and the monthly and yearly prices its amounts call for, so a subscription to it
- * can be created and paid against a Stripe sandbox. The Stripe client is a parameter, so the sync
+ * Stripe product and one Stripe price per plan price (currency × cycle, `billing.plan_prices`), so a
+ * subscription to it can be created and paid against a Stripe sandbox. The Stripe client is a parameter, so the sync
  * runs against a fake in its unit test.
  */
 import type Stripe from 'stripe';
@@ -16,29 +16,36 @@ const CYCLE_INTERVAL: Readonly<Record<CatalogBillingCycle, 'month' | 'year'>> = 
   yearly: 'year',
 };
 
-/** A plan as the sync reads it from `billing.plans`. */
+/** One offered price of a plan as the sync reads it from `billing.plan_prices`. */
+export interface CatalogPrice {
+  publicId: string;
+  /** ISO currency code, upper-case (`INR`, `USD`). */
+  currency: string;
+  cycle: CatalogBillingCycle;
+  /** The whole interval's amount in the currency's major unit (`'10.00'`). */
+  amount: string;
+  stripePriceId: string | null;
+}
+
+/** A plan as the sync reads it: `billing.plans` with its offered prices. */
 export interface CatalogPlan {
   publicId: string;
   name: string;
-  currency: string;
-  priceMonthly: string;
-  priceYearly: string;
   stripeProductId: string | null;
-  stripePriceMonthlyId: string | null;
-  stripePriceYearlyId: string | null;
+  prices: readonly CatalogPrice[];
 }
 
-/** The Stripe ids the sync writes back onto a plan. */
+/** The Stripe ids the sync writes back: the plan's product and each price whose Stripe price changed. */
 export interface CatalogPlanUpdate {
   publicId: string;
   stripeProductId: string | null;
-  stripePriceMonthlyId: string | null;
-  stripePriceYearlyId: string | null;
+  prices: { publicId: string; stripePriceId: string | null }[];
 }
 
-/** What the sync did — or, in a dry run, would do — for one plan's cycle. */
+/** What the sync did — or, in a dry run, would do — for one price of a plan. */
 export interface CatalogPriceOutcome {
   plan: string;
+  currency: string;
   cycle: CatalogBillingCycle;
   lookupKey: string;
   action: 'kept' | 'created' | 'replaced' | 'would-create' | 'would-replace';
@@ -68,55 +75,45 @@ export function assertStripeSandboxKey(secretKey: string | undefined): void {
 }
 
 /**
- * The lookup key of a plan's price on a cycle (`<project slug>:plan:starter:monthly`): how a
- * re-run finds the price it made instead of making another.
+ * The lookup key of a plan's price in a currency on a cycle (`<project slug>:plan:starter:usd:monthly`):
+ * how a re-run finds the price it made instead of making another. The currency is part of the key
+ * (change-billing-and-team routes-final § 1.10): a plan has one Stripe price per currency and cycle.
  */
 export function catalogLookupKey({
   planName,
+  currency,
   cycle,
 }: {
   planName: string;
+  currency: string;
   cycle: CatalogBillingCycle;
 }): string {
   const slug = planName
     .toLowerCase()
     .replaceAll(/[^a-z0-9]+/g, '-')
     .replaceAll(/^-|-$/g, '');
-  return `${PROJECT_SLUG}:plan:${slug}:${cycle}`;
+  return `${PROJECT_SLUG}:plan:${slug}:${currency.toLowerCase()}:${cycle}`;
 }
 
-/** A plan's amount on a cycle in the currency's minor unit (cents): `'10.00'` → `1000`. */
-export function catalogMinorAmount({
-  plan,
-  cycle,
-}: {
-  plan: CatalogPlan;
-  cycle: CatalogBillingCycle;
-}): number {
-  return Math.round(Number(cycle === 'monthly' ? plan.priceMonthly : plan.priceYearly) * 100);
+/**
+ * A price's amount in the currency's minor unit: `'10.00'` → `1000` (cents, paise — both INR and
+ * USD have two decimals).
+ */
+export function catalogMinorAmount(price: Pick<CatalogPrice, 'amount'>): number {
+  return Math.round(Number(price.amount) * 100);
 }
 
-/** The cycles a plan is charged on — those with an amount above zero (Free has none). */
-export function catalogBilledCycles(plan: CatalogPlan): CatalogBillingCycle[] {
-  return (['monthly', 'yearly'] as const).filter(
-    (cycle) => catalogMinorAmount({ plan, cycle }) > 0,
-  );
+/** The prices a plan is charged — those with an amount above zero (Free has none). */
+export function catalogBilledPrices(plan: CatalogPlan): CatalogPrice[] {
+  return plan.prices.filter((price) => catalogMinorAmount(price) > 0);
 }
 
-/** Whether a Stripe price charges what the plan asks on that cycle. */
-function priceMatches({
-  price,
-  plan,
-  cycle,
-}: {
-  price: Stripe.Price;
-  plan: CatalogPlan;
-  cycle: CatalogBillingCycle;
-}): boolean {
+/** Whether a Stripe price charges what the plan price asks: amount, currency and interval. */
+function priceMatches({ price, wanted }: { price: Stripe.Price; wanted: CatalogPrice }): boolean {
   return (
-    price.unit_amount === catalogMinorAmount({ plan, cycle }) &&
-    price.currency === plan.currency.toLowerCase() &&
-    price.recurring?.interval === CYCLE_INTERVAL[cycle]
+    price.unit_amount === catalogMinorAmount(wanted) &&
+    price.currency === wanted.currency.toLowerCase() &&
+    price.recurring?.interval === CYCLE_INTERVAL[wanted.cycle]
   );
 }
 
@@ -126,7 +123,7 @@ function productIdOf(price: Stripe.Price): string {
 }
 
 /**
- * Syncs one plan: keeps each price that already charges the plan's amount, and creates the
+ * Syncs one plan: keeps each price that already charges the plan price's amount, and creates the
  * rest (moving the lookup key onto a replacement when the amount changed).
  */
 async function syncPlan({
@@ -138,14 +135,20 @@ async function syncPlan({
   plan: CatalogPlan;
   dryRun: boolean;
 }): Promise<{ update: CatalogPlanUpdate; outcomes: CatalogPriceOutcome[] }> {
-  const cycles = catalogBilledCycles(plan);
-  const lookupKeys = cycles.map((cycle) => catalogLookupKey({ planName: plan.name, cycle }));
+  const billed = catalogBilledPrices(plan).map((price) => ({
+    price,
+    lookupKey: catalogLookupKey({
+      planName: plan.name,
+      currency: price.currency,
+      cycle: price.cycle,
+    }),
+  }));
   const found = new Map<string, Stripe.Price>();
-  if (lookupKeys.length > 0) {
+  if (billed.length > 0) {
     const listed = await stripe.prices.list({
-      lookup_keys: lookupKeys,
+      lookup_keys: billed.map(({ lookupKey }) => lookupKey),
       active: true,
-      limit: lookupKeys.length,
+      limit: billed.length,
     });
     for (const price of listed.data) {
       if (price.lookup_key) found.set(price.lookup_key, price);
@@ -154,22 +157,20 @@ async function syncPlan({
 
   let productId =
     plan.stripeProductId ?? [...found.values()].map(productIdOf).find(Boolean) ?? null;
-  const priceIds: Record<CatalogBillingCycle, string | null> = { monthly: null, yearly: null };
+  const prices: CatalogPlanUpdate['prices'] = [];
   const outcomes: CatalogPriceOutcome[] = [];
 
-  for (const cycle of cycles) {
-    const lookupKey = catalogLookupKey({ planName: plan.name, cycle });
+  for (const { price: wanted, lookupKey } of billed) {
+    const named = { plan: plan.name, currency: wanted.currency, cycle: wanted.cycle, lookupKey };
     const existing = found.get(lookupKey);
-    if (existing && priceMatches({ price: existing, plan, cycle })) {
-      priceIds[cycle] = existing.id;
-      outcomes.push({ plan: plan.name, cycle, lookupKey, action: 'kept', priceId: existing.id });
+    if (existing && priceMatches({ price: existing, wanted })) {
+      prices.push({ publicId: wanted.publicId, stripePriceId: existing.id });
+      outcomes.push({ ...named, action: 'kept', priceId: existing.id });
       continue;
     }
     if (dryRun) {
       outcomes.push({
-        plan: plan.name,
-        cycle,
-        lookupKey,
+        ...named,
         action: existing ? 'would-replace' : 'would-create',
         priceId: null,
       });
@@ -184,31 +185,28 @@ async function syncPlan({
     }
     const created = await stripe.prices.create({
       product: productId,
-      currency: plan.currency.toLowerCase(),
-      unit_amount: catalogMinorAmount({ plan, cycle }),
-      recurring: { interval: CYCLE_INTERVAL[cycle] },
+      currency: wanted.currency.toLowerCase(),
+      unit_amount: catalogMinorAmount(wanted),
+      recurring: { interval: CYCLE_INTERVAL[wanted.cycle] },
       lookup_key: lookupKey,
       // A changed amount gets a new price; the key moves to it, so the next run keeps it.
       transfer_lookup_key: existing !== undefined,
-      nickname: `${plan.name} ${cycle}`,
-      metadata: { source: PROJECT_SLUG, plan_id: plan.publicId },
+      nickname: `${plan.name} ${wanted.currency} ${wanted.cycle}`,
+      metadata: { source: PROJECT_SLUG, plan_id: plan.publicId, plan_price_id: wanted.publicId },
     });
-    priceIds[cycle] = created.id;
-    outcomes.push({
-      plan: plan.name,
-      cycle,
-      lookupKey,
-      action: existing ? 'replaced' : 'created',
-      priceId: created.id,
-    });
+    prices.push({ publicId: wanted.publicId, stripePriceId: created.id });
+    outcomes.push({ ...named, action: existing ? 'replaced' : 'created', priceId: created.id });
   }
 
   return {
     update: {
       publicId: plan.publicId,
       stripeProductId: productId,
-      stripePriceMonthlyId: priceIds.monthly,
-      stripePriceYearlyId: priceIds.yearly,
+      prices: prices.filter(
+        (synced) =>
+          synced.stripePriceId !==
+          plan.prices.find((price) => price.publicId === synced.publicId)?.stripePriceId,
+      ),
     },
     outcomes,
   };
@@ -218,14 +216,16 @@ async function syncPlan({
  * Syncs the plan catalog with the Stripe sandbox and returns the plans whose Stripe ids changed.
  *
  * @remarks
- * - **Algorithm:** for each plan, the prices it is charged on (amount above zero) are looked up
- *   by {@link catalogLookupKey}; one that charges the plan's amount, currency and interval is
- *   kept, any other is created on the plan's product (made once, when the plan has none). A plan
- *   with no charged cycle — Free — is left without prices: it is the tier an organization with no
- *   subscription is on, never one it subscribes to.
+ * - **Algorithm:** for each plan, the prices it is charged (amount above zero, one per currency
+ *   and cycle — `billing.plan_prices`) are looked up by {@link catalogLookupKey}; one that charges
+ *   the price's amount, currency and interval is kept, any other is created on the plan's product
+ *   (made once, when the plan has none). A plan with no charged price — Free — is left without
+ *   prices: it is the tier an organization with no subscription is on, never one it subscribes to.
  * - **Side effects:** creates Stripe products and prices unless `dryRun`; never writes Postgres —
- *   the caller writes the returned updates.
- * - **Notes:** idempotent: a second run keeps every price and returns no updates.
+ *   the caller writes the returned updates (the plan's product, each changed price's Stripe price).
+ * - **Notes:** idempotent: a second run keeps every price and returns no updates. The lookup key
+ *   names the currency since change-billing-and-team R1, so the first run after it makes new USD
+ *   prices under the new keys once.
  */
 export async function syncStripeCatalog({
   stripe,
@@ -243,11 +243,9 @@ export async function syncStripeCatalog({
     outcomes.push(...synced.outcomes);
     if (dryRun || synced.outcomes.length === 0) continue;
     const { update } = synced;
-    const changed =
-      update.stripeProductId !== plan.stripeProductId ||
-      update.stripePriceMonthlyId !== plan.stripePriceMonthlyId ||
-      update.stripePriceYearlyId !== plan.stripePriceYearlyId;
-    if (changed) updates.push(update);
+    if (update.stripeProductId !== plan.stripeProductId || update.prices.length > 0) {
+      updates.push(update);
+    }
   }
   return { updates, outcomes };
 }

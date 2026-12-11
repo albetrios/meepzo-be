@@ -20,8 +20,10 @@ let instagramPlanChangeEventHandlersRegistered = false;
  * @remarks
  * - **Algorithm:** the job id is `plan-change-<org>-<change>-<key>` — the payload's `change_key`
  *   (the plan-state check's findings: a repeat is dropped while the finished job keeps its id), else
- *   a fresh key (each route or Stripe event is its own change); the input carries the change and the
- *   kept accounts. Billing never touches app tables; the task reads the plan itself.
+ *   a fresh key (each route or Stripe event is its own change); the input carries the change and
+ *   `keptChannelAccountPublicIds: null` — no plan holds an account over a count, so no pick is
+ *   passed on (change-flowdm-no-limits IS9; the field stays in the job one release so an old worker
+ *   still parses it). Billing never touches app tables; the task reads the plan itself.
  * - **Failure modes:** an add failure is logged (`app.plan_change.enqueue_failed`), never thrown —
  *   the 15-minute backup (WC-38) and the next check finding put the stops right.
  * - **Side effects:** at most one job.
@@ -40,10 +42,7 @@ export async function onPlanStateChangedEvent(
         changeKey: payload.change_key ?? `${Date.now()}_${randomBytes(4).toString('hex')}`,
       }),
       organizationPublicId: payload.organizationPublicId,
-      taskInput: {
-        change: payload.change,
-        keptChannelAccountPublicIds: payload.kept_channel_account_public_ids,
-      },
+      taskInput: { change: payload.change, keptChannelAccountPublicIds: null },
     });
   } catch (error) {
     logger.warn(

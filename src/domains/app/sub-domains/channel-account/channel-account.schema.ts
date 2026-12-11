@@ -26,8 +26,8 @@ import { META_PERMISSION_NAMES_MAX } from '@/domains/app/sub-domains/channel-con
 /**
  * `app.channel_accounts` — one connected inbox of an organization, whatever its channel
  * (feat-instagram-dm-sending routes-final § 1B.3, P42): an Instagram professional account now, a
- * Facebook Page later (D27). Many per organization up to the plan's limit (D26, counted at the pick
- * under the organization lock); one row per organization and provider account, so a pick brings a
+ * Facebook Page later (D27). Many per organization — no plan caps them (change-flowdm-no-limits CC1;
+ * the pick runs under the organization lock); one row per organization and provider account, so a pick brings a
  * revoked one back; one not-revoked row per provider account across organizations (CAQ1, P60).
  *
  * @remarks

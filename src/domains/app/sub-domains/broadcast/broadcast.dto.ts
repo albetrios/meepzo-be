@@ -7,7 +7,7 @@ import {
 } from '@/shared/utils/validation/record-fields.util.js';
 import { trimmedStringMinMax } from '@/shared/utils/validation/validation.util.js';
 import { automationMessageSchema } from '@/domains/app/sub-domains/automation/automation-steps.dto.js';
-import { segmentConditionsSchema } from '@/domains/app/sub-domains/broadcast/broadcast-segment/broadcast-segment.dto.js';
+import { segmentConditionsBodySchema } from '@/domains/app/sub-domains/broadcast/broadcast-segment/broadcast-segment-condition.dto.js';
 import {
   BROADCAST_MESSAGES_MAX_BYTES,
   BROADCAST_MESSAGES_MAX_COUNT,
@@ -37,6 +37,12 @@ const automationIdSchema = z
 
 /** A broadcast name: 1–255 after trim; duplicates allowed (BC8). */
 const broadcastNameSchema = trimmedStringMinMax({ min: 1, max: BROADCAST_NAME_MAX_LENGTH });
+
+/**
+ * Whether people in an automation are skipped at the audience build (feat-audience BC1): a boolean,
+ * `true` when a create leaves it out.
+ */
+const skipInAutomationSchema = z.boolean();
 
 /**
  * The messages (BC8): the automation's message-list shape — its DTO schema reused, one schema
@@ -91,16 +97,18 @@ function hasOneAudienceAtMost(value: {
 
 /**
  * Body of `POST /app/broadcasts` (route 71, 7.A.8): `channel_account_id` and `name`; optional
- * `segment_id` or `conditions` (never both), `messages` (0–3) and `start_automation_id`. Strict.
+ * `segment_id` or `conditions` (never both), `messages` (0–3), `start_automation_id` and
+ * `skip_in_automation` (default `true`, feat-audience BC1). Strict.
  */
 export const createBroadcastBodyDto = z
   .object({
     channel_account_id: channelAccountIdSchema,
     name: broadcastNameSchema,
     segment_id: segmentIdSchema.nullish(),
-    conditions: segmentConditionsSchema.nullish(),
+    conditions: segmentConditionsBodySchema.nullish(),
     messages: broadcastMessagesSchema.optional(),
     start_automation_id: automationIdSchema.nullish(),
+    skip_in_automation: skipInAutomationSchema.optional(),
   })
   .strict()
   .refine(hasOneAudienceAtMost, {
@@ -113,16 +121,18 @@ export type CreateBroadcastBodyInput = z.infer<typeof createBroadcastBodyDto>;
 
 /**
  * Body of `PATCH /app/broadcasts/{broadcast_id}` (route 73, 7.A.8): at least one of `name`,
- * `segment_id`, `conditions`, `messages`, `start_automation_id` — sending one audience clears the
- * other, `null` clears it; optional `expected_updated_at` (→ `409 record_changed`). Strict.
+ * `segment_id`, `conditions`, `messages`, `start_automation_id`, `skip_in_automation` (feat-audience
+ * BC1) — sending one audience clears the other, `null` clears it; optional `expected_updated_at`
+ * (→ `409 record_changed`). Strict.
  */
 export const updateBroadcastBodyDto = z
   .object({
     name: broadcastNameSchema.optional(),
     segment_id: segmentIdSchema.nullish(),
-    conditions: segmentConditionsSchema.nullish(),
+    conditions: segmentConditionsBodySchema.nullish(),
     messages: broadcastMessagesSchema.optional(),
     start_automation_id: automationIdSchema.nullish(),
+    skip_in_automation: skipInAutomationSchema.optional(),
     expected_updated_at: expectedUpdatedAtSchema,
   })
   .strict()
@@ -132,7 +142,8 @@ export const updateBroadcastBodyDto = z
       value.segment_id !== undefined ||
       value.conditions !== undefined ||
       value.messages !== undefined ||
-      value.start_automation_id !== undefined,
+      value.start_automation_id !== undefined ||
+      value.skip_in_automation !== undefined,
     { message: 'errors:validation.sendAtLeastOneField' },
   )
   .refine(hasOneAudienceAtMost, {

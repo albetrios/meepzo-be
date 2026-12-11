@@ -25,7 +25,7 @@ export interface InstagramAccountEffectiveLimitsOutput {
 
 /**
  * The Instagram account settings object (feat-instagram-dm-sending routes-final § 2.B.6) — route
- * 12's answer and the `settings` inside the channel account's `instagram` part (routes 7, 9–11).
+ * 12's answer and the `settings` inside the channel account's `instagram` part (routes 7, 9, 10).
  *
  * @remarks
  * Snake_case wire keys; each owner limit is the saved value or `null` (= the settings file's);

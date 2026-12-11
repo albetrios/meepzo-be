@@ -10,9 +10,11 @@ export const apiKeyIdParamsDto = z
   .strict();
 
 /**
- * Zod schema for `POST /api/v1/organization/api-keys` — requires a
- * human label, 1–50 scope strings, and an optional `expires_in_days`
- * (1–365). The raw secret is generated server-side and returned only once.
+ * Zod schema for `POST /api/v1/tenancy/organization/api-keys` — requires a
+ * human label; optional 1–50 scope strings and an optional `expires_in_days`
+ * (1–365). Left out, `scopes` becomes everything the creator may grant
+ * (change-sign-in AK4); `[]` and `null` stay invalid. The raw secret is
+ * generated server-side and returned only once.
  */
 export const createOrganizationApiKeyDto = z
   .object({
@@ -20,7 +22,8 @@ export const createOrganizationApiKeyDto = z
     scopes: z
       .array(trimmedStringMinMax({ min: 1, max: 100 }))
       .min(1)
-      .max(50),
+      .max(50)
+      .optional(),
     expires_in_days: z.number().int().min(1).max(365).optional().nullable(),
   })
   .strict();

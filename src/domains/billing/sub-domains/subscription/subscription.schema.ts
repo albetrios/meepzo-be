@@ -39,10 +39,8 @@ export const subscriptions = billingSchema
       provider_subscription_id: varchar('provider_subscription_id', { length: 255 }),
       provider_customer_id: varchar('provider_customer_id', { length: 255 }),
       billing_cycle: varchar('billing_cycle', { length: 20 }).notNull(),
-      // REQ-4: the billed seat quantity — the Stripe subscription item quantity,
-      // which the seat sync sets to the member count. NULL = not yet synced. The
-      // seat ceiling is the plan's included_seats, raised only by a quantity above
-      // it (never this column alone — launch ROUTE #165).
+      // REQ-4's billed seat quantity. No code reads or writes it since change-flowdm-no-limits
+      // (SB3, SW2 — no seats, Stripe bills one); the column and its check go in release 2 (D12).
       seats: integer('seats'),
       status: varchar('status', { length: 20 }).notNull().default('TRIALING'),
       current_period_start: timestamp('current_period_start', { withTimezone: true }).notNull(),
@@ -58,6 +56,9 @@ export const subscriptions = billingSchema
         { onDelete: 'restrict' },
       ),
       scheduled_change_at: timestamp('scheduled_change_at', { withTimezone: true }),
+      // change-billing-and-team D7, D10: the interval a scheduled change moves to (a yearly → monthly
+      // move waits for the end of the paid year) — set only with `scheduled_plan_id`, cleared with it.
+      scheduled_billing_cycle: varchar('scheduled_billing_cycle', { length: 20 }),
       downgrade_keep: jsonb('downgrade_keep').$type<string[]>(),
       last_stripe_event_created_at: timestamp('last_stripe_event_created_at', {
         withTimezone: true,
@@ -93,8 +94,10 @@ export const subscriptions = billingSchema
         .where(sql`${table.status} NOT IN ('CANCELED', 'INCOMPLETE_EXPIRED')`),
       index('idx_subscriptions_org_status').on(table.organization_id, table.status),
       index('idx_subscriptions_plan').on(table.plan_id),
-      // feat-instagram-dm-sending § 8.B.3: "the organization had a trial" (BL7), the plan-state
-      // check's trial notices and grace sweep (WC-59), and the scheduled plan's foreign key.
+      // feat-instagram-dm-sending § 8.B.3. `idx_subscriptions_org_trialled` served "the organization
+      // had a trial" (BL7); nothing reads it since change-flowdm-no-limits (no new trial), and it
+      // goes in release 2 (D17). The others: the plan-state check's trial notices and grace sweep
+      // (WC-59), and the scheduled plan's foreign key.
       index('idx_subscriptions_org_trialled')
         .on(table.organization_id)
         .where(sql`${table.trial_end} IS NOT NULL`),
@@ -117,13 +120,19 @@ export const subscriptions = billingSchema
         sql`${table.status} IN ('TRIALING', 'ACTIVE', 'PAST_DUE', 'CANCELED', 'PAUSED', 'UNPAID', 'INCOMPLETE', 'INCOMPLETE_EXPIRED')`,
       ),
       check('chk_subs_cycle', sql`${table.billing_cycle} IN ('MONTHLY', 'YEARLY')`),
-      // REQ-4: a NULL seat count means "not yet synced from Stripe"; any concrete value is non-negative.
+      // REQ-4: a stored seat count is non-negative. Unread since change-flowdm-no-limits; goes in release 2.
       check('chk_subs_seats', sql`${table.seats} IS NULL OR ${table.seats} >= 0`),
       check('chk_subs_period', sql`${table.current_period_end} > ${table.current_period_start}`),
       check('chk_subs_updated', sql`${table.updated_at} >= ${table.created_at}`),
       check(
         'chk_subs_scheduled_change',
         sql`(${table.scheduled_plan_id} IS NULL) = (${table.scheduled_change_at} IS NULL)`,
+      ),
+      // change-billing-and-team D10: a scheduled interval only beside a scheduled plan. The
+      // migration's expand-phase trigger clears it when the previous release clears the plan alone.
+      check(
+        'chk_subs_scheduled_billing_cycle',
+        sql`${table.scheduled_billing_cycle} IS NULL OR (${table.scheduled_plan_id} IS NOT NULL AND ${table.scheduled_billing_cycle} IN ('MONTHLY', 'YEARLY'))`,
       ),
       check(
         'chk_subs_downgrade_keep',

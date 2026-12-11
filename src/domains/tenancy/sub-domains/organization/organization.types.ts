@@ -1,4 +1,4 @@
-import type { OrganizationLogoColor } from './organization.constants.js';
+import type { OrganizationCurrency, OrganizationLogoColor } from './organization.constants.js';
 
 /** Internal domain row mirroring `tenancy.organizations` — includes audit columns and soft-delete. */
 export interface Organization {
@@ -17,8 +17,8 @@ export interface Organization {
   stripe_customer_id: string | null;
   /** IANA time zone its timed work runs in (D41). */
   timezone: string;
-  /** Always `INR` at launch (server-set). */
-  currency: string;
+  /** `INR` or `USD` — set once at creation from the creating address's country (D3, D4). */
+  currency: OrganizationCurrency;
   deleted_at: Date | null;
   deletion_started_at: Date | null;
   created_at: Date;
@@ -46,8 +46,13 @@ export interface OrganizationOutput {
   logo_color: OrganizationLogoColor;
   /** IANA time zone its timed work runs in (D41). */
   timezone: string;
-  /** Always `INR` at launch. */
-  currency: string;
+  /**
+   * `INR` or `USD` (change-billing-and-team D3): the currency it is shown prices and billed in — set
+   * by the server once, when it is created, from the country of the address it was created from
+   * (India → `INR`, anything else or unknown → `USD`; a personal organization is `USD`). Never
+   * written by a client; no route changes it.
+   */
+  currency: OrganizationCurrency;
   created_at: string;
   updated_at: string;
 }
@@ -85,6 +90,8 @@ export interface OrganizationBillingContext {
   slug: string | null;
   type: string;
   stripe_customer_id: string | null;
+  /** The currency every price it is charged is picked in (change-billing-and-team K2, SB1). */
+  currency: OrganizationCurrency;
 }
 
 /** Organization fields required for membership flows within the tenancy domain. */

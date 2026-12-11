@@ -64,7 +64,7 @@ export function membershipRoutes(deps: MembershipRoutesDeps): FastifyPluginAsync
         schema: {
           summary: 'List memberships',
           description:
-            "The team list — every status, with roles and the pending invite. Filters: q (name or email), status, role_id (main or extra role); include_ended=true adds ended members. Sort by created_at (default) or name. meta.counts_by_role lists each role that is a live member's main role with how many hold it (Owner first), whatever the filters. Requires membership:read.",
+            "The team list — every status, with roles, the pending invite and each member's last activity (user.last_active_at, null = never). Filters: q (name or email), status, role_id (main or extra role); include_ended=true adds ended members. Sort by created_at (default) or name. meta.counts_by_role lists each role that is a live member's main role with how many hold it (Owner first), whatever the filters. Requires membership:read.",
           tags: ['Membership'],
         },
       },
@@ -78,7 +78,7 @@ export function membershipRoutes(deps: MembershipRoutesDeps): FastifyPluginAsync
         schema: {
           summary: 'Get membership',
           description:
-            'One member — live or ended — with the login summary, roles and staff profile. Requires membership:read.',
+            'One member — live or ended — with the login summary (and its last_active_at), roles and staff profile. Requires membership:read.',
           tags: ['Membership'],
           params: membershipIdParamsDto,
         },
@@ -108,7 +108,7 @@ export function membershipRoutes(deps: MembershipRoutesDeps): FastifyPluginAsync
         config: {
           ...ORGANIZATION_SCOPED_AUTHED_RATE_LIMIT.config,
           idempotencyRequired: true,
-          planGate: { gates: ['limit:seats'] },
+          planGate: { open: PLAN_GATE_OPEN_REASON.TEAM },
         },
         onRequest: [app.authenticate],
         preHandler: [requireOrganizationPermission(TENANCY_PERMISSIONS.MEMBERSHIP_CREATE)],
@@ -128,14 +128,14 @@ export function membershipRoutes(deps: MembershipRoutesDeps): FastifyPluginAsync
         // R4: organization-scoped admin mutation — cap per (organization, actor).
         config: {
           ...ORGANIZATION_SCOPED_AUTHED_RATE_LIMIT.config,
-          planGate: { gates: ['limit:seats'] },
+          planGate: { open: PLAN_GATE_OPEN_REASON.TEAM },
         },
         onRequest: [app.authenticate],
         preHandler: [requireOrganizationPermission(TENANCY_PERMISSIONS.MEMBERSHIP_UPDATE)],
         schema: {
           summary: 'Update membership',
           description:
-            "Changes a live member's status (active or suspended), roles (role_ids, main first — replaces the list) and staff profile; an ended member takes display_name only. The owner's status and roles cannot change. expected_updated_at refuses a stale save. Requires membership:update.",
+            "Changes a live member's status (active or suspended), roles (role_ids, main first — replaces the list) and staff profile; an ended member takes display_name only. The owner's status and main role cannot change (403 owner_membership_fixed); the owner may set their own extra roles. Any other member cannot change their own roles (403 own_role_fixed) — sending their current roles unchanged with other fields passes. expected_updated_at refuses a stale save. Requires membership:update.",
           tags: ['Membership'],
           params: membershipIdParamsDto,
           body: updateMembershipDto,
@@ -171,14 +171,14 @@ export function membershipRoutes(deps: MembershipRoutesDeps): FastifyPluginAsync
         config: {
           ...ORGANIZATION_SCOPED_AUTHED_RATE_LIMIT.config,
           idempotencyRequired: true,
-          planGate: { gates: ['limit:seats'] },
+          planGate: { open: PLAN_GATE_OPEN_REASON.TEAM },
         },
         onRequest: [app.authenticate],
         preHandler: [requireOrganizationPermission(TENANCY_PERMISSIONS.MEMBERSHIP_DELETE)],
         schema: {
           summary: 'Restore membership',
           description:
-            "Undoes a member's removal — the membership is live again with its status, roles and profile, and its name follows the profile again; its API keys stay revoked. A live membership is a 409, as is a person who rejoined since, or no free seat; so is an end only the person can undo (409 `membership_not_restorable`: they left, deleted their account, declined, or their invite expired or was revoked). Restoring hands the roles back, so you must hold every code they grant (403). Requires membership:delete.",
+            "Undoes a member's removal — the membership is live again with its status, roles and profile, and its name follows the profile again; its API keys stay revoked. A live membership is a 409, as is a person who rejoined since; so is an end only the person can undo (409 `membership_not_restorable`: they left, deleted their account, declined, or their invite expired or was revoked). Restoring hands the roles back, so you must hold every code they grant (403). Requires membership:delete.",
           tags: ['Membership'],
           params: membershipIdParamsDto,
         },
@@ -212,7 +212,7 @@ export function membershipRoutes(deps: MembershipRoutesDeps): FastifyPluginAsync
         config: {
           ...STRICT_AUTHED_RATE_LIMIT.config,
           idempotencyRequired: true,
-          planGate: { open: 'the invitation already holds its seat — a new email only' },
+          planGate: { open: PLAN_GATE_OPEN_REASON.TEAM },
         },
         onRequest: [app.authenticate],
         preHandler: [requireOrganizationPermission(TENANCY_PERMISSIONS.MEMBERSHIP_UPDATE)],
@@ -308,7 +308,7 @@ export function membershipRoutes(deps: MembershipRoutesDeps): FastifyPluginAsync
         config: {
           ...STRICT_PUBLIC_RATE_LIMIT.config,
           idempotencyRequired: true,
-          planGate: { open: 'the invitation already holds its seat (seat_limit at the invite)' },
+          planGate: { open: PLAN_GATE_OPEN_REASON.TEAM },
         },
         onRequest: [app.authenticate],
         schema: {
@@ -335,7 +335,7 @@ export function membershipRoutes(deps: MembershipRoutesDeps): FastifyPluginAsync
         schema: {
           summary: 'Decline invitation',
           description:
-            'Turns down a pending invitation, expired or not. Requires sign-in with the invited, verified email. Revokes the invitation, ends the invited membership (end_reason declined), which frees its seat, and tells the inviter in the app. Returns the revoked invitation with the organization_id it was for.',
+            'Turns down a pending invitation, expired or not. Requires sign-in with the invited, verified email. Revokes the invitation, ends the invited membership (end_reason declined) and tells the inviter in the app. Returns the revoked invitation with the organization_id it was for.',
           tags: ['Invitation'],
           params: membershipInvitationIdParamsDto,
         },

@@ -425,6 +425,22 @@ describe('instagram sending watches (database)', () => {
         estimate_may_expire_count: 1,
       });
     });
+
+    it('a held plan_limit is endless too — it no longer ends at the month end (change-flowdm-no-limits IS7)', async () => {
+      await waitingOpening({ hoursOld: 1 });
+      await operatorQuery`
+        UPDATE app.channel_accounts SET plan_stop_reason = 'plan_limit', plan_stopped_at = now()
+        WHERE id = ${account.channel_account_id}`;
+      await runInstagramSendingWatchDuty({
+        duty: 'waiting-estimate',
+        dependencies: dependencies(),
+      });
+      expect(await slowLane()).toMatchObject({
+        estimate_waiting_count: 1,
+        estimate_will_go_count: 0,
+        estimate_may_expire_count: 1,
+      });
+    });
   });
 
   it('rebuilds gate 1 from the last hour of minute counts after Redis was lost (WC-21)', async () => {
@@ -441,13 +457,7 @@ describe('instagram sending watches (database)', () => {
       },
       pexpire: async () => 1,
     };
-    const gateService = new InstagramSendGateService({
-      laneService: new InstagramSendLaneService(
-        new InstagramSendLaneRepository(),
-        new InstagramSendStopRepository(),
-      ),
-      redis: fakeRedis as never,
-    });
+    const gateService = new InstagramSendGateService({ redis: fakeRedis as never });
     const keys = await rebuildInstagramGateOneFromPostgres({
       gateService,
       runInDatabaseSlot: (callback) => callback(),

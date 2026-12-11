@@ -709,9 +709,11 @@ export class ChannelConnectionRepository {
   }
 
   /**
-   * The organization lock of the channel account limit (MC7, plan:L3553): a transaction-scoped
-   * advisory lock on the organization id — two first connects of one organization have no row to
-   * lock yet. Must run inside the transaction that counts and connects.
+   * The organization lock of the channel accounts (MC7, plan:L3553): a transaction-scoped advisory
+   * lock on the organization id — two first connects of one organization have no row to lock yet.
+   * Must run inside the transaction that connects. No plan caps the accounts any more
+   * (change-flowdm-no-limits CC1); the lock keeps two picks, a pick and the plan change's pass, and
+   * a pick and the token check's clean-up apart.
    */
   async lockOrganizationForAccountLimit(organizationId: number): Promise<void> {
     await acquireResourceQuotaLock({

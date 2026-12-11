@@ -3,8 +3,9 @@ import { describe, expect, it } from 'vitest';
 import {
   assertStripeSandboxKey,
   type CatalogPlan,
+  type CatalogPrice,
   type CatalogStripeClient,
-  catalogBilledCycles,
+  catalogBilledPrices,
   catalogLookupKey,
   syncStripeCatalog,
 } from '@/scripts/seed/stripe-catalog-sync.js';
@@ -54,21 +55,44 @@ function fakeStripe() {
   return { client, products, prices };
 }
 
+/** One plan price, its public id named after the plan, currency and cycle. */
+function price({
+  planName,
+  currency = 'USD',
+  cycle,
+  amount,
+}: {
+  planName: string;
+  currency?: string;
+  cycle: CatalogPrice['cycle'];
+  amount: string;
+}): CatalogPrice {
+  return {
+    publicId: `pprc_${planName.toLowerCase()}_${currency.toLowerCase()}_${cycle}`,
+    currency,
+    cycle,
+    amount,
+    stripePriceId: null,
+  };
+}
+
 function plan(overrides: Partial<CatalogPlan> & Pick<CatalogPlan, 'name'>): CatalogPlan {
   return {
     publicId: `plan_${overrides.name.toLowerCase()}`,
-    currency: 'USD',
-    priceMonthly: '0.00',
-    priceYearly: '0.00',
     stripeProductId: null,
-    stripePriceMonthlyId: null,
-    stripePriceYearlyId: null,
+    prices: [],
     ...overrides,
   };
 }
 
 const FREE = plan({ name: 'Free' });
-const STARTER = plan({ name: 'Starter', priceMonthly: '10.00', priceYearly: '100.00' });
+const STARTER = plan({
+  name: 'Starter',
+  prices: [
+    price({ planName: 'Starter', cycle: 'monthly', amount: '10.00' }),
+    price({ planName: 'Starter', cycle: 'yearly', amount: '100.00' }),
+  ],
+});
 
 /** The plans as they read after the updates were written. */
 function applied(
@@ -77,7 +101,17 @@ function applied(
 ): CatalogPlan[] {
   return plans.map((row) => {
     const update = updates.find((candidate) => candidate.publicId === row.publicId);
-    return update ? { ...row, ...update } : row;
+    if (!update) return row;
+    return {
+      ...row,
+      stripeProductId: update.stripeProductId,
+      prices: row.prices.map((current) => ({
+        ...current,
+        stripePriceId:
+          update.prices.find((synced) => synced.publicId === current.publicId)?.stripePriceId ??
+          current.stripePriceId,
+      })),
+    };
   });
 }
 
@@ -90,20 +124,69 @@ describe('Stripe sandbox catalog sync', () => {
     expect(() => assertStripeSandboxKey('rk_test_abc')).not.toThrow();
   });
 
-  it('names a price by the project, the plan and the cycle', () => {
-    expect(catalogLookupKey({ planName: 'Starter', cycle: 'monthly' })).toBe(
-      `${PROJECT_SLUG}:plan:starter:monthly`,
+  it('names a price by the project, the plan, the currency and the cycle', () => {
+    expect(catalogLookupKey({ planName: 'Starter', currency: 'USD', cycle: 'monthly' })).toBe(
+      `${PROJECT_SLUG}:plan:starter:usd:monthly`,
     );
-    expect(catalogLookupKey({ planName: 'Growth Plus!', cycle: 'yearly' })).toBe(
-      `${PROJECT_SLUG}:plan:growth-plus:yearly`,
+    expect(catalogLookupKey({ planName: 'Growth Plus!', currency: 'INR', cycle: 'yearly' })).toBe(
+      `${PROJECT_SLUG}:plan:growth-plus:inr:yearly`,
     );
   });
 
-  it('charges only the cycles with an amount — Free has none', () => {
-    expect(catalogBilledCycles(FREE)).toEqual([]);
-    expect(catalogBilledCycles(STARTER)).toEqual(['monthly', 'yearly']);
-    expect(catalogBilledCycles(plan({ name: 'Monthly only', priceMonthly: '5.00' }))).toEqual([
+  it('charges only the prices with an amount — Free has none', () => {
+    expect(catalogBilledPrices(FREE)).toEqual([]);
+    expect(catalogBilledPrices(STARTER).map((billed) => billed.cycle)).toEqual([
       'monthly',
+      'yearly',
+    ]);
+    const monthlyOnly = plan({
+      name: 'Monthly only',
+      prices: [
+        price({ planName: 'Monthly only', cycle: 'monthly', amount: '5.00' }),
+        price({ planName: 'Monthly only', cycle: 'yearly', amount: '0.00' }),
+      ],
+    });
+    expect(catalogBilledPrices(monthlyOnly).map((billed) => billed.cycle)).toEqual(['monthly']);
+  });
+
+  it('makes one Stripe price per currency and cycle, each in its own currency (change-billing-and-team R1)', async () => {
+    const stripe = fakeStripe();
+    const creator = plan({
+      name: 'Creator',
+      prices: [
+        price({ planName: 'Creator', currency: 'INR', cycle: 'monthly', amount: '2499.00' }),
+        price({ planName: 'Creator', currency: 'INR', cycle: 'yearly', amount: '23988.00' }),
+        price({ planName: 'Creator', currency: 'USD', cycle: 'monthly', amount: '29.00' }),
+        price({ planName: 'Creator', currency: 'USD', cycle: 'yearly', amount: '276.00' }),
+      ],
+    });
+    const { updates } = await syncStripeCatalog({ stripe: stripe.client, plans: [creator] });
+
+    expect(stripe.products).toEqual([{ id: 'prod_1', name: 'Creator' }]);
+    expect(
+      stripe.prices.map((created) => [
+        created.lookup_key,
+        created.unit_amount,
+        created.currency,
+        created.recurring?.interval,
+      ]),
+    ).toEqual([
+      [`${PROJECT_SLUG}:plan:creator:inr:monthly`, 249900, 'inr', 'month'],
+      [`${PROJECT_SLUG}:plan:creator:inr:yearly`, 2398800, 'inr', 'year'],
+      [`${PROJECT_SLUG}:plan:creator:usd:monthly`, 2900, 'usd', 'month'],
+      [`${PROJECT_SLUG}:plan:creator:usd:yearly`, 27600, 'usd', 'year'],
+    ]);
+    expect(updates).toEqual([
+      {
+        publicId: 'plan_creator',
+        stripeProductId: 'prod_1',
+        prices: [
+          { publicId: 'pprc_creator_inr_monthly', stripePriceId: 'price_1' },
+          { publicId: 'pprc_creator_inr_yearly', stripePriceId: 'price_2' },
+          { publicId: 'pprc_creator_usd_monthly', stripePriceId: 'price_3' },
+          { publicId: 'pprc_creator_usd_yearly', stripePriceId: 'price_4' },
+        ],
+      },
     ]);
   });
 
@@ -123,15 +206,17 @@ describe('Stripe sandbox catalog sync', () => {
         price.recurring?.interval,
       ]),
     ).toEqual([
-      [`${PROJECT_SLUG}:plan:starter:monthly`, 1000, 'usd', 'month'],
-      [`${PROJECT_SLUG}:plan:starter:yearly`, 10000, 'usd', 'year'],
+      [`${PROJECT_SLUG}:plan:starter:usd:monthly`, 1000, 'usd', 'month'],
+      [`${PROJECT_SLUG}:plan:starter:usd:yearly`, 10000, 'usd', 'year'],
     ]);
     expect(updates).toEqual([
       {
         publicId: 'plan_starter',
         stripeProductId: 'prod_1',
-        stripePriceMonthlyId: 'price_1',
-        stripePriceYearlyId: 'price_2',
+        prices: [
+          { publicId: 'pprc_starter_usd_monthly', stripePriceId: 'price_1' },
+          { publicId: 'pprc_starter_usd_yearly', stripePriceId: 'price_2' },
+        ],
       },
     ]);
     expect(outcomes.map((outcome) => outcome.action)).toEqual(['created', 'created']);
@@ -160,8 +245,10 @@ describe('Stripe sandbox catalog sync', () => {
       {
         publicId: 'plan_starter',
         stripeProductId: 'prod_1',
-        stripePriceMonthlyId: 'price_1',
-        stripePriceYearlyId: 'price_2',
+        prices: [
+          { publicId: 'pprc_starter_usd_monthly', stripePriceId: 'price_1' },
+          { publicId: 'pprc_starter_usd_yearly', stripePriceId: 'price_2' },
+        ],
       },
     ]);
     expect(stripe.prices).toHaveLength(2);
@@ -170,7 +257,13 @@ describe('Stripe sandbox catalog sync', () => {
   it('gives a changed amount a new price on the same product, and moves the key to it', async () => {
     const stripe = fakeStripe();
     const first = await syncStripeCatalog({ stripe: stripe.client, plans: [STARTER] });
-    const raised = { ...applied([STARTER], first.updates)[0]!, priceMonthly: '12.00' };
+    const synced = applied([STARTER], first.updates)[0]!;
+    const raised = {
+      ...synced,
+      prices: synced.prices.map((current) =>
+        current.cycle === 'monthly' ? { ...current, amount: '12.00' } : current,
+      ),
+    };
     const { updates, outcomes } = await syncStripeCatalog({
       stripe: stripe.client,
       plans: [raised],
@@ -184,8 +277,7 @@ describe('Stripe sandbox catalog sync', () => {
       {
         publicId: 'plan_starter',
         stripeProductId: 'prod_1',
-        stripePriceMonthlyId: 'price_3',
-        stripePriceYearlyId: 'price_2',
+        prices: [{ publicId: 'pprc_starter_usd_monthly', stripePriceId: 'price_3' }],
       },
     ]);
     expect(stripe.prices.find((price) => price.id === 'price_1')?.lookup_key).toBeNull();

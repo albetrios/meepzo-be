@@ -1,6 +1,12 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { WebauthnService } from '@/domains/auth/sub-domains/auth-webauthn/webauthn.service.js';
-import { ConflictError, UnauthorizedError, ValidationError } from '@/shared/errors/index.js';
+import {
+  ConflictError,
+  ForbiddenError,
+  UnauthorizedError,
+  ValidationError,
+} from '@/shared/errors/index.js';
+import { PROVISIONAL_FACTOR_PERIOD_SECONDS } from '@/shared/constants/security.constants.js';
 import type { UserService } from '@/domains/user/user.service.js';
 import type { WebauthnCredentialRepository } from '@/domains/auth/sub-domains/auth-webauthn/webauthn-credential.repository.js';
 
@@ -80,6 +86,10 @@ const STORED_CREDENTIAL = {
   transports: ['internal'],
 };
 
+/** The session's step-up sentinel values (`step-up:<user>:<session>` → factor) the settle rule reads. */
+const stepUpStore = new Map<string, string>();
+const redis = { get: vi.fn(async (key: string) => stepUpStore.get(key) ?? null) };
+
 function buildService(overrides: { user?: unknown; credential?: unknown; listActive?: unknown[] }) {
   const userService = {
     requireUserRecordByPublicId: vi.fn().mockResolvedValue(overrides.user ?? ACTIVE_USER),
@@ -92,15 +102,20 @@ function buildService(overrides: { user?: unknown; credential?: unknown; listAct
     updateCounter: vi.fn().mockResolvedValue(undefined),
     acquireCreationQuotaLock: vi.fn().mockResolvedValue(undefined),
     countActiveByUserId: vi.fn().mockResolvedValue(0),
-    createCredential: vi
-      .fn()
-      .mockResolvedValue({ credential_id: 'cred-new', public_id: 'wac_aaaaaaaaaaaaaaaaaaaaa' }),
+    createCredential: vi.fn(
+      async (data: { credential_id: string; name: string; provisional_until?: Date }) => ({
+        credential_id: data.credential_id,
+        public_id: 'wac_aaaaaaaaaaaaaaaaaaaaa',
+        name: data.name,
+        provisional_until: data.provisional_until ?? null,
+      }),
+    ),
   } as unknown as WebauthnCredentialRepository;
   const service = new WebauthnService(
     userService,
     {} as never,
     credentialRepository,
-    {} as never,
+    redis as never,
     {} as never,
     {} as never,
     {} as never,
@@ -128,6 +143,7 @@ function authenticationBody(userHandle?: string) {
 
 beforeEach(() => {
   vi.clearAllMocks();
+  stepUpStore.clear();
   createChallengeMock.mockResolvedValue('challenge-token');
   completeFirstFactorAuthMock.mockResolvedValue({ access_token: 'jwt', session: 'sid' });
   consumeChallengeMock.mockResolvedValue({
@@ -297,6 +313,7 @@ describe('WebauthnService.generateRegistrationOptions', () => {
 });
 
 describe('WebauthnService.verifyRegistration', () => {
+  const SESSION = 'ses_a1b2c3d4e5f6g7h8i9j0k';
   const registrationBody = {
     challenge_token: 'b'.repeat(64),
     response: {
@@ -327,8 +344,11 @@ describe('WebauthnService.verifyRegistration', () => {
   it('persists the verified credential with base64url key material and reports its id', async () => {
     const { service, credentialRepository } = buildService({});
 
+    stepUpStore.set(`step-up:${ACTIVE_USER.public_id}:${SESSION}`, 'mfa');
     const result = await service.verifyRegistration({
       userPublicId: ACTIVE_USER.public_id,
+      sessionPublicId: SESSION,
+      defaultName: 'Chrome on Mac',
       body: registrationBody,
     });
 
@@ -349,7 +369,12 @@ describe('WebauthnService.verifyRegistration', () => {
     expect(Buffer.from(created.public_key, 'base64url').toString('utf8')).toBe('new-public-key');
     expect(created.counter).toBe(0);
     expect(created.backed_up).toBe(true);
-    expect(result).toEqual({ verified: true, credential_id: 'wac_aaaaaaaaaaaaaaaaaaaaa' });
+    expect(result).toEqual({
+      verified: true,
+      credential_id: 'wac_aaaaaaaaaaaaaaaaaaaaa',
+      name: 'Chrome on Mac',
+      settled: true,
+    });
     expect(result.credential_id).not.toBe(created.credential_id);
   });
 
@@ -361,7 +386,12 @@ describe('WebauthnService.verifyRegistration', () => {
     const { service, credentialRepository } = buildService({});
 
     await expect(
-      service.verifyRegistration({ userPublicId: ACTIVE_USER.public_id, body: registrationBody }),
+      service.verifyRegistration({
+        userPublicId: ACTIVE_USER.public_id,
+        sessionPublicId: SESSION,
+        defaultName: 'Passkey',
+        body: registrationBody,
+      }),
     ).rejects.toBeInstanceOf(UnauthorizedError);
     expect(verifyRegistrationMock).not.toHaveBeenCalled();
     expect(credentialRepository.createCredential).not.toHaveBeenCalled();
@@ -372,7 +402,12 @@ describe('WebauthnService.verifyRegistration', () => {
     const { service, credentialRepository } = buildService({});
 
     await expect(
-      service.verifyRegistration({ userPublicId: ACTIVE_USER.public_id, body: registrationBody }),
+      service.verifyRegistration({
+        userPublicId: ACTIVE_USER.public_id,
+        sessionPublicId: SESSION,
+        defaultName: 'Passkey',
+        body: registrationBody,
+      }),
     ).rejects.toBeInstanceOf(ValidationError);
     expect(credentialRepository.createCredential).not.toHaveBeenCalled();
   });
@@ -384,7 +419,90 @@ describe('WebauthnService.verifyRegistration', () => {
     );
 
     await expect(
-      service.verifyRegistration({ userPublicId: ACTIVE_USER.public_id, body: registrationBody }),
+      service.verifyRegistration({
+        userPublicId: ACTIVE_USER.public_id,
+        sessionPublicId: SESSION,
+        defaultName: 'Passkey',
+        body: registrationBody,
+      }),
     ).rejects.toBeInstanceOf(ConflictError);
+  });
+
+  /** The arguments of the one `createCredential` call. */
+  function createdWith(credentialRepository: WebauthnCredentialRepository) {
+    return vi.mocked(credentialRepository.createCredential).mock.calls[0]?.[0] as {
+      name: string;
+      provisional_until?: Date;
+      enrolled_on_session_public_id?: string;
+    };
+  }
+
+  it('stores the sent name (PK11) over the default', async () => {
+    const { service, credentialRepository } = buildService({});
+    const result = await service.verifyRegistration({
+      userPublicId: ACTIVE_USER.public_id,
+      sessionPublicId: SESSION,
+      defaultName: 'Chrome on Mac',
+      body: { ...registrationBody, name: '  Work laptop ' },
+    });
+    expect(createdWith(credentialRepository).name).toBe('Work laptop');
+    expect(result.name).toBe('Work laptop');
+  });
+
+  it.each(['mfa', 'passkey'])(
+    'a passkey added under a %s window is settled at once (no marks)',
+    async (factor) => {
+      stepUpStore.set(`step-up:${ACTIVE_USER.public_id}:${SESSION}`, factor);
+      const { service, credentialRepository } = buildService({});
+      const result = await service.verifyRegistration({
+        userPublicId: ACTIVE_USER.public_id,
+        sessionPublicId: SESSION,
+        defaultName: 'Passkey',
+        body: registrationBody,
+      });
+      const created = createdWith(credentialRepository);
+      expect(created.provisional_until).toBeUndefined();
+      expect(created.enrolled_on_session_public_id).toBeUndefined();
+      expect(result.settled).toBe(true);
+    },
+  );
+
+  it.each([
+    ['email_code', 'email_code'],
+    ['provisional_mfa', 'provisional_mfa'],
+    ['provisional_passkey', 'provisional_passkey'],
+    ['no readable', undefined],
+  ])(
+    'a passkey added under a %s window is not settled for 72 hours, bound to this session (K2)',
+    async (_label, factor) => {
+      if (factor) stepUpStore.set(`step-up:${ACTIVE_USER.public_id}:${SESSION}`, factor);
+      const { service, credentialRepository } = buildService({});
+      const before = Date.now();
+      const result = await service.verifyRegistration({
+        userPublicId: ACTIVE_USER.public_id,
+        sessionPublicId: SESSION,
+        defaultName: 'Passkey',
+        body: registrationBody,
+      });
+      const created = createdWith(credentialRepository);
+      expect(created.enrolled_on_session_public_id).toBe(SESSION);
+      const settlesAt = created.provisional_until?.getTime() ?? 0;
+      expect(settlesAt).toBeGreaterThanOrEqual(before + PROVISIONAL_FACTOR_PERIOD_SECONDS * 1000);
+      expect(settlesAt).toBeLessThanOrEqual(Date.now() + PROVISIONAL_FACTOR_PERIOD_SECONDS * 1000);
+      expect(result.settled).toBe(false);
+    },
+  );
+
+  it('refuses without a session (the marks bind the passkey to its session) and stores nothing', async () => {
+    const { service, credentialRepository } = buildService({});
+    await expect(
+      service.verifyRegistration({
+        userPublicId: ACTIVE_USER.public_id,
+        sessionPublicId: undefined,
+        defaultName: 'Passkey',
+        body: registrationBody,
+      }),
+    ).rejects.toBeInstanceOf(ForbiddenError);
+    expect(credentialRepository.createCredential).not.toHaveBeenCalled();
   });
 });

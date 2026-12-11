@@ -119,9 +119,12 @@ describe('Security: cross-organization mutation isolation (model: organization â
         created_by_user_id: owner.id,
       })
       .returning();
+    // A strong re-sign-in too: the API-key rotate sits behind one (change-sign-in AK1), and a 403
+    // there would hide the cross-organization 404 this suite proves.
     const memberToken = await generateTestToken({
       userId: member.public_id,
       organizationPublicId: organization.public_id,
+      stepUp: true,
     });
     return {
       organization,

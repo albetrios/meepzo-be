@@ -35,6 +35,7 @@ import {
   commentAutomationBody,
   completeAutomationSteps,
   insertAutomation,
+  expireAutomationStateChangeLock,
   readAutomationRow,
 } from '@/domains/app/sub-domains/automation/__tests__/factories/automation.factory.js';
 import { AutomationRepository } from '@/domains/app/sub-domains/automation/automation.repository.js';
@@ -129,7 +130,7 @@ describe('Automation routes 27–35 (shared automations, § 4.A)', () => {
     idempotencyKey,
   }: {
     automationPublicId: string;
-    name: 'go-live' | 'pause' | 'duplicate' | 'keyword-test';
+    name: 'go-live' | 'pause' | 'duplicate' | 'keyword-test' | 'restore';
     body?: unknown;
     token?: string;
     idempotencyKey?: string;
@@ -392,7 +393,7 @@ describe('Automation routes 27–35 (shared automations, § 4.A)', () => {
       const automationId = await createDraft();
       const response = await goLive(automationId);
       expect(response.statusCode).toBe(200);
-      expect(dataOf(response)).toMatchObject({ status: 'live' });
+      expect(dataOf(response)).toMatchObject({ status: 'live', published_at: expect.any(String) });
       const again = await goLive(automationId);
       expect(again.statusCode).toBe(200);
       const audits = await readStagedAuditRows({
@@ -461,18 +462,47 @@ describe('Automation routes 27–35 (shared automations, § 4.A)', () => {
       expect(problemsOf(refused)).toEqual(['channel_account_id: account_not_connected']);
     });
 
-    it('refuses the Meta-tested ways and kinds with feature_not_offered (P36, AC-6.9)', async () => {
+    it("refuses a way still waiting for Meta's test with feature_not_offered; the tested ones go live (P36, AC-6.9, T-D24)", async () => {
+      // A Live comment left the list with feat-automation-messages (AM9); a mention still waits.
+      const mention = await createDraft({ trigger_type: 'mention' });
+      expect(problemsOf(await goLive(mention))).toContain('trigger_type: feature_not_offered');
+      // Story repost and cards left the untested lists (feat-automation-triggers T-D24).
       const repost = await createDraft({
         trigger_type: 'story_repost',
         steps: { messages: [{ kind: 'text', wait_minutes: 0, text: 'Hi' }] },
       });
-      expect(problemsOf(await goLive(repost))).toEqual(['trigger_type: feature_not_offered']);
+      expect((await goLive(repost)).statusCode).toBe(200);
       const cards = await createDraft({
         steps: completeAutomationSteps({
           messages: [{ kind: 'cards', wait_minutes: 0, cards: [{ title: 'A', subtitle: 'B' }] }],
         }),
       });
-      expect(problemsOf(await goLive(cards))).toEqual(['steps.messages: feature_not_offered']);
+      expect((await goLive(cards)).statusCode).toBe(200);
+    });
+
+    it('a Live comment gets any_live by default; next_live waits from go-live; a wait before the first DM is refused (feat-automation-messages AM9, AM10, A-7)', async () => {
+      const anyLive = await createDraft({ trigger_type: 'live_comment' });
+      expect((await readAutomationRow(anyLive))?.target_scope).toBe('any_live');
+      expect((await goLive(anyLive)).statusCode).toBe(200);
+
+      const nextLive = await createDraft({
+        trigger_type: 'live_comment',
+        target_scope: 'next_live',
+      });
+      expect((await goLive(nextLive)).statusCode).toBe(200);
+      expect(await readAutomationRow(nextLive)).toMatchObject({
+        target_scope: 'next_live',
+        next_post_status: 'waiting',
+        target_instagram_media_id: null,
+      });
+
+      const waiting = await createDraft({
+        trigger_type: 'live_comment',
+        steps: { messages: [{ kind: 'text', wait_minutes: 5, text: 'Hi' }] },
+      });
+      const refused = await goLive(waiting);
+      expect(refused.statusCode).toBe(409);
+      expect(problemsOf(refused)).toContain('steps.messages.0.wait_minutes: live_wait_not_allowed');
     });
 
     it('allows one live first-message automation per account, naming the one that answers (AC-6.10)', async () => {
@@ -535,6 +565,213 @@ describe('Automation routes 27–35 (shared automations, § 4.A)', () => {
         'account_private',
       ]);
       expect(warnings[0]?.detail).toContain('GUIDE 2');
+    });
+
+    it('warns only about the same way to start, flags a no-keyword one, and names the newest go-live (AL6, AC-7)', async () => {
+      const live = (fields: Record<string, unknown>) =>
+        insertAutomation({
+          organizationId: team.organization.id,
+          channelAccountId: account.channel_account_id,
+          status: 'live',
+          ...fields,
+        });
+      await live({ name: 'DM guide', trigger_type: 'dm_keyword', keywords: ['guide'] });
+      await live({ name: 'Every comment', keywords: [], keyword_match: 'any' });
+      await live({ name: 'Comment guide', keywords: ['guide', 'price'] });
+      await live({ name: 'Comment size', keywords: ['size'] });
+      const automationId = await createDraft({ name: 'New guide', keywords: ['guide'] });
+      const warningsOf = (response: Awaited<ReturnType<typeof goLive>>) =>
+        (response.json() as { meta: { warnings: Array<{ reason: string; detail: string }> } }).meta
+          .warnings;
+
+      const warnings = warningsOf(await goLive(automationId));
+      expect(warnings.map((warning) => warning.reason)).toEqual([
+        'keyword_shared',
+        'keyword_shared',
+      ]);
+      expect(warnings[0]?.detail).toBe(
+        '"guide" is also used by "Comment guide". "New guide" answers it: the automation that went live last wins.',
+      );
+      // Keyword-matched before "any" (feat-automation-triggers T-D9), whatever went live last.
+      expect(warnings[1]?.detail).toBe(
+        '"Every comment" answers every message ("any"). "New guide" answers the ones its keywords match: an automation with keywords comes before one that answers any message.',
+      );
+
+      // A live save keeps its go-live time: a later go-live of another one wins.
+      await live({ name: 'Newest guide', keywords: ['guide'] });
+      const saved = await edit({ automationPublicId: automationId, body: { name: 'New guide' } });
+      expect(warningsOf(saved)[0]?.detail).toContain('"Newest guide" answers it');
+    });
+
+    it('an "any" DM automation clashes with every live keyword DM one, and it answers after them (AT9)', async () => {
+      await insertAutomation({
+        organizationId: team.organization.id,
+        channelAccountId: account.channel_account_id,
+        status: 'live',
+        name: 'DM price',
+        trigger_type: 'dm_keyword',
+        keywords: ['price'],
+      });
+      const automationId = await createDraft({
+        name: 'Any DM',
+        trigger_type: 'dm_keyword',
+        keyword_match: 'any',
+      });
+      const response = await goLive(automationId);
+      expect(response.statusCode).toBe(200);
+      const { warnings } = (
+        response.json() as { meta: { warnings: Array<{ reason: string; detail: string }> } }
+      ).meta;
+      expect(warnings.map((warning) => warning.detail)).toEqual([
+        '"Any DM" answers every message ("any"). "DM price" answers the ones its keywords match: an automation with keywords comes before one that answers any message.',
+      ]);
+    });
+  });
+
+  describe('feat-automation-triggers — match modes, the active window, "from this post on"', () => {
+    it('stores the picked post\'s time for "from this post on"; a post not stored cannot go live (AT7, T-D18, T-D19)', async () => {
+      const storedPostId = '17900000000004242';
+      const publishedAt = new Date('2026-12-01T10:00:00.000Z');
+      await operatorQuery`
+        INSERT INTO app.instagram_media (organization_id, channel_account_id, instagram_media_id, media_product_type, published_at)
+        VALUES (${team.organization.id}, ${account.channel_account_id}, ${storedPostId}, 'feed', ${publishedAt})`;
+      const stored = await createDraft({
+        target_scope: 'from_post',
+        target_instagram_media_id: storedPostId,
+        // Read-only for `from_post`: the save's own time wins over the body's.
+        target_starts_at: '2020-01-01T00:00:00Z',
+      });
+      const read = await goLive(stored);
+      expect(read.statusCode).toBe(200);
+      expect(dataOf<{ target_starts_at: string; keyword_match: string }>(read)).toMatchObject({
+        target_starts_at: publishedAt.toISOString(),
+        keyword_match: 'any',
+      });
+
+      const unknown = await createDraft({
+        target_scope: 'from_post',
+        target_instagram_media_id: '17900000000009999',
+      });
+      const refused = await goLive(unknown);
+      expect(refused.statusCode).toBe(409);
+      expect(problemsOf(refused)).toContain('target_instagram_media_id: target_post_not_found');
+    });
+
+    it('shows the window and refuses a live save whose window already ended (AT5, AT6, T-D17)', async () => {
+      const startsAt = new Date(Date.now() + 60 * 60 * 1000);
+      const endsAt = new Date(startsAt.getTime() + 2 * 60 * 60 * 1000);
+      const automationId = await createDraft({
+        active_starts_at: startsAt.toISOString(),
+        active_ends_at: endsAt.toISOString(),
+      });
+      const live = await goLive(automationId);
+      expect(live.statusCode).toBe(200);
+      expect(dataOf<{ window_state: string; status: string }>(live)).toMatchObject({
+        status: 'live',
+        window_state: 'upcoming',
+      });
+      const ended = await edit({
+        automationPublicId: automationId,
+        body: { active_starts_at: null, active_ends_at: new Date(Date.now() - 1000).toISOString() },
+      });
+      expect(ended.statusCode).toBe(400);
+      expect(problemsOf(ended)).toContain('body.active_ends_at: window_ended');
+      // The saved test says the window rules it out now (AT5).
+      const outside = await action({
+        automationPublicId: automationId,
+        name: 'keyword-test',
+        body: { text: 'anything at all' },
+      });
+      expect(outside.statusCode).toBe(200);
+      expect(dataOf(outside)).toMatchObject({
+        is_match: false,
+        reason: 'outside_window',
+        would_start: false,
+      });
+      expect(
+        dataOf<{ steps: { step: string; reason: string | null }[] }>(outside).steps[0],
+      ).toEqual({
+        step: 'live',
+        state: 'stopped',
+        reason: 'outside_window',
+      });
+    });
+
+    function draftTest(body: Record<string, unknown>, token = team.ownerToken) {
+      return injectAuthenticated(app, {
+        method: 'POST',
+        url: `${AUTOMATIONS_PATH}/keyword-test`,
+        token,
+        payload: { channel_account_id: account.public_id, ...body },
+      });
+    }
+
+    it('tests an unsaved draft by mode, and a keyword-less draft yields to a live keyword one (AT11, T-D9, T-D23)', async () => {
+      const contains = await draftTest(
+        { trigger_type: 'comment', keywords: ['Link'], text: 'send the link please' },
+        team.viewerToken,
+      );
+      expect(contains.statusCode).toBe(200);
+      expect(dataOf(contains)).toMatchObject({
+        is_match: true,
+        matched_keyword: 'link',
+        reason: null,
+        would_start: true,
+        checked_with: { text: 'send the link please', instagram_comment_id: null },
+      });
+      const exact = await draftTest({
+        trigger_type: 'dm_keyword',
+        keywords: ['price'],
+        keyword_match: 'exact',
+        text: 'price please',
+      });
+      expect(dataOf(exact)).toMatchObject({ is_match: false, reason: 'no_keyword' });
+      expect(
+        dataOf(
+          await draftTest({
+            trigger_type: 'dm_keyword',
+            keywords: ['price'],
+            keyword_match: 'exact',
+            text: '  Price!! ',
+          }),
+        ),
+      ).toMatchObject({ is_match: true, match_kind: 'exact' });
+
+      const keywordOne = await createDraft({ name: 'Guide keyword', keywords: ['guide'] });
+      expect((await goLive(keywordOne)).statusCode).toBe(200);
+      const anyDraft = await draftTest({ trigger_type: 'comment', text: 'the guide please' });
+      expect(dataOf(anyDraft)).toMatchObject({
+        is_match: false,
+        matched_keyword: null,
+        first_answering_automation: { id: keywordOne, name: 'Guide keyword' },
+        reason: 'other_answers_first',
+        would_start: false,
+      });
+      const steps = dataOf<{ steps: { step: string; state: string; reason: string | null }[] }>(
+        anyDraft,
+      ).steps;
+      expect(steps.map((each) => `${each.step}:${each.state}:${each.reason}`)).toEqual([
+        'live:not_checked:draft_not_saved',
+        'matched:stopped:other_answers_first',
+        'allowed:not_checked:draft_not_saved',
+        'started:not_checked:draft_not_saved',
+      ]);
+    });
+
+    it("refuses a draft test on an account that is not the organization's (AT11, BOLA)", async () => {
+      const other = await createInstagramTeam();
+      const otherAccount = await insertInstagramAccount({ organizationId: other.organization.id });
+      for (const channelAccountId of [otherAccount.public_id, generatePublicId('channelAccount')]) {
+        const refused = await draftTest({
+          channel_account_id: channelAccountId,
+          trigger_type: 'comment',
+          text: 'hello',
+        });
+        expect(refused.statusCode).toBe(400);
+        expect(errorOf(refused).errors?.[0]?.field).toBe('channel_account_id');
+      }
+      const bad = await draftTest({ trigger_type: 'comment', text: '', extra: true });
+      expect(bad.statusCode).toBe(400);
     });
   });
 
@@ -719,21 +956,18 @@ describe('Automation routes 27–35 (shared automations, § 4.A)', () => {
     });
 
     it("refuses a live save that adds a part the account's feature check refuses", async () => {
-      const automationId = await createDraft();
+      const automationId = await createDraft({ trigger_type: 'story_reply' });
       await edit({ automationPublicId: automationId, body: { steps: completeAutomationSteps() } });
       expect((await goLive(automationId)).statusCode).toBe(200);
+      // A mention still waits for Meta's test (E-D11): the same group, so the save may try it.
       const refused = await edit({
         automationPublicId: automationId,
-        body: {
-          steps: completeAutomationSteps({
-            messages: [{ kind: 'cards', wait_minutes: 0, cards: [{ title: 'A', subtitle: 'B' }] }],
-          }),
-        },
+        body: { trigger_type: 'mention' },
       });
       expect(refused.statusCode).toBe(409);
       expect(errorOf(refused).reason).toBe('automation_not_ready');
-      expect(problemsOf(refused)).toEqual(['steps.messages: feature_not_offered']);
-      expect((await readAutomationRow(automationId))?.steps).toEqual(completeAutomationSteps());
+      expect(problemsOf(refused)).toContain('trigger_type: feature_not_offered');
+      expect((await readAutomationRow(automationId))?.trigger_type).toBe('story_reply');
     });
 
     it('still saves a live one that changes none of the account checks, and a paused one waits for go-live', async () => {
@@ -748,6 +982,7 @@ describe('Automation routes 27–35 (shared automations, § 4.A)', () => {
       expect(renamed.statusCode).toBe(200);
       const keyword = await createDraft({ trigger_type: 'dm_keyword', keywords: ['price'], steps });
       expect((await goLive(keyword)).statusCode).toBe(200);
+      await expireAutomationStateChangeLock(keyword);
       expect(
         (await action({ automationPublicId: keyword, name: 'pause', body: { mode: 'keep' } }))
           .statusCode,
@@ -757,6 +992,7 @@ describe('Automation routes 27–35 (shared automations, § 4.A)', () => {
         body: { trigger_type: 'default_reply', default_reply_mode: 'every_time' },
       });
       expect(paused.statusCode).toBe(200);
+      await expireAutomationStateChangeLock(keyword);
       expect(problemsOf(await goLive(keyword))).toEqual(['trigger_type: catch_all_taken']);
     });
   });
@@ -840,6 +1076,47 @@ describe('Automation routes 27–35 (shared automations, § 4.A)', () => {
     });
   });
 
+  describe('routes 32 and 33 — the 10-second lock (AL4, AC-5)', () => {
+    it('a status change within 10 s answers 409 with the seconds left; a no-op repeat never does', async () => {
+      const automationId = await createDraft();
+      expect((await goLive(automationId)).statusCode).toBe(200);
+      // Already live: a repeat changes nothing and is never locked (L-D17).
+      expect((await goLive(automationId)).statusCode).toBe(200);
+      const locked = await action({
+        automationPublicId: automationId,
+        name: 'pause',
+        body: { mode: 'keep' },
+      });
+      expect(locked.statusCode).toBe(409);
+      const error = errorOf(locked) as { reason: string; retry_after_seconds: number };
+      expect(error.reason).toBe('automation_recently_changed');
+      expect(error.retry_after_seconds).toBeGreaterThanOrEqual(1);
+      expect(error.retry_after_seconds).toBeLessThanOrEqual(10);
+      expect(locked.headers['retry-after']).toBe(String(error.retry_after_seconds));
+      expect((await readAutomationRow(automationId))?.status).toBe('live');
+
+      await expireAutomationStateChangeLock(automationId);
+      const paused = await action({
+        automationPublicId: automationId,
+        name: 'pause',
+        body: { mode: 'keep' },
+      });
+      expect(paused.statusCode).toBe(200);
+      // A paused one's cancel cut-off is not a status change: no lock, and it starts none.
+      const cancelled = await action({
+        automationPublicId: automationId,
+        name: 'pause',
+        body: { mode: 'cancel' },
+      });
+      expect(cancelled.statusCode).toBe(200);
+      const tooSoon = await goLive(automationId);
+      expect(tooSoon.statusCode).toBe(409);
+      expect(errorOf(tooSoon).reason).toBe('automation_recently_changed');
+      await expireAutomationStateChangeLock(automationId);
+      expect((await goLive(automationId)).statusCode).toBe(200);
+    });
+  });
+
   describe('routes 33 and 34 — pause and duplicate (AU14, AU15)', () => {
     it('pause keep, then cancel sets the cut-off; a draft cannot pause; go live again from paused (AC-6.15, AC-6.16)', async () => {
       const draft = await createDraft();
@@ -851,6 +1128,7 @@ describe('Automation routes 27–35 (shared automations, § 4.A)', () => {
       expect(refused.statusCode).toBe(409);
       expect(errorOf(refused).reason).toBe('transition_not_allowed');
       await goLive(draft);
+      await expireAutomationStateChangeLock(draft);
       const kept = await action({
         automationPublicId: draft,
         name: 'pause',
@@ -866,8 +1144,15 @@ describe('Automation routes 27–35 (shared automations, § 4.A)', () => {
         status: 'paused',
         cancelled_before_at: expect.any(String),
       });
+      const pausedRow = await readAutomationRow(draft);
+      await expireAutomationStateChangeLock(draft);
       expect((await goLive(draft)).statusCode).toBe(200);
-      expect((await readAutomationRow(draft))?.status).toBe('live');
+      const resumed = await readAutomationRow(draft);
+      expect(resumed?.status).toBe('live');
+      // Every go-live, a resume included, moves published_at; a pause leaves it (AL5).
+      expect(resumed?.published_at?.getTime()).toBeGreaterThan(
+        pausedRow?.published_at?.getTime() ?? Number.POSITIVE_INFINITY,
+      );
     });
 
     it('duplicates as a draft "(copy)" with counters at 0 and a new link name (AC-6.17)', async () => {
@@ -891,6 +1176,58 @@ describe('Automation routes 27–35 (shared automations, § 4.A)', () => {
       const withoutKey = await action({ automationPublicId: source, name: 'duplicate' });
       expect(withoutKey.statusCode).toBe(422);
     });
+
+    it('replaces the copied public reply lines with the ones sent, and refuses any other field (AL9, AC-11)', async () => {
+      const source = await createDraft({
+        trigger_type: 'comment',
+        name: 'Lines',
+        public_reply_texts: ['Sent you a DM', 'Check your inbox'],
+      });
+      const copied = await action({
+        automationPublicId: source,
+        name: 'duplicate',
+        idempotencyKey: randomUUID(),
+      });
+      expect(dataOf(copied)).toMatchObject({
+        public_reply_texts: ['Sent you a DM', 'Check your inbox'],
+      });
+      const replaced = await action({
+        automationPublicId: source,
+        name: 'duplicate',
+        body: { public_reply_texts: ['  New line  '] },
+        idempotencyKey: randomUUID(),
+      });
+      expect(replaced.statusCode).toBe(200);
+      expect(dataOf(replaced)).toMatchObject({ public_reply_texts: ['New line'] });
+      const reusedKey = randomUUID();
+      await action({
+        automationPublicId: source,
+        name: 'duplicate',
+        body: { public_reply_texts: ['One'] },
+        idempotencyKey: reusedKey,
+      });
+      const changedBody = await action({
+        automationPublicId: source,
+        name: 'duplicate',
+        body: { public_reply_texts: ['Two'] },
+        idempotencyKey: reusedKey,
+      });
+      expect(changedBody.statusCode).toBe(422);
+      const refused = await action({
+        automationPublicId: source,
+        name: 'duplicate',
+        body: { name: 'Other' },
+        idempotencyKey: randomUUID(),
+      });
+      expect(refused.statusCode).toBe(400);
+      const emptyLine = await action({
+        automationPublicId: source,
+        name: 'duplicate',
+        body: { public_reply_texts: [''] },
+        idempotencyKey: randomUUID(),
+      });
+      expect(emptyLine.statusCode).toBe(400);
+    });
   });
 
   describe('route 31 — delete (AU16, P11, AC-6.18)', () => {
@@ -903,19 +1240,131 @@ describe('Automation routes 27–35 (shared automations, § 4.A)', () => {
     });
   });
 
+  describe('POST …/restore — bring a deleted automation back (AL3, AC-1, AC-2, AC-3)', () => {
+    function restore(automationPublicId: string, { isKeyed = true }: { isKeyed?: boolean } = {}) {
+      return action({
+        automationPublicId,
+        name: 'restore',
+        ...(isKeyed ? { idempotencyKey: randomUUID() } : {}),
+      });
+    }
+
+    it('a draft comes back a draft, a live one paused with its go-live time; reason cleared; audited', async () => {
+      const draft = await createDraft({ name: 'Draft one' });
+      expect((await remove(draft, 'reason=mistake')).statusCode).toBe(204);
+      const restoredDraft = await restore(draft);
+      expect(restoredDraft.statusCode).toBe(200);
+      expect(dataOf(restoredDraft)).toMatchObject({ id: draft, status: 'draft' });
+      const draftRow = await readAutomationRow(draft);
+      expect(draftRow).toMatchObject({ deleted_at: null, delete_reason: null, delete_note: null });
+      expect((await read(draft)).statusCode).toBe(200);
+
+      const live = await createDraft({ name: 'Live one' });
+      expect((await goLive(live)).statusCode).toBe(200);
+      const publishedAt = (await readAutomationRow(live))?.published_at;
+      expect((await remove(live)).statusCode).toBe(204);
+      const restoredLive = await restore(live);
+      expect(dataOf(restoredLive)).toMatchObject({ status: 'paused', health: { status: null } });
+      expect((await readAutomationRow(live))?.published_at).toEqual(publishedAt);
+      // Not the 10-second lock (L-D16): it may go live at once.
+      expect((await goLive(live)).statusCode).toBe(200);
+
+      const audits = await readStagedAuditRows({
+        organizationPublicId: team.organization.public_id,
+        action: 'app.automation.restore',
+      });
+      expect(audits).toHaveLength(2);
+    });
+
+    it('comes back paused and its go-live reruns every check — a slot taken meanwhile refuses it (AC-4)', async () => {
+      const steps = { messages: [{ kind: 'text', wait_minutes: 0, text: 'Welcome' }] };
+      const first = await createDraft({ trigger_type: 'first_message', name: 'Welcome A', steps });
+      expect((await goLive(first)).statusCode).toBe(200);
+      expect((await remove(first)).statusCode).toBe(204);
+      const second = await createDraft({ trigger_type: 'first_message', name: 'Welcome B', steps });
+      expect((await goLive(second)).statusCode).toBe(200);
+
+      const restored = await restore(first);
+      expect(dataOf(restored)).toMatchObject({ status: 'paused' });
+      const refused = await goLive(first);
+      expect(problemsOf(refused)).toEqual(['trigger_type: catch_all_taken']);
+      expect((await readAutomationRow(first))?.status).toBe('paused');
+    });
+
+    it('replays the same key with the first answer, never a second restore (idempotency)', async () => {
+      const automationId = await createDraft({ name: 'Replayed' });
+      expect((await remove(automationId)).statusCode).toBe(204);
+      const key = randomUUID();
+      const first = await action({
+        automationPublicId: automationId,
+        name: 'restore',
+        idempotencyKey: key,
+      });
+      const again = await action({
+        automationPublicId: automationId,
+        name: 'restore',
+        idempotencyKey: key,
+      });
+      expect(first.statusCode).toBe(200);
+      expect(again.statusCode).toBe(200);
+      expect(again.headers['x-idempotency-replay']).toBe('true');
+      expect(dataOf(again)).toMatchObject({ id: automationId, status: 'draft' });
+    });
+
+    it('a link name taken meanwhile gets a free one and warns ref_code_changed', async () => {
+      const source = await createDraft({
+        trigger_type: 'ref_link',
+        ref_code: 'spring',
+        name: 'Spring',
+      });
+      expect((await remove(source)).statusCode).toBe(204);
+      await createDraft({ trigger_type: 'ref_link', ref_code: 'spring', name: 'Spring again' });
+      const restored = await restore(source);
+      expect(restored.statusCode).toBe(200);
+      expect(dataOf(restored)).toMatchObject({
+        ref_code: expect.stringMatching(/^spring-[A-Za-z0-9]{4}$/),
+      });
+      const warnings = (
+        restored.json() as {
+          meta: { warnings: Array<{ reason: string; field: string; detail: string }> };
+        }
+      ).meta.warnings;
+      expect(warnings).toEqual([
+        expect.objectContaining({ reason: 'ref_code_changed', field: 'ref_code' }),
+      ]);
+      expect(warnings[0]?.detail).toContain('Spring again');
+    });
+
+    it('404 when not deleted or unknown; 422 without an idempotency key', async () => {
+      const kept = await createDraft();
+      const notDeleted = await restore(kept);
+      expect(notDeleted.statusCode).toBe(404);
+      expect(errorOf(notDeleted).reason).toBe('automation_not_found');
+      expect((await restore(generatePublicId('automation'))).statusCode).toBe(404);
+      expect((await remove(kept)).statusCode).toBe(204);
+      expect((await restore(kept, { isKeyed: false })).statusCode).toBe(422);
+    });
+  });
+
   describe('route 35 — the keyword test (AU17, AC-6.20, AC-6.21)', () => {
-    it('answers the match, exact or close, and which automation answers first; it saves nothing', async () => {
+    it('answers the match, exact or close, and which automation answers first (newest go-live, AL5); it saves nothing', async () => {
       const older = await insertAutomation({
         organizationId: team.organization.id,
         channelAccountId: account.channel_account_id,
         status: 'live',
         name: 'Older guide',
         keywords: ['free guide'],
+        keyword_match: 'similar',
       });
-      const automationId = await createDraft({ keywords: ['free guide'] });
+      // A typo matches only under `similar` (feat-automation-triggers AT4; new ones default to contains).
+      const automationId = await createDraft({
+        name: 'Newer guide',
+        keywords: ['free guide'],
+        keyword_match: 'similar',
+      });
       await goLive(automationId);
       const close = await action({
-        automationPublicId: automationId,
+        automationPublicId: older.public_id,
         name: 'keyword-test',
         body: { text: 'Can I get the FREE guida please' },
       });
@@ -924,21 +1373,31 @@ describe('Automation routes 27–35 (shared automations, § 4.A)', () => {
         is_match: false,
         matched_keyword: 'free guide',
         match_kind: 'close',
-        first_answering_automation: { id: older.public_id, name: 'Older guide' },
+        first_answering_automation: { id: automationId, name: 'Newer guide' },
         reason: 'other_answers_first',
       });
       const shortWord = await action({
-        automationPublicId: older.public_id,
+        automationPublicId: automationId,
         name: 'keyword-test',
         body: { text: 'fret guide' },
       });
       expect(dataOf(shortWord)).toMatchObject({ is_match: false, reason: 'no_keyword' });
       const exact = await action({
-        automationPublicId: older.public_id,
+        automationPublicId: automationId,
         name: 'keyword-test',
         body: { text: 'the free guide' },
       });
       expect(dataOf(exact)).toMatchObject({ is_match: true, match_kind: 'exact', reason: null });
+      // A resume moves the older one to the front: pause, then go live again.
+      await action({ automationPublicId: older.public_id, name: 'pause', body: { mode: 'keep' } });
+      await expireAutomationStateChangeLock(older.public_id);
+      expect((await goLive(older.public_id)).statusCode).toBe(200);
+      const afterResume = await action({
+        automationPublicId: older.public_id,
+        name: 'keyword-test',
+        body: { text: 'the free guide' },
+      });
+      expect(dataOf(afterResume)).toMatchObject({ is_match: true, reason: null });
     });
   });
 
@@ -1132,6 +1591,7 @@ describe('Automation routes 27–35 (shared automations, § 4.A)', () => {
           .statusCode,
       ).toBe(200);
       expect((await goLive(editorId, team.editorToken)).statusCode).toBe(200);
+      await expireAutomationStateChangeLock(editorId);
       expect(
         (
           await action({
@@ -1159,6 +1619,7 @@ describe('Automation routes 27–35 (shared automations, § 4.A)', () => {
       const automationId = await createDraft();
       await edit({ automationPublicId: automationId, body: { name: 'Renamed' } });
       await goLive(automationId);
+      await expireAutomationStateChangeLock(automationId);
       await action({ automationPublicId: automationId, name: 'pause', body: { mode: 'cancel' } });
       await action({
         automationPublicId: automationId,
@@ -1228,6 +1689,24 @@ describe('Automation routes 27–35 (shared automations, § 4.A)', () => {
         expect(errorOf(response).reason).toBe('automation_not_found');
       }
       expect(await readAutomationRow(foreign.public_id)).toEqual(foreign);
+    });
+
+    it("answers 404 to a restore of another organization's deleted automation, which stays deleted (AC-2)", async () => {
+      const other = await createInstagramTeam();
+      const otherAccount = await insertInstagramAccount({ organizationId: other.organization.id });
+      const foreign = await insertAutomation({
+        organizationId: other.organization.id,
+        channelAccountId: otherAccount.channel_account_id,
+        deleted_at: new Date(),
+      });
+      const response = await action({
+        automationPublicId: foreign.public_id,
+        name: 'restore',
+        idempotencyKey: randomUUID(),
+      });
+      expect(response.statusCode).toBe(404);
+      expect(errorOf(response).reason).toBe('automation_not_found');
+      expect((await readAutomationRow(foreign.public_id))?.deleted_at).not.toBeNull();
     });
   });
 });

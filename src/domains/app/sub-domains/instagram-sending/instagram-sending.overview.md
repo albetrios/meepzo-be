@@ -57,7 +57,7 @@ instagram_not_connected` for another organization's, a revoked or a non-Instagra
 
 - `instagram-sending.constants.ts` — the **sending settings file** (P4): the settings-file limits an empty owner value
   falls back to (route 12 and the lanes read one source), `STOP_WORDS`, the untested Meta features, ways to start and
-  message kinds (P36), the lanes, wait reasons and stop groups with their strength, the count groups, the plan stops'
+  message kinds (P36 — since feat-automation-triggers T-D24 only `live_comment` and `mention` remain), the lanes, wait reasons and stop groups with their strength, the count groups, the plan stops'
   held lanes (`plan_limit` lets the reply lane go on, D62 — kept for release 1 only, nothing writes it any more,
   change-flowdm-no-limits IS8), `SENDING_SETTINGS_VERSION` and
   `SENDING_MINIMUM_COMPATIBLE_SETTINGS_VERSION` (P95).
@@ -233,7 +233,8 @@ instagram_not_connected` for another organization's, a revoked or a non-Instagra
   fix-private-reply-person-gap).
 - `instagram-reply-lane.service.ts` — `InstagramReplyLaneRules` (R43, WC-6): hides and "Reply like a person" OFF
   replies at once (a hide only after its reply ended), ON replies at their automation's hashed box second (10–100 an
-  hour) and 20 s after the account's last ON reply; the line never the last one (only the first without
+  hour) and 20 s after the account's last ON reply — an hour limit of `0` ("no cap", change-automation-lifecycle AL7)
+  has no box: the 20 s gap alone, 40 s at half speed or Meta's 80 %; the line never the last one (only the first without
   `multiple_public_reply_lines` — its own port `canUseMultiplePublicReplyLines`, so Free rotates its lines while its
   replies go as OFF, change-flowdm-no-limits IS10; `reply_like_person` decides the pacing only, D57),
   `@username` first; the reply state's box, line and waiting count; a sent reply's text goes with its result to the
@@ -268,7 +269,11 @@ instagram_not_connected` for another organization's, a revoked or a non-Instagra
   once before `deleted_comment` (§33.7). The follow ask's profile button opens the **sending account's** stored
   Instagram `username` as stored (its `app.instagram_accounts` row, read in the same unit), never its display name
   `@<username>` (fix-profile-button-link R2, R5). The fast lane (R44) composes its DMs here too; `composeBroadcastMessage` the
-  broadcast lane's (R45: the broadcast's message N as a list message, a normal DM to her id, no tag).
+  broadcast lane's (R45: the broadcast's message N as a list message, a normal DM to her id, no tag). A card's
+  picture goes as Meta's generic template `image_url`: the upload domain's `findUsableMessageFile` presigned GET
+  (15 min), read at send time by both compose paths; an upload no longer usable or not an image logs
+  `instagram_send.card_image_unusable` and the card goes without it (feat-automation-messages AS5, M-D22).
+  `card_images` stays on `APP_UNTESTED_META_FEATURES` until the owner's real send (M-D11).
 - `instagram-send-pace.util.ts` — the boxes, the mix, the reply box second and the line pick (pure).
 - `instagram-send-gate.service.ts` — gate 1 (an advisory Redis sorted set per account and count group, 100 ms, skipped
   30 s after 3 timeouts; with `FAIR_SENDING_ENABLED` an atomic semaphore on its own key `app:instagram_send_gate_slot:…`

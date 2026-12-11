@@ -118,6 +118,7 @@ import { AutomationReplyStateService } from './sub-domains/automation/automation
 import type {
   AutomationAttachmentUploadPort,
   AutomationMessageFilePort,
+  AutomationStoredPostPort,
   AutomationOpenRunCancelStep,
 } from './sub-domains/automation/automation.types.js';
 import { AutomationService } from './sub-domains/automation/automation.service.js';
@@ -871,6 +872,7 @@ function createAutomationServices({
   attachmentUploads,
   conversationErasureService,
   commentHidePorts,
+  storedPosts,
 }: {
   organizationService: OrganizationService;
   channelAccountService: ChannelAccountService;
@@ -886,6 +888,8 @@ function createAutomationServices({
   broadcastRecipientService: BroadcastRecipientService;
   /** The channels' comment inboxes (fix-instagram-automation-test-run AR6) — the run engine's hide. */
   commentHidePorts: ChannelCommentHidePorts;
+  /** `from_post`'s picked-post time (feat-automation-triggers AT7) — the channel's stored posts. */
+  storedPosts: AutomationStoredPostPort;
 }) {
   // The automation delete's hook (AU16): every step registered here runs inside route 31's
   // transaction, after the soft delete, and answers how many open runs it cancelled. Sub-domain 4.B
@@ -916,6 +920,7 @@ function createAutomationServices({
     {
       messageFiles: messageFilePort,
       openBackfills: automationBackfillService,
+      storedPosts,
       sendingPorts: channelSendingPorts,
       // WC-32's upload ahead of the sends (R46) — the channel's attachment service.
       attachmentUploads,
@@ -1037,6 +1042,8 @@ function createChannelSendingServices(late: {
   conversationMessages: () => Pick<InstagramConversationMessageService, 'recordSentMessage'>;
   /** The lanes' idle-lane wake (fix-instagram-automation-test-run SN1) — built after the senders. */
   lanes: () => Pick<InstagramSendLaneService, 'markIdleLaneDue'>;
+  /** The plan read of a broadcast recipient's version draw (feat-automation-messages M-D21). */
+  entitlementService: ChannelAccountEntitlementService;
 }): {
   instagramOutgoingMessageService: InstagramOutgoingMessageService;
   channelSendingPorts: ChannelSendingPorts;
@@ -1064,6 +1071,7 @@ function createChannelSendingServices(late: {
   const channelSendingPorts: ChannelSendingPorts = { instagram: instagramOutgoingMessageService };
   const broadcastRecipientService = new BroadcastRecipientService({
     sendingPorts: channelSendingPorts,
+    entitlementService: late.entitlementService,
     conditionService: segmentConditionService,
   });
   return { instagramOutgoingMessageService, channelSendingPorts, broadcastRecipientService };
@@ -1080,13 +1088,20 @@ function createChannelSendingServices(late: {
  * @remarks
  * Notes: split out of {@link createAppContainer} to keep it short; wiring only.
  */
-function createInstagramSendWork(
+function createInstagramSendWork({
+  container,
+  messageFilePort,
+}: {
   container: Omit<AppContainer, 'instagramSendWork' | 'instagramSendingWatchService'> & {
     instagramSendWork: InstagramSendWork;
-  },
-): InstagramSendWork {
+  };
+  /** The upload domain's usable-file read — the card pictures' links (feat-automation-messages AS5). */
+  messageFilePort: InstagramAttachmentFilePort | undefined;
+}): InstagramSendWork {
   const lanes = container.instagramSendLaneService;
   const messageService = container.instagramOutgoingMessageService;
+  // One composer for every lane: the last-moment read, the card pictures by their links (AS5).
+  const composeService = new InstagramSendComposeService({ filePort: messageFilePort });
   const sendCore = new InstagramSendCoreService({
     laneService: lanes,
     messageService: container.instagramOutgoingMessageService,
@@ -1108,15 +1123,15 @@ function createInstagramSendWork(
     laneRules: {
       broadcast: new InstagramBroadcastLaneRules({
         messageService,
-        composeService: new InstagramSendComposeService(),
+        composeService,
       }),
       slow: new InstagramSlowLaneRules({
         messageService,
-        composeService: new InstagramSendComposeService(),
+        composeService,
       }),
       fast: new InstagramFastLaneRules({
         messageService,
-        composeService: new InstagramSendComposeService(),
+        composeService,
       }),
       reply: new InstagramReplyLaneRules({
         messageService,
@@ -1256,14 +1271,18 @@ function createInstagramIntakeTaskHandlers(
  * @remarks
  * Notes: split out of {@link createAppContainer} to keep it short; wiring only.
  */
-function withSendWorkAndWatches(
+function withSendWorkAndWatches({
+  container,
+  messageFilePort,
+}: {
   container: Omit<AppContainer, 'instagramSendWork' | 'instagramSendingWatchService'> & {
     instagramSendWork: InstagramSendWork;
-  },
-): AppContainer {
+  };
+  messageFilePort: InstagramAttachmentFilePort | undefined;
+}): AppContainer {
   return {
     ...container,
-    instagramSendWork: createInstagramSendWork(container),
+    instagramSendWork: createInstagramSendWork({ container, messageFilePort }),
     instagramSendingWatchService: new InstagramSendingWatchService({
       sendingStateService: container.sendingStateService,
       accessService: container.instagramSendAccessService,
@@ -1288,6 +1307,25 @@ function createSettingsChannelAccountPort(
     readEntitlementSnapshot: (input) => readChannelAccountService().readEntitlementSnapshot(input),
     canChannelAccountUseFeature: (input) =>
       readChannelAccountService().canChannelAccountUseFeature(input),
+  };
+}
+
+/**
+ * The automation's stored-post port (feat-automation-triggers AT7, T-D18): a `from_post` save stores
+ * the picked post's publish time from the account's stored posts — `null` when it is not stored.
+ */
+function createStoredPostPort(
+  instagramMediaService: InstagramMediaService,
+): AutomationStoredPostPort {
+  return {
+    readStoredPostPublishedAt: async ({ scope, organizationId, channelAccountId, mediaId }) =>
+      (
+        await instagramMediaService.findStoredMedia({
+          scope,
+          channelAccount: { organizationId, channelAccountId },
+          instagramMediaId: mediaId,
+        })
+      )?.published_at ?? null,
   };
 }
 
@@ -1721,6 +1759,7 @@ export function createAppContainer({
       automation: () => automation,
       conversationMessages: () => conversations.instagramConversationMessageService,
       lanes: () => sending.instagramSendLaneService,
+      entitlementService,
     });
   const { channelConnectionRepository, channelConnectionTokenService } = createConnectionToken();
   const sending = createInstagramSendingServices({ quotaPeriodReader });
@@ -1777,6 +1816,7 @@ export function createAppContainer({
     channelSendingPorts,
     broadcastRecipientService,
     commentHidePorts: { instagram: conversations.instagramCommentService },
+    storedPosts: createStoredPostPort(mediaAndErasure.instagramMediaService),
   });
   const { instagramWebhookEventService, instagramWebhookService } = createInstagramWebhookServices({
     instagramAccountService,
@@ -1824,7 +1864,7 @@ export function createAppContainer({
   };
   // WC-38 (ROUTE row R52): billing's plan-state change → the plan-change task, in both processes.
   registerInstagramPlanChangeEventHandlers();
-  return withSendWorkAndWatches(container);
+  return withSendWorkAndWatches({ container, messageFilePort });
 }
 
 /**

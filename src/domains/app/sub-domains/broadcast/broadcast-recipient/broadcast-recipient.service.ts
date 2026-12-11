@@ -1,3 +1,4 @@
+import { randomInt } from 'node:crypto';
 import type { OrganizationPrincipalDatabaseScope } from '@/infrastructure/database/contexts/database-context.js';
 import { env } from '@/shared/config/env.config.js';
 import type {
@@ -7,7 +8,15 @@ import type {
   ChannelSendingPorts,
 } from '@/domains/app/app.channel-ports.js';
 import type { ChannelAccountChannel } from '@/domains/app/sub-domains/channel-account/channel-account.constants.js';
-import { uploadPublicIdsOf } from '@/domains/app/sub-domains/automation/automation-run/automation-run-step.util.js';
+import type { ChannelAccountEntitlementService } from '@/domains/app/sub-domains/channel-account/channel-account-entitlement.util.js';
+import {
+  messageVersionCount,
+  uploadPublicIdsOf,
+} from '@/domains/app/sub-domains/automation/automation-message-version.util.js';
+import {
+  type AutomationRandomSource,
+  pickVersionNumber,
+} from '@/domains/app/sub-domains/automation/automation-run/automation-run-step.util.js';
 import {
   cancelBroadcastForInvalidAudience,
   resolveBroadcastAutomationsOrCancel,
@@ -45,6 +54,34 @@ const NUMBER_OF_STATUS: Readonly<
   unknown: null,
 };
 
+/**
+ * The result that moves her on to the next message (plan §30.14 step 11): `sent`, or a `no_reply`
+ * message skipped `replied` because she answered first (feat-automation-messages AS7) — that one
+ * still counts as skipped and is never a failure.
+ */
+function isMoveOnResult({
+  result,
+  reason,
+}: Pick<ChannelBroadcastMessageResultInput, 'result' | 'reason'>): boolean {
+  return result === 'sent' || (result === 'skipped' && reason === 'replied');
+}
+
+/**
+ * The version a recipient's message sends (feat-automation-messages M-D21, AS9): her one draw when
+ * the message has that many versions, else version 1; empty when she drew none (no message of the
+ * broadcast has two or more versions).
+ */
+function versionNumberOfMessage({
+  message,
+  drawnVersionNumber,
+}: {
+  message: BroadcastRecipientParentRow['messages'][number];
+  drawnVersionNumber: number | null;
+}): number | null {
+  if (drawnVersionNumber === null) return null;
+  return drawnVersionNumber <= messageVersionCount(message) ? drawnVersionNumber : 1;
+}
+
 /** Counts each id of a list (one broadcast's rows moved together). */
 function countByBroadcast(broadcastIds: readonly number[]): Map<number, number> {
   const counts = new Map<number, number>();
@@ -80,8 +117,11 @@ function countByBroadcast(broadcastIds: readonly number[]): Map<number, number> 
  *   `handleChatOpened` R47's, the reply hook R38's, the 90-day clean-up R50's.
  * - **Notes:** `matched` grows with the recipients a piece makes (plan §30.14 step 3) — the
  *   `in_automation` ones too, so the totals match the count's `skipped_in_automation`; a "when her
- *   chat opens" broadcast's `matched` is the segment count's (BC10, R46). `version_number` stays
- *   empty — a broadcast message has no versions (BC8 reuses the message list, which has none).
+ *   chat opens" broadcast's `matched` is the segment count's (BC10, R46). `version_number` is her
+ *   one version draw (feat-automation-messages M-D21, AS9): drawn when she is made, only when some
+ *   message has two or more versions and the plan has `message_versions` (else 1, as a run's
+ *   draw), and sent by every message — a message with fewer versions sends version 1. A `no_reply`
+ *   message skipped `replied` moves her on like `sent` (AS7).
  */
 export class BroadcastRecipientService {
   /** The one condition language (feat-audience BS2): the strict re-read, the references, the SQL. */
@@ -92,6 +132,13 @@ export class BroadcastRecipientService {
       /** One sending port per channel (AU35) — the app container's record, shared with the engine. */
       sendingPorts: ChannelSendingPorts;
       /**
+       * The plan read for the `message_versions` switch of the version draw (M-D21); absent (a unit
+       * test), every recipient sends version 1.
+       */
+      entitlementService?: ChannelAccountEntitlementService | undefined;
+      /** The version draw's random source — injected so a test fixes every draw. */
+      drawInteger?: AutomationRandomSource | undefined;
+      /**
        * The condition service the app container shares (feat-audience BRC1); absent (a unit test), a
        * fresh one — it is stateless.
        */
@@ -99,6 +146,39 @@ export class BroadcastRecipientService {
     },
   ) {
     this.conditionService = options.conditionService ?? new BroadcastSegmentConditionService();
+  }
+
+  /**
+   * Each new contact's one version draw (feat-automation-messages M-D21, AS9): none when no message
+   * of the broadcast has two or more versions; else one pick per contact over the most versions a
+   * message has, gated by the plan's `message_versions` as a run's draw ({@link pickVersionNumber})
+   * — without a scope or a plan read, version 1.
+   */
+  private async drawVersionNumbers({
+    broadcast,
+    scope,
+    contactIds,
+  }: {
+    broadcast: BroadcastRecipientParentRow;
+    scope: OrganizationPrincipalDatabaseScope | undefined;
+    contactIds: readonly number[];
+  }): Promise<ReadonlyMap<number, number>> {
+    const versionNumbers = new Map<number, number>();
+    const count = Math.max(1, ...broadcast.messages.map(messageVersionCount));
+    if (count < 2 || contactIds.length === 0) return versionNumbers;
+    const { entitlementService } = this.options;
+    const entitlement =
+      scope === undefined || entitlementService === undefined
+        ? null
+        : await entitlementService.resolve({ organizationPublicId: scope.organizationPublicId });
+    const drawInteger = this.options.drawInteger ?? ((maxExclusive) => randomInt(maxExclusive));
+    for (const contactId of contactIds) {
+      versionNumbers.set(
+        contactId,
+        entitlement === null ? 1 : pickVersionNumber({ count, entitlement, drawInteger }),
+      );
+    }
+    return versionNumbers;
   }
 
   /** The port of the broadcast's channel — a channel without one is a wiring error. */
@@ -129,6 +209,10 @@ export class BroadcastRecipientService {
   }): Promise<string | null> {
     const message = broadcast.messages[messageNumber - 1];
     if (message === undefined) return null;
+    const versionNumber = versionNumberOfMessage({
+      message,
+      drawnVersionNumber: recipient.version_number,
+    });
     const saved = await this.portOf(broadcast).saveWaitingMessage({
       databaseHandle,
       organizationId: broadcast.organization_id,
@@ -141,12 +225,12 @@ export class BroadcastRecipientService {
       },
       step: 'broadcast',
       messageNumber,
-      versionNumber: recipient.version_number,
+      versionNumber,
       wordingNumber: null,
       messageKind: message.kind,
       content: {
         stepPath: broadcastMessageStepPath(messageNumber),
-        uploadPublicIds: uploadPublicIdsOf(message),
+        uploadPublicIds: uploadPublicIdsOf({ message, versionNumber: versionNumber ?? 1 }),
       },
       notBefore:
         message.wait_minutes > 0 ? new Date(now.getTime() + message.wait_minutes * 60_000) : null,
@@ -316,11 +400,15 @@ export class BroadcastRecipientService {
     // run now is recorded `skipped` · `in_automation` with no message; the others wait as before.
     const isSkipped = (contact: { is_in_automation: boolean }): boolean =>
       broadcast.skip_in_automation && contact.is_in_automation;
+    const contactIds = contacts
+      .filter((contact) => !isSkipped(contact))
+      .map((contact) => contact.id);
     const recipients = await repository.insertWaiting({
       organizationId: broadcast.organization_id,
       channelAccountId: broadcast.channel_account_id,
       broadcastId: broadcast.id,
-      contactIds: contacts.filter((contact) => !isSkipped(contact)).map((contact) => contact.id),
+      contactIds,
+      versionNumbers: await this.drawVersionNumbers({ broadcast, scope, contactIds }),
     });
     const skippedInAutomation = await repository.insertSkipped({
       organizationId: broadcast.organization_id,
@@ -381,11 +469,14 @@ export class BroadcastRecipientService {
    */
   async addChatOpenedRecipient({
     databaseHandle,
+    scope,
     organizationId,
     broadcastId,
     contactId,
   }: BroadcastRecipientKey & {
     databaseHandle: ChannelPortDatabaseHandle;
+    /** The caller's scope — the plan read of her version draw (M-D21); absent, version 1. */
+    scope?: OrganizationPrincipalDatabaseScope | undefined;
   }): Promise<BroadcastChatOpenedOutcome> {
     const repository = new BroadcastRecipientRepository(databaseHandle);
     const broadcast = env.RESUME_SWEEPS_ENABLED
@@ -403,6 +494,7 @@ export class BroadcastRecipientService {
       channelAccountId: broadcast.channel_account_id,
       broadcastId,
       contactIds: [contactId],
+      versionNumbers: await this.drawVersionNumbers({ broadcast, scope, contactIds: [contactId] }),
     });
     const recipient =
       created ?? (await repository.reopenOwnerChat({ organizationId, broadcastId, contactId }));
@@ -501,6 +593,7 @@ export class BroadcastRecipientService {
       if (match?.id !== contactId) continue;
       const outcome = await this.addChatOpenedRecipient({
         databaseHandle,
+        scope,
         organizationId,
         broadcastId: broadcast.id,
         contactId,
@@ -516,9 +609,10 @@ export class BroadcastRecipientService {
    * channel's result save in its commit): message 1 settles her `waiting` recipient (`sent` with
    * `sent_at`, `skipped`, `failed`, `unknown`) — or her `unknown` one with `sent`, its message proved
    * sent late (fix-instagram-automation-test-run SN4) — and adds 1 to the broadcast's `sent`,
-   * `skipped` or `failed`; a `sent` message N saves message N + 1 while the broadcast is active
-   * (`scheduled`, `sending`, `waiting_for_chats`) and not deleted (B-09). A repeat changes nothing
-   * (keyed by her status).
+   * `skipped` or `failed`; a `sent` message N — or one skipped `replied`, a `no_reply` message she
+   * answered first (feat-automation-messages AS7; counted `skipped`, never a failure) — saves
+   * message N + 1 while the broadcast is active (`scheduled`, `sending`, `waiting_for_chats`) and
+   * not deleted (B-09). A repeat changes nothing (keyed by her status).
    *
    * @remarks
    * Algorithm: the broadcast read, the guarded settle, the numbers, the next message. Failure modes:
@@ -561,7 +655,7 @@ export class BroadcastRecipientService {
     // late result of an ended, cancelled or deleted one saves nothing more. A delete needs an
     // inactive status today; the deleted check holds even if that rule changes.
     if (
-      input.result !== 'sent' ||
+      !isMoveOnResult(input) ||
       broadcast.deleted_at !== null ||
       !(BROADCAST_ACTIVE_STATUSES as readonly string[]).includes(broadcast.status)
     ) {

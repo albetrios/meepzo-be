@@ -366,17 +366,21 @@ export class BroadcastRecipientRepository {
    * broadcast's split key (BC3: its `started_at`, its `created_at` when never started), read once in
    * this statement's commit and passed back as text so its microseconds survive — every recipient of
    * the broadcast lands in one week part under one unique key. No row when the broadcast is gone.
+   * `versionNumbers` holds each contact's drawn version (feat-automation-messages M-D21); a contact
+   * without one gets `version_number` empty.
    */
   async insertWaiting({
     organizationId,
     channelAccountId,
     broadcastId,
     contactIds,
+    versionNumbers,
   }: {
     organizationId: number;
     channelAccountId: number;
     broadcastId: number;
     contactIds: readonly number[];
+    versionNumbers?: ReadonlyMap<number, number> | undefined;
   }): Promise<BroadcastRecipientRow[]> {
     return this.insertOncePerPerson({
       organizationId,
@@ -384,6 +388,7 @@ export class BroadcastRecipientRepository {
       broadcastId,
       contactIds,
       skippedReason: null,
+      versionNumbers,
     });
   }
 
@@ -424,12 +429,14 @@ export class BroadcastRecipientRepository {
     broadcastId,
     contactIds,
     skippedReason,
+    versionNumbers,
   }: {
     organizationId: number;
     channelAccountId: number;
     broadcastId: number;
     contactIds: readonly number[];
     skippedReason: string | null;
+    versionNumbers?: ReadonlyMap<number, number> | undefined;
   }): Promise<BroadcastRecipientRow[]> {
     if (contactIds.length === 0) return [];
     const [parent] = await this.db()
@@ -450,6 +457,7 @@ export class BroadcastRecipientRepository {
           broadcast_id: broadcastId,
           contact_id: contactId,
           broadcast_started_at: broadcastStartedAt,
+          version_number: versionNumbers?.get(contactId) ?? null,
           status: skippedReason === null ? 'waiting' : 'skipped',
           reason: skippedReason,
         })),

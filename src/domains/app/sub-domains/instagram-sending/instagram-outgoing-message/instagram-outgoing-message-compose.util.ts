@@ -1,7 +1,8 @@
 import type {
-  AutomationMessage,
+  AutomationMessageVersion,
   AutomationSteps,
 } from '@/domains/app/sub-domains/automation/automation-steps.dto.js';
+import { messageVersionOf } from '@/domains/app/sub-domains/automation/automation-message-version.util.js';
 import { AUTOMATION_MESSAGE_KEYS } from '@/domains/app/sub-domains/automation/automation-run/automation-run.constants.js';
 import {
   AUTOMATION_BUTTON_TEXT_MAX_LENGTH,
@@ -10,6 +11,36 @@ import {
 } from '@/domains/app/sub-domains/automation/automation.constants.js';
 import type { InstagramOutgoingMessage } from '@/domains/app/sub-domains/channel-connection/channel-connection-meta/meta-graph.client.js';
 import type { InstagramOutgoingMessageRow } from './instagram-outgoing-message.repository.js';
+
+/**
+ * Whether a list or broadcast message is skipped `replied` (feat-automation-messages AS6, M-D9): the
+ * message carries `condition: no_reply` and her last DM, story reply or tap
+ * (`contact_activity.last_direct_message_received_at`) is newer than the waiting row — saved the
+ * moment the previous message came back `sent`, as the nudge's `answered` check reads it.
+ *
+ * @remarks
+ * Pure. Any other message type, a message no longer in the list (the composer skips it
+ * `cancelled_by_owner`), `always`, or no DM newer than the row → `false`. A reaction or "seen"
+ * never moves `last_direct_message_received_at`, so it never skips.
+ */
+export function isSkippedAsReplied({
+  message,
+  steps,
+  lastDirectMessageReceivedAt,
+}: {
+  message: Pick<InstagramOutgoingMessageRow, 'message_type' | 'message_number' | 'created_at'>;
+  /** The automation's `steps` now; a broadcast's `{ messages }`. */
+  steps: Pick<AutomationSteps, 'messages'>;
+  lastDirectMessageReceivedAt: Date | null;
+}): boolean {
+  if (message.message_type !== 'message' && message.message_type !== 'broadcast') return false;
+  const listMessage = steps.messages?.[indexOf(message.message_number)];
+  return (
+    listMessage?.condition === 'no_reply' &&
+    lastDirectMessageReceivedAt !== null &&
+    lastDirectMessageReceivedAt.getTime() > message.created_at.getTime()
+  );
+}
 
 /** The account's profile address a follow ask's first button opens. */
 const INSTAGRAM_PROFILE_URL = 'https://www.instagram.com/';
@@ -40,6 +71,12 @@ export interface InstagramComposeInput {
   newestMediaId: string | null;
   /** The English default texts (`AUTOMATION_MESSAGE_KEYS`) — `i18next` in the worker. */
   translate: (key: string) => string;
+  /**
+   * Each usable card picture's link by its upload public id — the upload's presigned GET, read by the
+   * compose service before this pure step (feat-automation-messages AS5, M-D22). A card whose
+   * `image_upload_id` is missing here goes without its picture; none given — no card has one.
+   */
+  cardImageUrls?: ReadonlyMap<string, string> | undefined;
 }
 
 /**
@@ -180,7 +217,7 @@ function indexOf(number: number | null): number {
  * sending routes-final § 6.B.10 — the text read at the last moment; plan §5.6, §18.5, §28.1 step
  * 10): the hello (and its nudge) as text with up to 3 buttons, the follow ask, the email and phone
  * questions with Instagram's button (and the plain-text fallback), and each message-list kind — a
- * text with link buttons, quick replies, cards, a file by its upload (image, voice note, PDF; a
+ * text with link buttons, quick replies, cards (each picture by its passed link), a file by its upload (image, voice note, PDF; a
  * text's picture is its own `image` row), or a post (`MEDIA_SHARE`). `{name}` is filled in, her
  * name cut to keep each text within Meta's limit for it; an empty question wording takes the
  * default text.
@@ -246,8 +283,14 @@ export function composeInstagramMessage(input: InstagramComposeInput): Instagram
     case 'broadcast': {
       // A broadcast's messages are the automation's message-list shape (BC8): the caller passes
       // them as `steps.messages` (ROUTE row R45).
-      const listMessage = steps.messages?.[indexOf(message.message_number)];
-      if (listMessage === undefined) return { kind: 'skip', reason: 'cancelled_by_owner' };
+      const stepMessage = steps.messages?.[indexOf(message.message_number)];
+      if (stepMessage === undefined) return { kind: 'skip', reason: 'cancelled_by_owner' };
+      // The row's version (feat-automation-messages AS4); one a live edit removed is skipped.
+      const listMessage = messageVersionOf({
+        message: stepMessage,
+        versionNumber: message.version_number ?? 1,
+      });
+      if (listMessage === null) return { kind: 'skip', reason: 'cancelled_by_owner' };
       return composeListMessage({ input, listMessage, fill });
     }
     default:
@@ -276,14 +319,14 @@ function composeQuestionMessage({
   return question(input.translate(defaultKey));
 }
 
-/** One message of the list by its row's kind (plan §18.5; a text's picture is its `image` row). */
+/** One version of a list message by its row's kind (plan §18.5; a text's picture is its `image` row). */
 function composeListMessage({
   input,
   listMessage,
   fill,
 }: {
   input: InstagramComposeInput;
-  listMessage: AutomationMessage;
+  listMessage: AutomationMessageVersion;
   fill: FillText;
 }): InstagramComposedMessage {
   const kind = input.message.message_kind;
@@ -338,25 +381,33 @@ function composeListMessage({
           type: 'template',
           payload: {
             template_type: 'generic',
-            elements: listMessage.cards.map((card) => ({
-              title: fill({ text: card.title, limit: CARD_TEXT_LIMIT }),
-              ...(card.subtitle === undefined
-                ? {}
-                : { subtitle: fill({ text: card.subtitle, limit: CARD_TEXT_LIMIT }) }),
-              ...(card.url === undefined
-                ? {}
-                : {
-                    buttons: [
-                      {
-                        type: 'web_url',
-                        title:
-                          card.button_title ??
-                          input.translate(AUTOMATION_MESSAGE_KEYS.linkButtonTitle),
-                        url: card.url,
-                      },
-                    ],
-                  }),
-            })),
+            elements: listMessage.cards.map((card) => {
+              // The picture by its link (Meta's generic template takes `image_url` only, AS5).
+              const imageUrl =
+                card.image_upload_id === undefined
+                  ? undefined
+                  : input.cardImageUrls?.get(card.image_upload_id);
+              return {
+                title: fill({ text: card.title, limit: CARD_TEXT_LIMIT }),
+                ...(imageUrl === undefined ? {} : { image_url: imageUrl }),
+                ...(card.subtitle === undefined
+                  ? {}
+                  : { subtitle: fill({ text: card.subtitle, limit: CARD_TEXT_LIMIT }) }),
+                ...(card.url === undefined
+                  ? {}
+                  : {
+                      buttons: [
+                        {
+                          type: 'web_url',
+                          title:
+                            card.button_title ??
+                            input.translate(AUTOMATION_MESSAGE_KEYS.linkButtonTitle),
+                          url: card.url,
+                        },
+                      ],
+                    }),
+              };
+            }),
           },
         },
       });

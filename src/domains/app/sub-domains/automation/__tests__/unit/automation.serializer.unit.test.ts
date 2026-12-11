@@ -7,6 +7,7 @@ import {
 } from '@/domains/app/sub-domains/automation/automation.serializer.js';
 import { sumAutomationCounts } from '@/domains/app/sub-domains/automation/automation-count.service.js';
 import type { AutomationCountRow } from '@/domains/app/sub-domains/automation/automation-count.repository.js';
+import type { AutomationSteps } from '@/domains/app/sub-domains/automation/automation-steps.dto.js';
 
 const CREATED_AT = new Date('2026-11-24T08:00:00.000Z');
 
@@ -27,6 +28,9 @@ function row(overrides: Record<string, unknown> = {}) {
     next_post_status: null,
     next_post_linked_at: null,
     keywords: [],
+    keyword_match: 'contains',
+    active_starts_at: null,
+    active_ends_at: null,
     ref_code: 'spring-event',
     starter_questions: [],
     ad_id: null,
@@ -44,6 +48,7 @@ function row(overrides: Record<string, unknown> = {}) {
     stopped_at: null,
     cancelled_before_at: null,
     last_triggered_at: null,
+    published_at: new Date('2026-11-20T10:00:00.000Z'),
     health_status: null,
     health_reason: null,
     health_since: null,
@@ -109,9 +114,29 @@ describe('automation serializer and counts (feat-instagram-dm-sending § 4.A.6, 
       counts: { runs_started: 0, tapped_percent: null, by_version: {} },
       pro_parts_off: ['email_ask'],
       open_backfill: null,
+      published_at: '2026-11-20T10:00:00.000Z',
       created_at: CREATED_AT.toISOString(),
     });
     expect(Object.keys(output)).not.toContain('organization_id');
+  });
+
+  it('answers a tag step saved before AL8 with `when: sent` (AC-10)', () => {
+    const shape = (steps: AutomationSteps) =>
+      serializeAutomation({
+        automation: row({ steps }),
+        channel_account_public_id: 'cha_x',
+        created_by_user_public_id: null,
+        updated_by_user_public_id: null,
+        counts: undefined,
+        pro_parts_off: [],
+        username: null,
+      }).steps;
+    expect(shape({ messages: [], tags: { on: true, list: ['VIP'] } }).tags).toEqual({
+      on: true,
+      list: ['VIP'],
+      when: 'sent',
+    });
+    expect(shape({ messages: [] }).tags).toBeUndefined();
   });
 
   it('gives no ref link to another way to start or without a username', () => {

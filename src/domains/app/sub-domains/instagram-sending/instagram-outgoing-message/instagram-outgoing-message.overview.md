@@ -95,6 +95,12 @@ No routes of its own: contacts (routes 24–26) and automations (routes 36–37)
   once it is open, a fast private reply for a Live comment; public replies and hides wait in the reply
   lane; a follow check is a channel-less read in the fast lane; any other DM whose chat is closed is
   answered `skipped` · `window_closed` and writes no row.
+- **Versions and "no reply"** (feat-automation-messages ASC3–ASC5): a list or broadcast message sends
+  the body of its row's `version_number` (a version removed by a live edit skips `cancelled_by_owner`);
+  a text version with a picture saves the picture as its own `image` row before the text, both with the
+  same version. A `no_reply` message is skipped `replied` when her newest DM, story reply or tap
+  (`contact_activity.last_direct_message_received_at`) is after the row's `created_at` — checked at
+  compose and again at the claim; `replied` is never a failure.
 - **The wake after the save's commit:** a fast message gets its ticket at its `not_before` (R44); a
   slow or reply message due now marks its lane, when idle, due now with its turn ticket
   (`markIdleLaneDue`, fix-instagram-automation-test-run SN1, D28 — one dated later marks nothing: the

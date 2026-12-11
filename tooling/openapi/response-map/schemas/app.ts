@@ -14,10 +14,12 @@ import {
 import {
   AUTOMATION_ALSO_START_FROM_VALUES,
   AUTOMATION_DEFAULT_REPLY_MODES,
+  AUTOMATION_KEYWORD_MATCHES,
   AUTOMATION_NEXT_POST_STATUSES,
   AUTOMATION_STATUSES,
   AUTOMATION_TARGET_SCOPES,
   AUTOMATION_TRIGGER_TYPES,
+  AUTOMATION_WINDOW_STATES,
 } from '@/domains/app/sub-domains/automation/automation.constants.js';
 import {
   INSTAGRAM_WEBHOOK_EVENT_KINDS,
@@ -1453,6 +1455,11 @@ export const automationSchema = {
     next_post_status: { type: 'string', enum: [...AUTOMATION_NEXT_POST_STATUSES], nullable: true },
     next_post_linked_at: { type: 'string', format: 'date-time', nullable: true },
     keywords: { type: 'array', items: { type: 'string' } },
+    // feat-automation-triggers AT4, AT5: the match mode and the active window (`window_state` null without one).
+    keyword_match: { type: 'string', enum: [...AUTOMATION_KEYWORD_MATCHES] },
+    active_starts_at: { type: 'string', format: 'date-time', nullable: true },
+    active_ends_at: { type: 'string', format: 'date-time', nullable: true },
+    window_state: { type: 'string', enum: [...AUTOMATION_WINDOW_STATES], nullable: true },
     ref_code: { type: 'string', nullable: true },
     link_url: { type: 'string', format: 'uri', nullable: true },
     starter_questions: { type: 'array', items: { type: 'string' } },
@@ -1485,6 +1492,7 @@ export const automationSchema = {
     pro_parts_off: { type: 'array', items: { type: 'string' } },
     open_backfill: { ...automationBackfillSchema, nullable: true },
     last_triggered_at: { type: 'string', format: 'date-time', nullable: true },
+    published_at: { type: 'string', format: 'date-time', nullable: true },
     created_by_user_id: { type: 'string', nullable: true },
     updated_by_user_id: { type: 'string', nullable: true },
     created_at: { type: 'string', format: 'date-time' },
@@ -1508,6 +1516,10 @@ export const automationExample = {
   next_post_status: null,
   next_post_linked_at: null,
   keywords: ['guide'],
+  keyword_match: 'contains',
+  active_starts_at: null,
+  active_ends_at: null,
+  window_state: null,
   ref_code: null,
   link_url: null,
   starter_questions: [],
@@ -1548,6 +1560,7 @@ export const automationExample = {
   pro_parts_off: [],
   open_backfill: null,
   last_triggered_at: '2026-11-21T09:00:00.000Z',
+  published_at: '2026-11-20T10:00:00.000Z',
   created_by_user_id: 'usr_a1b2c3d4e5f6g7h8i9j0k',
   updated_by_user_id: 'usr_a1b2c3d4e5f6g7h8i9j0k',
   created_at: '2026-11-21T08:00:00.000Z',
@@ -1563,6 +1576,11 @@ export const automationListRowSchema = {
     status: { type: 'string', enum: [...AUTOMATION_STATUSES] },
     trigger_type: { type: 'string', enum: [...AUTOMATION_TRIGGER_TYPES] },
     stopped_reason: { type: 'string', nullable: true },
+    // feat-automation-triggers AT4, AT5: the match mode and the active window (`window_state` null without one).
+    keyword_match: { type: 'string', enum: [...AUTOMATION_KEYWORD_MATCHES] },
+    active_starts_at: { type: 'string', format: 'date-time', nullable: true },
+    active_ends_at: { type: 'string', format: 'date-time', nullable: true },
+    window_state: { type: 'string', enum: [...AUTOMATION_WINDOW_STATES], nullable: true },
     health: automationHealthSummarySchema,
     runs_started: { type: 'integer', minimum: 0 },
     tapped_percent: { type: 'number', nullable: true },
@@ -1579,6 +1597,10 @@ export const automationListRowExample = {
   status: 'live',
   trigger_type: 'comment',
   stopped_reason: null,
+  keyword_match: 'contains',
+  active_starts_at: null,
+  active_ends_at: null,
+  window_state: null,
   health: { status: 'healthy', reason: null, since: '2026-12-01T09:00:00.000Z' },
   runs_started: 1300,
   tapped_percent: 51,
@@ -1598,14 +1620,14 @@ export const automationTotalsMetaProperty = {
   },
 };
 
-/** `meta.warnings` of routes 30 and 32 — never a refusal (AU13). */
+/** `meta.warnings` of routes 30, 32 and the restore — never a refusal (AU13, AL3). */
 export const automationWarningsMetaProperty = {
   warnings: {
     type: 'array',
     items: {
       type: 'object',
       properties: {
-        reason: { type: 'string', enum: ['keyword_shared', 'account_private'] },
+        reason: { type: 'string', enum: ['keyword_shared', 'account_private', 'ref_code_changed'] },
         field: { type: 'string' },
         detail: { type: 'string' },
       },
@@ -1626,7 +1648,7 @@ export const automationKeywordTestSchema = {
     },
     reason: {
       type: 'string',
-      enum: ['no_keyword', 'not_live', 'other_answers_first'],
+      enum: ['no_keyword', 'not_live', 'outside_window', 'other_answers_first'],
       nullable: true,
     },
     // feat-never-silent AT1 (N-D19): the steps a run would pass.

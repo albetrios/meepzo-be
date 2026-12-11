@@ -11,6 +11,11 @@ const { messages, attempts, dayCounts, minuteCounts, monthCounts, afterCommit } 
       finishSending: vi.fn(),
       putBackWaiting: vi.fn(),
       endWaiting: vi.fn(),
+      findRunTriggerType: vi.fn(),
+      findChatWindowFacts: vi.fn(),
+      lockRunPlace: vi.fn(),
+      insertWaiting: vi.fn(),
+      hasTextBeside: vi.fn(),
     },
     attempts: { start: vi.fn(), finish: vi.fn() },
     dayCounts: { addToToday: vi.fn() },
@@ -158,6 +163,7 @@ describe('InstagramOutgoingMessageService', () => {
     });
     messages.finishSending.mockResolvedValue(messageRow());
     messages.putBackWaiting.mockResolvedValue(messageRow());
+    messages.hasTextBeside.mockResolvedValue(false);
   });
 
   it('opens an attempt only when the waiting row was claimed', async () => {
@@ -320,5 +326,174 @@ describe('InstagramOutgoingMessageService', () => {
     await expect(
       service.cancelWaitingMessages({ ...selection, reason: 'no_such_reason' }),
     ).rejects.toThrow('unknown reason');
+  });
+
+  describe("a text's picture row (feat-automation-messages AS8, M-D20 — F2)", () => {
+    const PICTURE = 'upl_pictureaaaaaaaaaaaaaa';
+    const NOT_BEFORE = new Date('2026-12-10T10:30:00.000Z');
+
+    /** A run's list message 2 saved through the port, her chat open. */
+    function saveInput(overrides: Record<string, unknown> = {}) {
+      return {
+        databaseHandle: { handle: 'unit' },
+        organizationId: 7,
+        channelAccountId: 11,
+        contactId: 3,
+        source: { automationId: 5, automationRunId: 9, automationRunStartedAt: STARTED_AT },
+        step: 'messages',
+        messageNumber: 2,
+        versionNumber: 2,
+        wordingNumber: null,
+        messageKind: 'text',
+        content: { stepPath: 'steps.messages.1', uploadPublicIds: [PICTURE] },
+        notBefore: NOT_BEFORE,
+        triggerOccurredAt: STARTED_AT,
+        answersEventId: null,
+        ...overrides,
+      } as never;
+    }
+
+    beforeEach(() => {
+      messages.findRunTriggerType.mockResolvedValue('comment');
+      messages.findChatWindowFacts.mockResolvedValue({
+        lastDirectMessageReceivedAt: new Date(),
+        adConversationStartedAt: null,
+      });
+      messages.lockRunPlace.mockResolvedValue(null);
+      let next = 0;
+      messages.insertWaiting.mockImplementation(async (values: { messageKind: string }) => {
+        next += 1;
+        return {
+          public_id: `igm_${values.messageKind.padEnd(20, String(next))}`,
+          automation_run_started_at: STARTED_AT,
+          tries: 0,
+        };
+      });
+    });
+
+    it('saves the picture as an `image` row just before the text, same number, version and time', async () => {
+      const result = await service.saveWaitingMessage(saveInput());
+      const kinds = messages.insertWaiting.mock.calls.map(([values]) => values.messageKind);
+      expect(kinds).toEqual(['image', 'text']);
+      for (const [values] of messages.insertWaiting.mock.calls) {
+        expect(values).toMatchObject({
+          messageType: 'message',
+          messageNumber: 2,
+          versionNumber: 2,
+          notBefore: NOT_BEFORE,
+          lane: 'fast',
+          channel: 'direct',
+          automationRunId: 9,
+        });
+      }
+      // The caller hears the text's row: only the text moves the run.
+      expect(result).toEqual({
+        messagePublicId: expect.stringMatching(/^igm_text/),
+        status: 'waiting',
+      });
+    });
+
+    it("saves a broadcast text's picture beside it the same way", async () => {
+      await service.saveWaitingMessage(
+        saveInput({
+          step: 'broadcast',
+          messageNumber: 1,
+          source: {
+            broadcastId: 21,
+            broadcastRecipientId: 4,
+            broadcastRecipientCreatedAt: STARTED_AT,
+          },
+        }),
+      );
+      expect(messages.insertWaiting.mock.calls.map(([values]) => values.messageKind)).toEqual([
+        'image',
+        'text',
+      ]);
+      expect(messages.insertWaiting.mock.calls[0]?.[0]).toMatchObject({
+        messageType: 'broadcast',
+        broadcastId: 21,
+        lane: 'broadcast',
+        versionNumber: 2,
+      });
+      expect(messages.lockRunPlace).not.toHaveBeenCalled();
+    });
+
+    it('adds no picture row for a text without one, another kind, or a text answering her comment', async () => {
+      await service.saveWaitingMessage(
+        saveInput({ content: { stepPath: 'steps.messages.1', uploadPublicIds: [] } }),
+      );
+      await service.saveWaitingMessage(
+        saveInput({
+          messageKind: 'image',
+          content: { stepPath: 'steps.messages.1', uploadPublicIds: [PICTURE] },
+        }),
+      );
+      expect(messages.insertWaiting.mock.calls.map(([values]) => values.messageKind)).toEqual([
+        'text',
+        'image',
+      ]);
+      // Her chat closed and the text answers her comment: one private reply, the text alone.
+      messages.insertWaiting.mockClear();
+      messages.findChatWindowFacts.mockResolvedValue({
+        lastDirectMessageReceivedAt: null,
+        adConversationStartedAt: null,
+      });
+      await service.saveWaitingMessage(saveInput({ answersEventId: '17900000000000001' }));
+      expect(messages.insertWaiting.mock.calls.map(([values]) => values.messageKind)).toEqual([
+        'text',
+      ]);
+    });
+
+    it("leaves the picture alone while the text's place is waiting or ended for good", async () => {
+      for (const status of ['waiting', 'failed'] as const) {
+        messages.insertWaiting.mockClear();
+        messages.lockRunPlace.mockReset();
+        messages.lockRunPlace.mockImplementation(async (place: { messageKind: string }) =>
+          place.messageKind === 'text' ? messageRow({ status, message_kind: 'text' }) : null,
+        );
+        await service.saveWaitingMessage(saveInput());
+        expect(messages.insertWaiting).not.toHaveBeenCalled();
+        expect(
+          messages.lockRunPlace.mock.calls.every(([place]) => place.messageKind === 'text'),
+        ).toBe(true);
+      }
+    });
+
+    it("a picture row's result moves neither the run nor the broadcast, whatever it is", async () => {
+      messages.hasTextBeside.mockResolvedValue(true);
+      for (const status of ['sent', 'failed'] as const) {
+        messages.finishSending.mockResolvedValueOnce(messageRow({ message_kind: 'image' }));
+        await service.saveSendResult(
+          resultInput({ status, reason: status === 'failed' ? 'tries_used_up' : null }),
+        );
+        messages.finishSending.mockResolvedValueOnce(
+          messageRow({
+            message_kind: 'image',
+            automation_run_id: null,
+            automation_id: null,
+            broadcast_id: 21,
+            message_type: 'broadcast',
+            message_number: 1,
+          }),
+        );
+        await service.saveSendResult(
+          resultInput({ status, reason: status === 'failed' ? 'tries_used_up' : null }),
+        );
+      }
+      expect(messages.hasTextBeside).toHaveBeenCalledTimes(4);
+      expect(recordRunMessageResult).not.toHaveBeenCalled();
+      expect(recordBroadcastMessageResult).not.toHaveBeenCalled();
+      // Its day line is still kept: the picture is a DM of its own.
+      expect(dayCounts.addToToday).toHaveBeenCalled();
+    });
+
+    it('an image message of its own (no text beside it) still moves the run', async () => {
+      messages.finishSending.mockResolvedValueOnce(messageRow({ message_kind: 'image' }));
+      await service.saveSendResult(resultInput());
+      expect(messages.hasTextBeside).toHaveBeenCalledTimes(1);
+      expect(recordRunMessageResult).toHaveBeenCalledWith(
+        expect.objectContaining({ messageNumber: 2, result: 'sent' }),
+      );
+    });
   });
 });

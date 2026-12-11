@@ -43,12 +43,18 @@ import type { PlanFeatureKey } from '@/domains/billing/sub-domains/plan/plan.con
 import type { AutomationChannelAccount } from '@/domains/app/sub-domains/channel-account/channel-account.types.js';
 import {
   AUTOMATION_CATCH_ALL_TRIGGER_TYPES,
+  AUTOMATION_ANY_KEYWORD_TRIGGER_TYPES,
   AUTOMATION_COMMENT_TRIGGER_TYPES,
+  AUTOMATION_KEYWORD_SHARED_WARNINGS_MAX_COUNT,
+  AUTOMATION_STATE_CHANGE_COOLDOWN_SECONDS,
   AUTOMATION_DEFAULT_SORT,
   AUTOMATION_DUPLICATE_NAME_SUFFIX,
   AUTOMATION_NAME_MAX_LENGTH,
+  AUTOMATION_NEXT_TARGET_SCOPES,
   AUTOMATION_STARTER_QUESTIONS_MAX_COUNT,
+  effectiveAutomationTargetScope,
   type AutomationSortField,
+  type AutomationTargetScope,
   type AutomationTriggerType,
 } from './automation.constants.js';
 import type {
@@ -58,11 +64,17 @@ import type {
   AutomationWithAccountRow,
 } from './automation.repository.js';
 import type { AutomationCountService } from './automation-count.service.js';
+import {
+  byKeywordThenNewest,
+  effectiveAutomationKeywordMatch,
+  isKeywordSpecific,
+} from '@/domains/app/sub-domains/automation/automation-run/automation-run-matching.util.js';
 import type { AutomationOpenBackfillReader } from './automation-backfill/automation-backfill.types.js';
 import type { AutomationReplyStateService } from './automation-reply-state.service.js';
 import { serializeAutomation, serializeAutomationListRow } from './automation.serializer.js';
 import type {
   AutomationActionInput,
+  AutomationDuplicateInput,
   AutomationCreateInput,
   AutomationDeleteInput,
   AutomationDeleteResult,
@@ -71,6 +83,7 @@ import type {
   AutomationLinkNextPostInput,
   AutomationListInput,
   AutomationMessageFilePort,
+  AutomationStoredPostPort,
   AutomationOpenRunCancelStep,
   AutomationOutput,
   AutomationPageOutput,
@@ -127,6 +140,8 @@ export interface AutomationServicePorts {
   sendingPorts?: ChannelSendingPorts | undefined;
   /** The automation's open past-comments read on its object (`open_backfill`, 4.C — R15). */
   openBackfills?: AutomationOpenBackfillReader | undefined;
+  /** `from_post`'s picked-post time on save (feat-automation-triggers AT7) — the channel's stored posts. */
+  storedPosts?: AutomationStoredPostPort | undefined;
 }
 
 /**
@@ -138,6 +153,17 @@ export interface AutomationServicePorts {
  */
 export function automationNotFoundError(): NotFoundError {
   return new NotFoundError('Automation').withReason('automation_not_found');
+}
+
+/**
+ * `409 automation_recently_changed` (AL4): a status change inside the 10-second lock — the whole
+ * seconds left as `retry_after_seconds` and the `Retry-After` header.
+ */
+function automationRecentlyChangedError(waitSeconds: number): ConflictError {
+  return new ConflictError('errors:automationRecentlyChanged', { seconds: waitSeconds })
+    .withReason('automation_recently_changed')
+    .withFields({ retry_after_seconds: waitSeconds })
+    .withRetryAfter(waitSeconds);
 }
 
 /** `409 automation_ref_code_exists` naming the automation that holds the link name (4.A.9, AC-6.12). */
@@ -180,12 +206,23 @@ function toWritableFields(row: AutomationRow): AutomationWritableFields {
     name: row.name,
     trigger_type: row.trigger_type as AutomationTriggerType,
     also_start_from: [...row.also_start_from] as AutomationWritableFields['also_start_from'],
-    target_scope: row.target_scope as AutomationWritableFields['target_scope'],
+    // A stored `any` on a Live comment reads as `any_live` (feat-automation-messages M-D24).
+    target_scope: effectiveAutomationTargetScope({
+      triggerType: row.trigger_type,
+      targetScope: row.target_scope as AutomationWritableFields['target_scope'],
+    }),
     target_instagram_media_id: row.target_instagram_media_id,
     target_instagram_story_id: row.target_instagram_story_id,
     target_starts_at: row.target_starts_at,
     target_ends_at: row.target_ends_at,
     keywords: [...row.keywords],
+    keyword_match: effectiveAutomationKeywordMatch({
+      triggerType: row.trigger_type,
+      keywords: row.keywords,
+      keywordMatch: row.keyword_match,
+    }),
+    active_starts_at: row.active_starts_at,
+    active_ends_at: row.active_ends_at,
     ref_code: row.ref_code,
     starter_questions: [...row.starter_questions],
     ad_id: row.ad_id,
@@ -289,6 +326,19 @@ function isReplyStepChanged({
     stored.public_reply_hour_limit !== merged.public_reply_hour_limit ||
     stored.public_reply_texts.join('\u0000') !== merged.public_reply_texts.join('\u0000')
   );
+}
+
+/** The warning text for two live automations sharing a keyword (T-D9): "any", none, or the keyword. */
+function keywordSharedMessageKey({
+  isKeywordBeforeAny,
+  keyword,
+}: {
+  isKeywordBeforeAny: boolean;
+  keyword: string | undefined;
+}): string {
+  if (isKeywordBeforeAny) return 'errors:automationWarnings.keywordSharedWithAny';
+  if (keyword === undefined) return 'errors:automationWarnings.keywordSharedWithoutKeyword';
+  return 'errors:automationWarnings.keywordShared';
 }
 
 /**
@@ -464,9 +514,14 @@ export class AutomationService {
           );
         }
         const entitlement = await this.readEntitlement({ scope });
-        const fields = mergeAutomationForCreate({
-          changes,
-          isReplyLikePersonDefault: can({ snapshot: entitlement, key: 'reply_like_person' }),
+        const fields = await this.withFromPostTarget({
+          scope,
+          organizationId: organization.id,
+          channelAccountId: account.id,
+          merged: mergeAutomationForCreate({
+            changes,
+            isReplyLikePersonDefault: can({ snapshot: entitlement, key: 'reply_like_person' }),
+          }),
         });
         fields.ref_code = await this.resolveRefCode({
           organizationId: organization.id,
@@ -554,9 +609,14 @@ export class AutomationService {
           });
         }
         this.assertNextPostLinkUnchanged({ stored, changes });
-        const merged = this.withNextPostTarget({
-          stored,
-          merged: mergeAutomationForUpdate({ stored: storedFields, changes }),
+        const merged = await this.withFromPostTarget({
+          scope,
+          organizationId: organization.id,
+          channelAccountId: stored.channel_account_id,
+          merged: this.withNextPostTarget({
+            stored,
+            merged: mergeAutomationForUpdate({ stored: storedFields, changes }),
+          }),
         });
         const isActive = stored.status !== 'draft';
         // One plan read for the save (change-plan-gates P24): the PRO-part check and the answer.
@@ -584,7 +644,7 @@ export class AutomationService {
         });
         const updatedByUserId =
           await this.organizationService.resolveUserInternalIdByPublicId(updatedByUserPublicId);
-        const isNext = merged.target_scope === 'next' && isActive;
+        const isNext = AUTOMATION_NEXT_TARGET_SCOPES.includes(merged.target_scope) && isActive;
         const row = await withRefCodeRace(() =>
           this.automationRepository.update({
             organizationId: organization.id,
@@ -627,14 +687,7 @@ export class AutomationService {
           });
         }
         const warnings =
-          stored.status === 'live'
-            ? await this.listKeywordWarnings({
-                organizationId: organization.id,
-                channelAccountId: stored.channel_account_id,
-                automationId: stored.id,
-                keywords: merged.keywords,
-              })
-            : [];
+          stored.status === 'live' ? await this.listKeywordWarnings({ automation: row }) : [];
         const automation = await this.serialize({
           scope,
           organizationId: organization.id,
@@ -794,6 +847,10 @@ export class AutomationService {
           });
           return { automation, warnings: [], isChanged: false };
         }
+        await this.assertStateChangeAllowed({
+          organizationId: organization.id,
+          automationId: stored.id,
+        });
         const fields = toWritableFields(stored);
         const problems = await this.listGoLiveProblems({
           scope,
@@ -812,7 +869,7 @@ export class AutomationService {
           change: {
             status: 'live',
             nextPost:
-              stored.target_scope === 'next' && stored.next_post_status === null
+              isNextTargetScope(stored) && stored.next_post_status === null
                 ? { targetStartsAt: new Date() }
                 : undefined,
           },
@@ -833,12 +890,7 @@ export class AutomationService {
           ),
         });
         const warnings = [
-          ...(await this.listKeywordWarnings({
-            organizationId: organization.id,
-            channelAccountId: stored.channel_account_id,
-            automationId: stored.id,
-            keywords: stored.keywords,
-          })),
+          ...(await this.listKeywordWarnings({ automation: row })),
           // Never fires: a connected account is professional and cannot be private (P120,
           // fix-is-private-fact). The real risk, a switch to a personal account, waits on owner
           // test PT-1 to become a health problem (fix-is-private-fact B).
@@ -910,6 +962,13 @@ export class AutomationService {
             row: stored,
           });
           return { automation, warnings: [], isChanged: false };
+        }
+        // Only live → paused is a status change; a paused one's cancel cut-off is not (AL4, L-D17).
+        if (stored.status === 'live') {
+          await this.assertStateChangeAllowed({
+            organizationId: organization.id,
+            automationId: stored.id,
+          });
         }
         const updatedByUserId =
           await this.organizationService.resolveUserInternalIdByPublicId(actingUserPublicId);
@@ -1061,7 +1120,7 @@ export class AutomationService {
    * Duplicates an automation as a draft (route 34, AU15): "<name> (copy)" (cut to 255) on the same
    * account, `steps` and settings copied (files by the same upload ids); counters, reply state,
    * backfills, the stop, the next-post state and the cancel cut-off not copied; a `ref_link` one gets
-   * a new free `ref_code`. From any status.
+   * a new free `ref_code`. From any status. Sent `public_reply_texts` replace the copied lines (AL9).
    *
    * @remarks
    * Algorithm: one unit — the team check, the source read, the insert. Failure modes: `404`. Side
@@ -1071,7 +1130,8 @@ export class AutomationService {
     scope,
     automationPublicId,
     actingUserPublicId,
-  }: AutomationActionInput): Promise<AutomationOutput> {
+    publicReplyTexts,
+  }: AutomationDuplicateInput): Promise<AutomationOutput> {
     return withAppDatabaseContext({
       scope,
       callback: async () => {
@@ -1087,7 +1147,9 @@ export class AutomationService {
         const fields = toWritableFields(source);
         const suffixRoom = AUTOMATION_NAME_MAX_LENGTH - AUTOMATION_DUPLICATE_NAME_SUFFIX.length;
         fields.name = `${source.name.slice(0, suffixRoom)}${AUTOMATION_DUPLICATE_NAME_SUFFIX}`;
-        if (fields.target_scope === 'next') {
+        // The new lines, when sent, replace the copied ones (AL9, L-D9).
+        if (publicReplyTexts !== undefined) fields.public_reply_texts = publicReplyTexts;
+        if (AUTOMATION_NEXT_TARGET_SCOPES.includes(fields.target_scope)) {
           fields.target_starts_at = null;
           fields.target_ends_at = null;
           fields.target_instagram_media_id = null;
@@ -1189,6 +1251,86 @@ export class AutomationService {
   }
 
   /**
+   * Restores a deleted automation (change-automation-lifecycle route 4, AL3): a draft stays a draft,
+   * a live or paused one comes back paused; the delete reason and note cleared; a link name another
+   * automation took meanwhile is replaced by a free one with warning `ref_code_changed`.
+   *
+   * @remarks
+   * Algorithm: one unit — the team check, the deleted row locked `FOR UPDATE`, its link name checked
+   * (a free one from the old name when taken, under the link-name race guard), the restore.
+   * Failure modes: `404 automation_not_found` when it is missing, not deleted, purged (after
+   * `AUTOMATION_TOMBSTONE_RETENTION_DAYS`) or another organization's. Side effects: the row only —
+   * the runs its delete cancelled stay cancelled; the 10-second lock is not started (L-D16).
+   */
+  async restoreAutomation({
+    scope,
+    automationPublicId,
+    actingUserPublicId,
+  }: AutomationActionInput): Promise<{
+    automation: AutomationOutput;
+    warnings: AutomationWarning[];
+  }> {
+    return withAppDatabaseContext({
+      scope,
+      callback: async () => {
+        const organization = await this.organizationService.requireOrganizationByPublicId(
+          scope.organizationPublicId,
+        );
+        assertTeamOrganization({ organization, capability: 'INSTAGRAM' });
+        const stored = await this.automationRepository.lockDeletedByPublicId({
+          organizationId: organization.id,
+          automationPublicId,
+        });
+        if (stored === null) throw automationNotFoundError();
+        const warnings: AutomationWarning[] = [];
+        let refCode = stored.ref_code;
+        if (refCode !== null) {
+          const holder = await this.automationRepository.findOtherWithRefCode({
+            organizationId: organization.id,
+            channelAccountId: stored.channel_account_id,
+            excludedAutomationId: stored.id,
+            refCode,
+          });
+          if (holder !== null) {
+            refCode = await this.freeRefCode({
+              organizationId: organization.id,
+              channelAccountId: stored.channel_account_id,
+              base: stored.ref_code,
+            });
+            warnings.push({
+              reason: 'ref_code_changed',
+              field: 'ref_code',
+              messageKey: 'errors:automationWarnings.refCodeChanged',
+              messageParams: {
+                previous: stored.ref_code ?? '',
+                name: holder.name,
+                ref_code: refCode,
+              },
+            });
+          }
+        }
+        const updatedByUserId =
+          await this.organizationService.resolveUserInternalIdByPublicId(actingUserPublicId);
+        const row = await withRefCodeRace(() =>
+          this.automationRepository.restore({
+            organizationId: organization.id,
+            automationId: stored.id,
+            refCode,
+            updatedByUserId,
+          }),
+        );
+        if (row === null) throw automationNotFoundError();
+        const automation = await this.serialize({
+          scope,
+          organizationId: organization.id,
+          row: { ...row, channel_account_public_id: stored.channel_account_public_id },
+        });
+        return { automation, warnings };
+      },
+    });
+  }
+
+  /**
    * The account's live, not-stopped comment and ad-comment automations — what the missed-comment
    * look (WC-26, sub-domain 5) asks whether a watched post is still watched.
    *
@@ -1205,7 +1347,10 @@ export class AutomationService {
   }): Promise<AutomationRow[]> {
     const candidates = await withAppDatabaseContext({
       scope,
-      callback: () => this.automationRepository.listRunCandidates(channelAccount),
+      // Only the ones whose active window holds now (feat-automation-triggers AT5): an upcoming one is
+      // watched once it starts, an ended one never again.
+      callback: () =>
+        this.automationRepository.listRunCandidates({ ...channelAccount, at: new Date() }),
     });
     return candidates.filter(
       (candidate) =>
@@ -1725,6 +1870,41 @@ export class AutomationService {
    * The `next` target as the server keeps it (AU20): the go-live time and, once linked, the post; a
    * scope that leaves `next` keeps the client's target.
    */
+  /**
+   * `from_post` (feat-automation-triggers AT7, T-D18): the picked post's stored publish time into
+   * `target_starts_at` on every save (read-only — the body's value never wins), no end, no story; a
+   * post not stored leaves it empty, which go-live answers `target_post_not_found`.
+   */
+  private async withFromPostTarget({
+    scope,
+    organizationId,
+    channelAccountId,
+    merged,
+  }: {
+    scope: OrganizationPrincipalDatabaseScope;
+    organizationId: number;
+    channelAccountId: number;
+    merged: AutomationWritableFields;
+  }): Promise<AutomationWritableFields> {
+    if (merged.target_scope !== 'from_post') return merged;
+    const mediaId = merged.target_instagram_media_id;
+    const publishedAt =
+      mediaId === null
+        ? null
+        : ((await this.ports.storedPosts?.readStoredPostPublishedAt({
+            scope,
+            organizationId,
+            channelAccountId,
+            mediaId,
+          })) ?? null);
+    return {
+      ...merged,
+      target_starts_at: publishedAt,
+      target_ends_at: null,
+      target_instagram_story_id: null,
+    };
+  }
+
   private withNextPostTarget({
     stored,
     merged,
@@ -1732,8 +1912,9 @@ export class AutomationService {
     stored: AutomationRow;
     merged: AutomationWritableFields;
   }): AutomationWritableFields {
-    if (merged.target_scope !== 'next') return merged;
-    const isStillNext = stored.target_scope === 'next';
+    if (!AUTOMATION_NEXT_TARGET_SCOPES.includes(merged.target_scope)) return merged;
+    // The same scope (`next`, or `next_live` — AM9) keeps its go-live time and lock.
+    const isStillNext = isNextTargetScope(stored) && stored.target_scope === merged.target_scope;
     return {
       ...merged,
       target_starts_at: nextTargetStartsAt({ stored, isStillNext }),
@@ -1776,34 +1957,93 @@ export class AutomationService {
     }
   }
 
-  /** The shared-keyword warnings of a live save or go-live (D39) — never a refusal. */
-  private async listKeywordWarnings({
+  /**
+   * Refuses a status change inside the 10-second lock (AL4): `409 automation_recently_changed`.
+   *
+   * @remarks
+   * Algorithm: reads the seconds left on the database clock (`state_changed_at`), under the row lock
+   * the caller already holds, so two tabs or a double tap never both change the status.
+   * Failure modes: throws `automationRecentlyChangedError`. Side effects: none (one read).
+   */
+  private async assertStateChangeAllowed({
     organizationId,
-    channelAccountId,
     automationId,
-    keywords,
   }: {
     organizationId: number;
-    channelAccountId: number;
     automationId: number;
-    keywords: readonly string[];
+  }): Promise<void> {
+    const waitSeconds = await this.automationRepository.readStateChangeWaitSeconds({
+      organizationId,
+      automationId,
+      cooldownSeconds: AUTOMATION_STATE_CHANGE_COOLDOWN_SECONDS,
+    });
+    if (waitSeconds > 0) throw automationRecentlyChangedError(waitSeconds);
+  }
+
+  /**
+   * The shared-keyword warnings of a live save or go-live (D39) — never a refusal. Only other live
+   * automations of the same way to start count; `any` (or an empty list where the matcher takes it)
+   * clashes with every one of them, both ways (feat-automation-triggers AT9); each warning names the
+   * one that answers — keyword-matched before `any` (T-D9), then the newest go-live (AL6, AL5).
+   */
+  private async listKeywordWarnings({
+    automation,
+  }: {
+    automation: Pick<
+      AutomationRow,
+      | 'id'
+      | 'name'
+      | 'organization_id'
+      | 'channel_account_id'
+      | 'trigger_type'
+      | 'keywords'
+      | 'keyword_match'
+      | 'published_at'
+    >;
   }): Promise<AutomationWarning[]> {
     const others = await this.automationRepository.listOtherLiveSharingKeywords({
-      organizationId,
-      channelAccountId,
-      excludedAutomationId: automationId,
-      keywords,
+      organizationId: automation.organization_id,
+      channelAccountId: automation.channel_account_id,
+      excludedAutomationId: automation.id,
+      triggerType: automation.trigger_type,
+      keywords: automation.keywords,
+      keywordMatch: effectiveAutomationKeywordMatch({
+        triggerType: automation.trigger_type,
+        keywords: automation.keywords,
+        keywordMatch: automation.keyword_match,
+      }),
+      isMatchWithoutKeywords: AUTOMATION_ANY_KEYWORD_TRIGGER_TYPES.includes(
+        automation.trigger_type as AutomationTriggerType,
+      ),
+      limit: AUTOMATION_KEYWORD_SHARED_WARNINGS_MAX_COUNT,
     });
-    const own = new Set(keywords);
-    return others.map((other) => ({
-      reason: 'keyword_shared',
-      field: 'keywords',
-      messageKey: 'errors:automationWarnings.keywordShared',
-      messageParams: {
-        keyword: other.keywords.find((keyword) => own.has(keyword)) ?? '',
-        name: other.name,
-      },
-    }));
+    const own = new Set(automation.keywords);
+    return others.map((other) => {
+      const winner =
+        byKeywordThenNewest<
+          Pick<AutomationRow, 'id' | 'published_at' | 'keywords' | 'keyword_match'>
+        >({
+          left: automation,
+          right: other,
+        }) <= 0
+          ? automation
+          : other;
+      const keyword = other.keywords.find((candidate) => own.has(candidate));
+      // One side keyword-matched, the other "any": the keyword one answers first (T-D9).
+      const isKeywordBeforeAny = isKeywordSpecific(automation) !== isKeywordSpecific(other);
+      const messageKey = keywordSharedMessageKey({ isKeywordBeforeAny, keyword });
+      const loser = winner === automation ? other : automation;
+      return {
+        reason: 'keyword_shared',
+        field: 'keywords',
+        messageKey,
+        messageParams: {
+          keyword: keyword ?? '',
+          name: isKeywordBeforeAny ? loser.name : other.name,
+          winner: winner.name,
+        },
+      };
+    });
   }
 
   /**
@@ -1920,6 +2160,14 @@ export class AutomationService {
       open_backfill: openBackfill,
     });
   }
+}
+
+/**
+ * Whether a stored automation waits for (or is locked to) the next post or Live — `next` or
+ * `next_live` (AU20, feat-automation-messages AM9); a Live comment's stored `any` is not.
+ */
+function isNextTargetScope(row: AutomationRow): boolean {
+  return AUTOMATION_NEXT_TARGET_SCOPES.includes(row.target_scope as AutomationTargetScope);
 }
 
 /**

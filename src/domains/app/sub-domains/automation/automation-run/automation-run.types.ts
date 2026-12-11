@@ -28,6 +28,11 @@ export interface AutomationRunVersionNumbers {
   phone_answered_ask?: number;
   /** The chain number of the tag event that started the run (3.B), so its own tags go one further. */
   tag_chain?: number;
+  /**
+   * The version drawn for each list message with two or more versions, by its message number
+   * (`{ "2": 3 }` — feat-automation-messages AM7); a message not listed sends version 1.
+   */
+  messages?: Record<string, number>;
 }
 
 /**
@@ -78,6 +83,13 @@ export interface AutomationCommentRunInput extends AutomationRunTriggerInput {
   isOwnComment?: boolean;
   /** When the commented post was published — the `between` scope (AU8). */
   mediaPublishedAt?: Date | null;
+  /**
+   * A boosted post's own id on its ad's comment (`media.original_media_id`, feat-automation-triggers
+   * AT8, T-D10) — the post's comment automations answer it too; `null` or absent otherwise.
+   */
+  originalMediaId?: string | null;
+  /** That post's stored publish time — `between` and `from_post` on it; `null` when not stored. */
+  originalMediaPublishedAt?: Date | null;
   /** The comment's text (`null` when the channel sent none). */
   text: string | null;
   /** The commenter's username, when the event carried one. */
@@ -102,8 +114,15 @@ export interface AutomationDirectMessageInput extends AutomationRunTriggerInput 
   attachmentEmail: string | null;
   /** The story replied to or mentioned in. */
   storyId?: string | null;
+  /**
+   * The replied-to story's publish time from its stored row (feat-automation-triggers AT5): a
+   * story-reply automation's `between` compares it; `null` or absent — not stored, never matches.
+   */
+  storyPublishedAt?: Date | null;
   /** The shared post. */
   sharedMediaId?: string | null;
+  /** A plain message sharing a story (`story` / `ig_story`) — story repost first (AT10, T-D21). */
+  isStoryShare?: boolean;
   /** Her first ever DM to the account (`first_message_at` was empty — plan §4.3 rule 3). */
   isFirstMessage?: boolean;
   /** The owner typed to her by hand in the last 6 hours — "no other automation answered" waits. */

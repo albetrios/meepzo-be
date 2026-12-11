@@ -32,6 +32,7 @@ import {
   AUTOMATION_ALSO_START_FROM_VALUES,
   AUTOMATION_CHANNELS,
   AUTOMATION_DEFAULT_REPLY_MODES,
+  AUTOMATION_KEYWORD_MATCHES,
   AUTOMATION_KEYWORDS_MAX_COUNT,
   AUTOMATION_MESSAGES_MAX_COUNT,
   AUTOMATION_NAME_MAX_LENGTH,
@@ -87,6 +88,16 @@ const automationColumns = {
   next_post_linked_at: timestamp('next_post_linked_at', { withTimezone: true }),
   /** Trimmed, lowercased, deduplicated. */
   keywords: text('keywords').array().notNull().default([]),
+  /**
+   * How the keywords match — `contains` · `exact` · `similar` · `any` (feat-automation-triggers
+   * AT4); read only for the keyword ways to start. Rows saved before it: `similar` with keywords,
+   * else `contains` (an empty list already matches any message — T-D37).
+   */
+  keyword_match: varchar('keyword_match', { length: 10 }).notNull().default('contains'),
+  /** Runs start from here (AT5); compared with the event's time. Empty = no start. */
+  active_starts_at: timestamp('active_starts_at', { withTimezone: true }),
+  /** Runs stop here (AT5); the automation stays `live`. Empty = no end. */
+  active_ends_at: timestamp('active_ends_at', { withTimezone: true }),
   ref_code: varchar('ref_code', { length: 64 }),
   starter_questions: text('starter_questions').array().notNull().default([]),
   ad_id: varchar('ad_id', { length: INSTAGRAM_ID_MAX_LENGTH }),
@@ -118,6 +129,16 @@ const automationColumns = {
   cancelled_before_at: timestamp('cancelled_before_at', { withTimezone: true }),
   /** The last run start — moved only when over 60 s old (AU19). */
   last_triggered_at: timestamp('last_triggered_at', { withTimezone: true }),
+  /**
+   * When it last went live — every go-live, resume included; the matcher's newest-wins order
+   * (change-automation-lifecycle AL5). Empty = never live.
+   */
+  published_at: timestamp('published_at', { withTimezone: true }),
+  /**
+   * When go-live or pause last changed its status — the 10-second change lock reads it under the
+   * row lock with the database clock (change-automation-lifecycle AL4). Empty = never.
+   */
+  state_changed_at: timestamp('state_changed_at', { withTimezone: true }),
   /**
    * A live automation's health (feat-automation-health HP4, HP5): `healthy` · `degraded` ·
    * `stopped`, written by the health evaluation only (never bumping `updated_at`); empty while not
@@ -280,6 +301,11 @@ function automationTargetChecks(table: AutomationTableColumns) {
     ),
     check('chk_automations_target_dates', sql`${table.target_ends_at} > ${table.target_starts_at}`),
     check(
+      'chk_automations_keyword_match',
+      sql`${table.keyword_match} IN (${sqlLiteralList(AUTOMATION_KEYWORD_MATCHES)})`,
+    ),
+    check('chk_automations_active_dates', sql`${table.active_ends_at} > ${table.active_starts_at}`),
+    check(
       'chk_automations_next_post_linked',
       sql`(${table.next_post_status} IS NOT DISTINCT FROM 'linked') = (${table.next_post_linked_at} IS NOT NULL)`,
     ),
@@ -374,22 +400,25 @@ function automationLiveChecks(table: AutomationTableColumns) {
         table,
         rule: sql`(${table.trigger_type} <> 'ref_link' OR ${table.ref_code} IS NOT NULL)
         AND (${table.trigger_type} <> 'starter_question' OR cardinality(${table.starter_questions}) BETWEEN 1 AND ${sqlLiteral(AUTOMATION_STARTER_QUESTIONS_MAX_COUNT)})
-        AND (${table.trigger_type} NOT IN ('ad_comment', 'ad_message') OR ${table.ad_id} IS NOT NULL)
         AND (${table.trigger_type} NOT IN ('tag_added', 'tag_removed') OR ${table.trigger_tag} IS NOT NULL)
         AND (${table.trigger_type} <> 'default_reply' OR ${table.default_reply_mode} IS NOT NULL)
-        AND (${table.trigger_type} <> 'dm_keyword' OR cardinality(${table.keywords}) >= 1)`,
+        AND (${table.trigger_type} <> 'dm_keyword' OR ${table.keyword_match} = 'any' OR cardinality(${table.keywords}) >= 1)`,
       }),
     ),
+    // live_comment keeps accepting the previous release's `any` for one release (expand / contract,
+    // feat-automation-messages M-D24); the app writes only any_live / next_live.
     check(
       'chk_automations_live_target',
       liveRule({
         table,
-        rule: sql`(${table.trigger_type} = 'comment' OR ${table.target_scope} IN ('any', 'specific'))
-        AND (${table.trigger_type} IN ('comment', 'story_reply', 'shared_post') OR ${table.target_scope} = 'any')
+        rule: sql`(${table.trigger_type} = 'comment' OR ${table.target_scope} IN ('any', 'specific') OR (${table.trigger_type} = 'story_reply' AND ${table.target_scope} = 'between') OR (${table.trigger_type} = 'live_comment' AND ${table.target_scope} IN ('any_live', 'next_live')))
+        AND (${table.trigger_type} IN ('comment', 'story_reply', 'shared_post') OR ${table.target_scope} = 'any' OR (${table.trigger_type} = 'live_comment' AND ${table.target_scope} IN ('any_live', 'next_live')))
+        AND (${table.target_scope} NOT IN ('any_live', 'next_live') OR ${table.trigger_type} = 'live_comment')
         AND (${table.target_scope} <> 'specific' OR ${table.trigger_type} = 'story_reply' OR (${table.target_instagram_media_id} IS NOT NULL AND ${table.target_instagram_story_id} IS NULL))
         AND (${table.target_scope} <> 'specific' OR ${table.trigger_type} <> 'story_reply' OR (${table.target_instagram_story_id} IS NOT NULL AND ${table.target_instagram_media_id} IS NULL))
-        AND (${table.target_scope} NOT IN ('any', 'between') OR (${table.target_instagram_media_id} IS NULL AND ${table.target_instagram_story_id} IS NULL))
-        AND (${table.target_scope} <> 'next' OR ${table.target_instagram_story_id} IS NULL)`,
+        AND (${table.target_scope} NOT IN ('any', 'between', 'any_live') OR (${table.target_instagram_media_id} IS NULL AND ${table.target_instagram_story_id} IS NULL))
+        AND (${table.target_scope} NOT IN ('next', 'next_live') OR ${table.target_instagram_story_id} IS NULL)
+        AND (${table.target_scope} <> 'from_post' OR (${table.target_instagram_media_id} IS NOT NULL AND ${table.target_instagram_story_id} IS NULL AND ${table.target_starts_at} IS NOT NULL AND ${table.target_ends_at} IS NULL))`,
       }),
     ),
     check(
@@ -408,9 +437,9 @@ function automationLiveChecks(table: AutomationTableColumns) {
       'chk_automations_live_next_post',
       liveRule({
         table,
-        rule: sql`(${table.target_scope} = 'next') = (${table.next_post_status} IS NOT NULL)
-        AND (${table.target_scope} <> 'next' OR (${table.target_starts_at} IS NOT NULL AND ${table.target_ends_at} IS NULL))
-        AND (${table.target_scope} <> 'next' OR (${table.next_post_status} = 'linked') = (${table.target_instagram_media_id} IS NOT NULL))`,
+        rule: sql`(${table.target_scope} IN ('next', 'next_live')) = (${table.next_post_status} IS NOT NULL)
+        AND (${table.target_scope} NOT IN ('next', 'next_live') OR (${table.target_starts_at} IS NOT NULL AND ${table.target_ends_at} IS NULL))
+        AND (${table.target_scope} NOT IN ('next', 'next_live') OR (${table.next_post_status} = 'linked') = (${table.target_instagram_media_id} IS NOT NULL))`,
       }),
     ),
     check(

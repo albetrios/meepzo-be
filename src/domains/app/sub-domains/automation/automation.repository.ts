@@ -2,14 +2,17 @@ import {
   and,
   arrayOverlaps,
   asc,
+  desc,
   eq,
   getTableColumns,
+  gt,
   inArray,
   isNotNull,
   isNull,
   lt,
   lte,
   ne,
+  or,
   sql,
   type SQL,
 } from 'drizzle-orm';
@@ -68,6 +71,15 @@ export interface AutomationPostLinkingAccount {
 
 /** `updated_at` for every change of an automation — never before the row's `created_at`. */
 const automationUpdatedAtTimestamp = databaseUpdatedAtTimestamp(automations.created_at);
+
+/**
+ * Newest wins (change-automation-lifecycle AL5): the latest go-live first, then the newest id; a row
+ * never live (`published_at` null) last. The run engine, the matcher and the keyword test share it.
+ */
+const NEWEST_PUBLISHED_FIRST = [
+  sql`${automations.published_at} DESC NULLS LAST`,
+  desc(automations.id),
+] as const;
 
 /** One `app.automations` row as Drizzle reads it. */
 export type AutomationRow = typeof automations.$inferSelect;
@@ -137,6 +149,49 @@ export interface AutomationNamedRow {
   name: string;
 }
 
+/** A live automation a save or go-live clashes with (AL6): its keywords and its place in the newest-wins order. */
+export interface AutomationClashRow extends AutomationNamedRow {
+  id: number;
+  keywords: string[];
+  /** How its keywords match (feat-automation-triggers AT4) — `any` loses to a keyword match (T-D9). */
+  keyword_match: string;
+  published_at: Date | null;
+}
+
+/**
+ * Which other automation of the same type a keyword list clashes with (AL6, feat-automation-triggers
+ * AT9): `any` — or an empty list where the matcher takes it as "any" — with every one (no
+ * condition); else a shared keyword, the other one's `any`, or — where the matcher takes no keywords
+ * as "any" — the other one's empty list.
+ */
+function keywordClashCondition({
+  keywords,
+  keywordMatch,
+  isMatchWithoutKeywords,
+}: {
+  keywords: readonly string[];
+  keywordMatch: string;
+  isMatchWithoutKeywords: boolean;
+}): SQL | undefined {
+  if (keywordMatch === 'any' || keywords.length === 0) return undefined;
+  const shared = arrayOverlaps(automations.keywords, [...keywords]);
+  const otherIsAny = eq(automations.keyword_match, 'any');
+  return isMatchWithoutKeywords
+    ? or(shared, otherIsAny, sql`cardinality(${automations.keywords}) = 0`)
+    : or(shared, otherIsAny);
+}
+
+/**
+ * An automation's active window holds `at` (feat-automation-triggers AT5, T-D30): no start or the
+ * start at or before it, and no end or the end after it — the SQL twin of `automationWindowStateAt`.
+ */
+function activeWindowHolds(at: Date): SQL | undefined {
+  return and(
+    or(isNull(automations.active_starts_at), lte(automations.active_starts_at, at)),
+    or(isNull(automations.active_ends_at), gt(automations.active_ends_at, at)),
+  );
+}
+
 /** The live guard every route read and write carries: a deleted one is never seen (AU16). */
 const LIVE_AUTOMATION = isNull(automations.deleted_at);
 
@@ -174,6 +229,9 @@ function toWrittenColumns(fields: AutomationWritableFields) {
     target_starts_at: fields.target_starts_at,
     target_ends_at: fields.target_ends_at,
     keywords: [...fields.keywords],
+    keyword_match: fields.keyword_match,
+    active_starts_at: fields.active_starts_at,
+    active_ends_at: fields.active_ends_at,
     ref_code: fields.ref_code,
     starter_questions: [...fields.starter_questions],
     ad_id: fields.ad_id,
@@ -531,10 +589,13 @@ export class AutomationRepository {
       .update(automations)
       .set({
         status: change.status,
-        // A live automation's health only (feat-automation-health HP5, `chk_automations_health_live`).
+        // Every go-live, resume included, moves `published_at` (newest wins, AL5); a live automation's
+        // health only (feat-automation-health HP5, `chk_automations_health_live`).
         ...(change.status === 'live'
-          ? {}
+          ? { published_at: databaseNowTimestamp }
           : { health_status: null, health_reason: null, health_since: null }),
+        // A real status change starts the 10-second lock (AL4); `status` here is the stored one.
+        state_changed_at: sql`CASE WHEN ${automations.status} <> ${change.status} THEN now() ELSE ${automations.state_changed_at} END`,
         ...(change.nextPost === undefined
           ? {}
           : {
@@ -590,6 +651,82 @@ export class AutomationRepository {
           eq(automations.organization_id, organizationId),
           eq(automations.id, automationId),
           LIVE_AUTOMATION,
+        ),
+      )
+      .returning();
+    return rows[0] ?? null;
+  }
+
+  /**
+   * The organization's **deleted** automation with this public id, locked `FOR UPDATE` for a restore
+   * (route 4 of change-automation-lifecycle, AL3) — `null` when absent, not deleted, purged or
+   * another organization's.
+   */
+  async lockDeletedByPublicId({
+    organizationId,
+    automationPublicId,
+  }: {
+    organizationId: number;
+    automationPublicId: string;
+  }): Promise<AutomationWithAccountRow | null> {
+    // A scalar subquery, not a join: the lock is a plain `FOR UPDATE` on the one table in FROM.
+    const rows = await this.db()
+      .select({
+        ...getTableColumns(automations),
+        channel_account_public_id: sql<string>`(${this.db()
+          .select({ public_id: channel_accounts.public_id })
+          .from(channel_accounts)
+          .where(OWN_CHANNEL_ACCOUNT)})`,
+      })
+      .from(automations)
+      .where(
+        and(
+          eq(automations.organization_id, organizationId),
+          eq(automations.public_id, automationPublicId),
+          isNotNull(automations.deleted_at),
+        ),
+      )
+      .limit(1)
+      .for('update');
+    return rows[0] ?? null;
+  }
+
+  /**
+   * Restores a deleted automation (AL3): clears `deleted_at` and the delete reason and note; a draft
+   * stays a draft, a live or paused one comes back paused (its health cleared, as a pause clears it);
+   * the given `ref_code`; `published_at` kept, `state_changed_at` cleared (L-D27). `null` when it is no
+   * longer deleted.
+   */
+  async restore({
+    organizationId,
+    automationId,
+    refCode,
+    updatedByUserId,
+  }: AutomationKey & {
+    refCode: string | null;
+    updatedByUserId: number | null;
+  }): Promise<AutomationRow | null> {
+    const rows = await this.db()
+      .update(automations)
+      .set({
+        deleted_at: null,
+        delete_reason: null,
+        delete_note: null,
+        status: sql`CASE WHEN ${automations.status} = 'draft' THEN 'draft' ELSE 'paused' END`,
+        health_status: null,
+        health_reason: null,
+        health_since: null,
+        // Restore never starts nor inherits the 10-second lock: "undo, then go live" (L-D16).
+        state_changed_at: null,
+        ref_code: refCode,
+        updated_by_user_id: updatedByUserId,
+        updated_at: automationUpdatedAtTimestamp,
+      })
+      .where(
+        and(
+          eq(automations.organization_id, organizationId),
+          eq(automations.id, automationId),
+          isNotNull(automations.deleted_at),
         ),
       )
       .returning();
@@ -701,16 +838,28 @@ export class AutomationRepository {
     organizationId,
     channelAccountId,
     excludedAutomationId,
+    triggerType,
     keywords,
-  }: AutomationAccountKey & { keywords: readonly string[] }): Promise<
-    (AutomationNamedRow & { keywords: string[] })[]
-  > {
-    if (keywords.length === 0) return [];
+    keywordMatch,
+    isMatchWithoutKeywords,
+    limit,
+  }: AutomationAccountKey & {
+    triggerType: string;
+    keywords: readonly string[];
+    /** The saved automation's mode (feat-automation-triggers AT9). */
+    keywordMatch: string;
+    isMatchWithoutKeywords: boolean;
+    limit: number;
+  }): Promise<AutomationClashRow[]> {
+    if (keywordMatch !== 'any' && keywords.length === 0 && !isMatchWithoutKeywords) return [];
     return this.db()
       .select({
+        id: automations.id,
         public_id: automations.public_id,
         name: automations.name,
         keywords: automations.keywords,
+        keyword_match: automations.keyword_match,
+        published_at: automations.published_at,
       })
       .from(automations)
       .where(
@@ -718,15 +867,39 @@ export class AutomationRepository {
           eq(automations.organization_id, organizationId),
           eq(automations.channel_account_id, channelAccountId),
           eq(automations.status, 'live'),
+          eq(automations.trigger_type, triggerType),
           LIVE_AUTOMATION,
           ne(automations.id, excludedAutomationId),
-          arrayOverlaps(automations.keywords, [...keywords]),
+          keywordClashCondition({ keywords, keywordMatch, isMatchWithoutKeywords }),
         ),
       )
-      .orderBy(asc(automations.created_at), asc(automations.id));
+      .orderBy(...NEWEST_PUBLISHED_FIRST)
+      .limit(limit);
   }
 
-  /** The account's live automations, oldest first — the keyword test's match order (route 35, AU17). */
+  /**
+   * Whole seconds before the next status change is allowed (AL4): the cooldown less the time since
+   * `state_changed_at` on the database clock, rounded up; `0` when allowed (never changed, or long
+   * ago), never more than the cooldown (a transaction that waited on the row lock may start before
+   * the stamp it then reads). Read under the row lock the caller holds.
+   */
+  async readStateChangeWaitSeconds({
+    organizationId,
+    automationId,
+    cooldownSeconds,
+  }: AutomationKey & { cooldownSeconds: number }): Promise<number> {
+    const rows = await this.db()
+      .select({
+        waitSeconds: sql<number>`LEAST(${cooldownSeconds}::int, GREATEST(0, CEIL(${cooldownSeconds}::int - EXTRACT(EPOCH FROM (now() - ${automations.state_changed_at})))))::int`,
+      })
+      .from(automations)
+      .where(
+        and(eq(automations.organization_id, organizationId), eq(automations.id, automationId)),
+      );
+    return rows[0]?.waitSeconds ?? 0;
+  }
+
+  /** The account's live automations, newest go-live first — the keyword test's match order (route 35, AU17, AL5). */
   async listLiveOfAccount({
     organizationId,
     channelAccountId,
@@ -745,13 +918,16 @@ export class AutomationRepository {
           LIVE_AUTOMATION,
         ),
       )
-      .orderBy(asc(automations.created_at), asc(automations.id));
+      .orderBy(...NEWEST_PUBLISHED_FIRST);
   }
 
   /**
    * Links a new post to every live, waiting "next post" automation of the post's account that went
    * live at or before its publish time (AU20, P12 — no end date), unless an automation of that
-   * account targeted the post before this statement. One conditional `UPDATE`: a linked automation
+   * account targeted the post before this statement. With `targetScope: 'next_live'`
+   * (feat-automation-messages AM9) it links a Live instead — the waiting `next_live` automations
+   * that went live at or before the Live comment's time (`publishedAt`); every one of them waits for
+   * the same next Live, so no "already targeted" rule. One conditional `UPDATE`: a linked automation
    * never links again. Returns the linked automations' public ids.
    */
   async linkNextPost({
@@ -759,11 +935,14 @@ export class AutomationRepository {
     channelAccountPublicId,
     instagramMediaId,
     publishedAt,
+    targetScope = 'next',
   }: {
     organizationId: number;
     channelAccountPublicId: string;
     instagramMediaId: string;
     publishedAt: Date;
+    /** Which lock: a post's `next` (the default) or a Live's `next_live`. */
+    targetScope?: 'next' | 'next_live';
   }): Promise<string[]> {
     const accountId = channelAccountIdByPublicId({ organizationId, channelAccountPublicId });
     const rows = await this.db()
@@ -779,10 +958,13 @@ export class AutomationRepository {
           eq(automations.organization_id, organizationId),
           eq(automations.channel_account_id, accountId),
           eq(automations.status, 'live'),
+          eq(automations.target_scope, targetScope),
           eq(automations.next_post_status, 'waiting'),
           LIVE_AUTOMATION,
           lte(automations.target_starts_at, publishedAt),
-          sql`NOT EXISTS (
+          targetScope === 'next_live'
+            ? undefined
+            : sql`NOT EXISTS (
             SELECT 1 FROM ${automations} AS targeted
             WHERE targeted.organization_id = ${organizationId}
               AND targeted.channel_account_id = ${accountId}
@@ -821,15 +1003,19 @@ export class AutomationRepository {
 
   /**
    * The run engine's candidates (4.B): the account's live automations that are not stopped
-   * (`stopped_reason`, AU3 — a stopped one sends nothing until fixed), oldest first; the engine
-   * matches in memory (an account holds few).
+   * (`stopped_reason`, AU3 — a stopped one sends nothing until fixed) and whose active window holds
+   * `at` — the event's own time (feat-automation-triggers AT5, T-D16; half-open, T-D30) — newest
+   * go-live first (AL5); the engine matches in memory (an account holds few).
    */
   async listRunCandidates({
     organizationId,
     channelAccountId,
+    at,
   }: {
     organizationId: number;
     channelAccountId: number;
+    /** The event's time the active window is checked at. */
+    at: Date;
   }): Promise<AutomationRow[]> {
     return this.db()
       .select()
@@ -841,9 +1027,10 @@ export class AutomationRepository {
           eq(automations.status, 'live'),
           LIVE_AUTOMATION,
           isNull(automations.stopped_reason),
+          activeWindowHolds(at),
         ),
       )
-      .orderBy(asc(automations.created_at), asc(automations.id));
+      .orderBy(...NEWEST_PUBLISHED_FIRST);
   }
 
   /** The organization's automation with this internal id, deleted ones included; `null` when absent. */
@@ -953,6 +1140,8 @@ export class AutomationRepository {
         and(
           LIVE_AUTOMATION,
           eq(automations.status, 'live'),
+          // A post's lock only — a `next_live` one locks on its Live comment (AM9).
+          eq(automations.target_scope, 'next'),
           eq(automations.next_post_status, 'waiting'),
           isNotNull(automations.target_starts_at),
           eq(channel_accounts.connection_status, 'connected'),

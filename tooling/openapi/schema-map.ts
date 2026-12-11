@@ -157,7 +157,9 @@ import { MetaSignedRequestDto } from '@/domains/app/sub-domains/channel-connecti
 // ─── App: automations ──────────────────────────────────────────────────
 import {
   createAutomationDto,
+  duplicateAutomationBodyDto,
   emptyAutomationActionDto,
+  draftKeywordTestDto,
   keywordTestAutomationDto,
   pauseAutomationDto,
   updateAutomationDto,
@@ -282,12 +284,15 @@ export const routeSchemaMap: Record<string, ZodTypeAny> = {
   // ── App: automations ──
   'POST /api/v1/app/automations': createAutomationDto,
   'PATCH /api/v1/app/automations/{automation_id}': updateAutomationDto,
-  // The automation actions (DM-sending routes-final § 4.A.8, routes 32–35): go-live and duplicate
-  // take an empty body, pause its mode, the keyword test its text.
+  // The automation actions (DM-sending routes-final § 4.A.8, routes 32–35): go-live takes an empty
+  // body, pause its mode, the keyword test its text; the duplicate optional public_reply_texts and the
+  // restore an empty body (change-automation-lifecycle AL9, AL3).
   'POST /api/v1/app/automations/{automation_id}/go-live': emptyAutomationActionDto,
   'POST /api/v1/app/automations/{automation_id}/pause': pauseAutomationDto,
-  'POST /api/v1/app/automations/{automation_id}/duplicate': emptyAutomationActionDto,
+  'POST /api/v1/app/automations/{automation_id}/duplicate': duplicateAutomationBodyDto,
   'POST /api/v1/app/automations/{automation_id}/keyword-test': keywordTestAutomationDto,
+  'POST /api/v1/app/automations/keyword-test': draftKeywordTestDto,
+  'POST /api/v1/app/automations/{automation_id}/restore': emptyAutomationActionDto,
   // The past-comments read's start (DM-sending routes-final § 4.C.8, route 38): its days.
   'POST /api/v1/app/automations/{automation_id}/backfills': startAutomationBackfillDto,
   // App: contacts (DM-sending routes-final § 3.A.8, routes 20 and 21; feat-audience RC-6).

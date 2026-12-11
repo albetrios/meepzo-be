@@ -335,6 +335,8 @@ Note app.automation_runs {
 }
 
 Table app.automations {
+  active_ends_at timestamptz
+  active_starts_at timestamptz
   ad_id varchar(64)
   also_start_from text [not null]
   AND 
@@ -357,6 +359,7 @@ Table app.automations {
   is_public_reply_enabled boolean [not null]
   is_public_reply_mention_enabled boolean [not null]
   is_reply_like_person_enabled boolean [not null]
+  keyword_match varchar(10) [not null]
   keywords text [not null]
   last_delivered_at timestamptz
   last_failed_at timestamptz
@@ -371,8 +374,10 @@ Table app.automations {
   public_id varchar(28) [not null]
   public_reply_hour_limit smallint
   public_reply_texts text [not null]
+  published_at timestamptz
   ref_code varchar(64)
   starter_questions text [not null]
+  state_changed_at timestamptz
   status varchar(10) [not null]
   steps ->
   stopped_at timestamptz

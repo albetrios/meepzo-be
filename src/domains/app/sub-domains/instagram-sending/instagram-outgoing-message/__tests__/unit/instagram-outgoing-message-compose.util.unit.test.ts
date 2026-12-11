@@ -5,6 +5,7 @@ import type { AutomationSteps } from '@/domains/app/sub-domains/automation/autom
 import {
   composeInstagramMessage,
   fillInstagramName,
+  isSkippedAsReplied,
 } from '@/domains/app/sub-domains/instagram-sending/instagram-outgoing-message/instagram-outgoing-message-compose.util.js';
 
 const steps: AutomationSteps = {
@@ -37,6 +38,7 @@ const steps: AutomationSteps = {
     },
     { kind: 'image', wait_minutes: 0, upload_id: 'upl_aaaaaaaaaaaaaaaaaaaaa' },
     { kind: 'post', wait_minutes: 0, media_id: 'newest' },
+    { kind: 'text', wait_minutes: 0, versions: [{ text: 'First take' }, { text: 'Second take' }] },
   ],
 };
 
@@ -234,5 +236,207 @@ describe('composeInstagramMessage', () => {
       kind: 'skip',
       reason: 'cancelled_by_owner',
     });
+  });
+
+  it('sends the list message version drawn for the row, and skips a version a live edit removed (A3 AS4)', () => {
+    expect(
+      built(compose({ message_type: 'message', message_number: 4, version_number: 2 })),
+    ).toMatchObject({ text: 'Second take' });
+    expect(
+      built(compose({ message_type: 'message', message_number: 4, version_number: null })),
+    ).toMatchObject({ text: 'First take' });
+    expect(compose({ message_type: 'message', message_number: 4, version_number: 3 })).toEqual({
+      kind: 'skip',
+      reason: 'cancelled_by_owner',
+    });
+  });
+
+  describe('card pictures (feat-automation-messages AS5, A-6)', () => {
+    const pictureUpload = 'upl_bbbbbbbbbbbbbbbbbbbbb';
+    const secondPictureUpload = 'upl_ccccccccccccccccccccc';
+    const cardSteps: AutomationSteps = {
+      messages: [
+        {
+          kind: 'cards',
+          wait_minutes: 0,
+          versions: [
+            { cards: [{ title: 'Plain' }] },
+            {
+              cards: [
+                { title: 'With picture', image_upload_id: pictureUpload },
+                {
+                  title: 'Picture gone',
+                  image_upload_id: secondPictureUpload,
+                  subtitle: 'Still sent',
+                },
+              ],
+            },
+          ],
+        },
+      ],
+    };
+    const composeCards = ({
+      versionNumber,
+      cardImageUrls,
+    }: {
+      versionNumber: number;
+      cardImageUrls?: ReadonlyMap<string, string>;
+    }) =>
+      composeInstagramMessage({
+        message: {
+          message_type: 'message',
+          message_number: 1,
+          message_kind: 'cards',
+          version_number: versionNumber,
+          wording_number: null,
+        },
+        steps: cardSteps,
+        contactName: 'Riya',
+        accountUsername: 'shop.account',
+        buttonPayload: 'aut_x::run_y',
+        newestMediaId: null,
+        translate: (key) => `t:${key}`,
+        cardImageUrls,
+      });
+
+    it('sends a card picture as Meta’s image_url from the passed link, in the drawn version', () => {
+      const link = 'https://files.example/picture.jpg?X-Amz-Signature=abc';
+      expect(
+        built(composeCards({ versionNumber: 2, cardImageUrls: new Map([[pictureUpload, link]]) })),
+      ).toEqual({
+        attachment: {
+          type: 'template',
+          payload: {
+            template_type: 'generic',
+            elements: [
+              { title: 'With picture', image_url: link },
+              // No link for this upload (unusable at send time): the card goes without its picture.
+              { title: 'Picture gone', subtitle: 'Still sent' },
+            ],
+          },
+        },
+      });
+    });
+
+    it('sends cards without image_url when no link is passed or the card has no picture', () => {
+      expect(built(composeCards({ versionNumber: 2 }))).toEqual({
+        attachment: {
+          type: 'template',
+          payload: {
+            template_type: 'generic',
+            elements: [
+              { title: 'With picture' },
+              { title: 'Picture gone', subtitle: 'Still sent' },
+            ],
+          },
+        },
+      });
+      expect(
+        built(
+          composeCards({
+            versionNumber: 1,
+            cardImageUrls: new Map([[pictureUpload, 'https://files.example/x.jpg']]),
+          }),
+        ),
+      ).toEqual({
+        attachment: {
+          type: 'template',
+          payload: { template_type: 'generic', elements: [{ title: 'Plain' }] },
+        },
+      });
+    });
+  });
+});
+
+/** The "no reply" skip (feat-automation-messages AS6, M-D9; acceptance A-4). */
+describe('isSkippedAsReplied', () => {
+  const noReplySteps: Pick<AutomationSteps, 'messages'> = {
+    messages: [
+      { kind: 'text', wait_minutes: 0, text: 'First' },
+      { kind: 'text', wait_minutes: 60, condition: 'no_reply', text: 'Still there?' },
+      { kind: 'text', wait_minutes: 0, condition: 'always', text: 'Always' },
+    ],
+  };
+  const savedAt = new Date('2026-12-10T10:00:00.000Z');
+  const before = new Date('2026-12-10T09:59:59.000Z');
+  const after = new Date('2026-12-10T10:00:01.000Z');
+  const skipped = ({
+    messageType = 'message',
+    messageNumber = 2,
+    lastDirectMessageReceivedAt,
+  }: {
+    messageType?: 'message' | 'broadcast' | 'nudge';
+    messageNumber?: number;
+    lastDirectMessageReceivedAt: Date | null;
+  }) =>
+    isSkippedAsReplied({
+      message: { message_type: messageType, message_number: messageNumber, created_at: savedAt },
+      steps: noReplySteps,
+      lastDirectMessageReceivedAt,
+    });
+
+  it('skips a no_reply message when her DM or tap is newer than the waiting row', () => {
+    expect(skipped({ lastDirectMessageReceivedAt: after })).toBe(true);
+    expect(skipped({ messageType: 'broadcast', lastDirectMessageReceivedAt: after })).toBe(true);
+  });
+
+  it('sends it when she stayed silent: no DM, or one before the row (a reaction never moves it)', () => {
+    expect(skipped({ lastDirectMessageReceivedAt: null })).toBe(false);
+    expect(skipped({ lastDirectMessageReceivedAt: before })).toBe(false);
+    expect(skipped({ lastDirectMessageReceivedAt: savedAt })).toBe(false);
+  });
+
+  it('never skips an always message, a message gone from the list, or another message type', () => {
+    expect(skipped({ messageNumber: 1, lastDirectMessageReceivedAt: after })).toBe(false);
+    expect(skipped({ messageNumber: 3, lastDirectMessageReceivedAt: after })).toBe(false);
+    expect(skipped({ messageNumber: 9, lastDirectMessageReceivedAt: after })).toBe(false);
+    expect(skipped({ messageType: 'nudge', lastDirectMessageReceivedAt: after })).toBe(false);
+  });
+
+  it("sends a text version's picture from its `image` row by Meta id and the text from its `text` row, both from the row's version (A3 AS8, F2)", () => {
+    const pictureSteps: AutomationSteps = {
+      messages: [
+        {
+          kind: 'text',
+          wait_minutes: 0,
+          versions: [
+            { text: 'Look at A', image_upload_id: 'upl_pictureaaaaaaaaaaaaaa' },
+            { text: 'Look at B', image_upload_id: 'upl_picturebbbbbbbbbbbbbb' },
+          ],
+        },
+      ],
+    };
+    const composeRow = ({
+      messageType,
+      messageKind,
+    }: {
+      messageType: 'message' | 'broadcast';
+      messageKind: 'text' | 'image';
+    }) =>
+      composeInstagramMessage({
+        message: {
+          message_type: messageType,
+          message_number: 1,
+          message_kind: messageKind,
+          version_number: 2,
+          wording_number: null,
+        },
+        steps: pictureSteps,
+        contactName: 'Riya',
+        accountUsername: 'shop.account',
+        buttonPayload: 'aut_x::run_y',
+        newestMediaId: null,
+        translate: (key) => `t:${key}`,
+      });
+    for (const messageType of ['message', 'broadcast'] as const) {
+      const picture = composeRow({ messageType, messageKind: 'image' });
+      expect(picture.kind === 'send' && picture.uploadPublicId).toBe('upl_picturebbbbbbbbbbbbbb');
+      expect(built(picture, '5544')).toEqual({
+        attachment: { type: 'image', payload: { attachment_id: '5544' } },
+      });
+      const text = composeRow({ messageType, messageKind: 'text' });
+      expect(text.kind === 'send' && text.uploadPublicId).toBeNull();
+      expect(built(text)).toEqual({ text: 'Look at B' });
+    }
   });
 });

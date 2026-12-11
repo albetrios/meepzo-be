@@ -98,6 +98,9 @@ const ANY_POST: Target = {
   target_starts_at: null,
   target_ends_at: null,
   keywords: ['price'],
+  keyword_match: 'similar',
+  active_starts_at: null,
+  active_ends_at: null,
   ad_id: null,
 };
 
@@ -283,6 +286,32 @@ describe('the past-comments read (WC-41)', () => {
         priority: 20,
       },
     ]);
+  });
+
+  it('counts as matched only the comments inside the active window, by their own time (feat-automation-triggers AT5)', async () => {
+    const testHarness = harness({
+      target: {
+        ...ANY_POST,
+        active_starts_at: new Date(NOW.getTime() - 3 * DAY),
+        active_ends_at: new Date(NOW.getTime() - 1.5 * DAY),
+      },
+    });
+    mediaPage().reply(200, {
+      data: [
+        { id: '1801', timestamp: new Date(NOW.getTime() - DAY).toISOString(), comments_count: 2 },
+      ],
+    });
+    commentsOf('1801').reply(200, {
+      // After the window's end: found, not matched.
+      data: [
+        comment({ id: '1701', ageMilliseconds: DAY }),
+        comment({ id: '1702', ageMilliseconds: 2 * DAY }),
+      ],
+    });
+
+    await runRead(testHarness);
+
+    expect(testHarness.progress).toEqual([{ postsRead: 1, found: 2, matched: 1, queuedCount: 1 }]);
   });
 
   it('never saves a comment older than 7 days minus 30 minutes, even when 7 days are asked (AC-8.5)', async () => {

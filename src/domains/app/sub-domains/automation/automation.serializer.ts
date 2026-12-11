@@ -1,14 +1,19 @@
 import type { ChannelFeature } from '@/domains/app/sub-domains/channel-account/channel-account-capabilities.constants.js';
-import type {
-  AutomationAlsoStartFrom,
-  AutomationDefaultReplyMode,
-  AutomationMentionSource,
-  AutomationNextPostStatus,
-  AutomationStatus,
-  AutomationTargetScope,
-  AutomationTriggerType,
+import {
+  type AutomationAlsoStartFrom,
+  type AutomationDefaultReplyMode,
+  type AutomationMentionSource,
+  type AutomationNextPostStatus,
+  type AutomationStatus,
+  type AutomationTriggerType,
+  storedAutomationTargetScopeOf,
 } from './automation.constants.js';
+import {
+  automationWindowStateAt,
+  effectiveAutomationKeywordMatch,
+} from './automation-run/automation-run-matching.util.js';
 import type { AutomationSteps } from './automation-steps.dto.js';
+import { withAutomationTagsWhen } from './automation-tags.util.js';
 import type { AutomationBackfillOutput } from './automation-backfill/automation-backfill.types.js';
 import type {
   AutomationCountsOutput,
@@ -33,6 +38,9 @@ interface AutomationSerializableRow {
   next_post_status: string | null;
   next_post_linked_at: Date | null;
   keywords: string[];
+  keyword_match: string;
+  active_starts_at: Date | null;
+  active_ends_at: Date | null;
   ref_code: string | null;
   starter_questions: string[];
   ad_id: string | null;
@@ -50,11 +58,36 @@ interface AutomationSerializableRow {
   stopped_at: Date | null;
   cancelled_before_at: Date | null;
   last_triggered_at: Date | null;
+  published_at: Date | null;
   health_status: string | null;
   health_reason: string | null;
   health_since: Date | null;
   created_at: Date;
   updated_at: Date;
+}
+
+/** The match mode and active window as routes 27–35 show them (feat-automation-triggers § 1.A.6). */
+function triggerFieldsOf({
+  automation,
+  now,
+}: {
+  automation: AutomationSerializableRow;
+  now: Date;
+}) {
+  return {
+    keyword_match: effectiveAutomationKeywordMatch({
+      triggerType: automation.trigger_type,
+      keywords: automation.keywords,
+      keywordMatch: automation.keyword_match,
+    }),
+    active_starts_at: toIso(automation.active_starts_at),
+    active_ends_at: toIso(automation.active_ends_at),
+    window_state: automationWindowStateAt({
+      activeStartsAt: automation.active_starts_at,
+      activeEndsAt: automation.active_ends_at,
+      at: now,
+    }),
+  };
 }
 
 /** An automation's health as routes 27–28 show it (feat-automation-health § 2.6): `null`s unless live. */
@@ -73,6 +106,7 @@ function healthOf(automation: AutomationSerializableRow): AutomationHealthSummar
  * @remarks
  * Pure: a fresh object each call, so a caller may fill it.
  */
+
 export function emptyAutomationCounts(): AutomationCountsOutput {
   return { runs_started: 0, taps: 0, typed_answers: 0, tapped_percent: null, by_version: {} };
 }
@@ -116,6 +150,7 @@ export function serializeAutomation({
   pro_parts_off,
   username,
   open_backfill = null,
+  now = new Date(),
 }: {
   automation: AutomationSerializableRow;
   channel_account_public_id: string;
@@ -127,6 +162,8 @@ export function serializeAutomation({
   username: string | null;
   /** The open past-comments read (4.C.6); absent or `null` when none. */
   open_backfill?: AutomationBackfillOutput | null | undefined;
+  /** The time `window_state` is read at (AT5); defaults to now. */
+  now?: Date;
 }): AutomationOutput {
   return {
     id: automation.public_id,
@@ -136,7 +173,8 @@ export function serializeAutomation({
     channel: automation.channel,
     trigger_type: automation.trigger_type as AutomationTriggerType,
     also_start_from: [...automation.also_start_from] as AutomationAlsoStartFrom[],
-    target_scope: automation.target_scope as AutomationTargetScope,
+    // A stored `any` on a Live comment reads as `any_live` (feat-automation-messages M-D24).
+    target_scope: storedAutomationTargetScopeOf(automation),
     target_instagram_media_id: automation.target_instagram_media_id,
     target_instagram_story_id: automation.target_instagram_story_id,
     target_starts_at: toIso(automation.target_starts_at),
@@ -144,6 +182,7 @@ export function serializeAutomation({
     next_post_status: automation.next_post_status as AutomationNextPostStatus | null,
     next_post_linked_at: toIso(automation.next_post_linked_at),
     keywords: [...automation.keywords],
+    ...triggerFieldsOf({ automation, now }),
     ref_code: automation.ref_code,
     link_url: buildAutomationLinkUrl({
       triggerType: automation.trigger_type,
@@ -162,7 +201,7 @@ export function serializeAutomation({
     public_reply_hour_limit: automation.public_reply_hour_limit,
     is_hide_comment_after_direct_message_enabled:
       automation.is_hide_comment_after_direct_message_enabled,
-    steps: automation.steps,
+    steps: withAutomationTagsWhen(automation.steps),
     stopped_reason: automation.stopped_reason,
     stopped_at: toIso(automation.stopped_at),
     cancelled_before_at: toIso(automation.cancelled_before_at),
@@ -171,6 +210,7 @@ export function serializeAutomation({
     pro_parts_off,
     open_backfill,
     last_triggered_at: toIso(automation.last_triggered_at),
+    published_at: toIso(automation.published_at),
     created_by_user_id: created_by_user_public_id,
     updated_by_user_id: updated_by_user_public_id,
     created_at: automation.created_at.toISOString(),
@@ -190,10 +230,13 @@ export function serializeAutomationListRow({
   automation,
   channel_account_public_id,
   counts,
+  now = new Date(),
 }: {
   automation: AutomationSerializableRow;
   channel_account_public_id: string;
   counts: AutomationCountsOutput | undefined;
+  /** The time `window_state` is read at (AT5); defaults to now. */
+  now?: Date;
 }): AutomationListRowOutput {
   return {
     id: automation.public_id,
@@ -201,6 +244,7 @@ export function serializeAutomationListRow({
     name: automation.name,
     status: automation.status as AutomationStatus,
     trigger_type: automation.trigger_type as AutomationTriggerType,
+    ...triggerFieldsOf({ automation, now }),
     stopped_reason: automation.stopped_reason,
     health: healthOf(automation),
     runs_started: counts?.runs_started ?? 0,

@@ -288,9 +288,11 @@ describe('AutomationRunService', () => {
       expect(automations.listRunCandidates).not.toHaveBeenCalled();
 
       expect((await harness.service.startTagRun(tagInput())).outcome).toBe('nothing_matched');
+      // The active window is checked at the event's own time (feat-automation-triggers AT5, T-D16).
       expect(automations.listRunCandidates).toHaveBeenCalledWith({
         organizationId: ORGANIZATION_ID,
         channelAccountId: ACCOUNT_ID,
+        at: STARTED_AT,
       });
     });
   });

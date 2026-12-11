@@ -872,7 +872,7 @@ sequenceDiagram
   participant DB as Postgres (the organization's JOB scope, one unit per event)
 
   Worker->>Engine: startCommentRun (the account, the contact, the comment)
-  Engine->>DB: lock her contact, the automations of her open runs; the choice (post-linked first, oldest); every other match logged comment_already_answered
+  Engine->>DB: lock her contact, the automations of her open runs; the choice (post-linked first, newest go-live — change-automation-lifecycle AL5); every other match logged comment_already_answered
   Engine->>DB: the gates — own comment, a reply under a comment with the switch off (thread_reply_off), paused (contact_excluded), the once key (once_per_post), her open run (same key → once_per_post; else replaced, P35)
   Engine->>DB: the run, its open key, runs_started (+ hello version), her first run, the comment log
   Engine->>Port: saveWaitingMessage — hello (answers the comment), content by reference

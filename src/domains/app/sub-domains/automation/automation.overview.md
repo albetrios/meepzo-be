@@ -98,10 +98,68 @@ the read job at R41); the automation object shows the open one as `open_backfill
   take turns); actions and the delete lock the automation `FOR UPDATE` after that advisory lock; the
   run engine holds it `FOR KEY SHARE` (D47).
 - **Counts survive the runs (AU19):** 16 slot rows per automation, `+1` with an upsert; no run key.
+- **Newest wins (change-automation-lifecycle AL5):** every go-live, a resume included, sets
+  `published_at = now()`; when two live automations match one event, the run engine, the keyword
+  test and the clash warning pick the latest `published_at`, then the newest id. The Automation
+  object shows `published_at` read-only (`null` = never live).
+- **The clash warning (AL6):** a live save or go-live warns `keyword_shared` about other live
+  automations of the same way to start only — a shared keyword, or, for a comment kind, story reply or
+  shared post, an empty keyword list on either side ("any"); each warning names the one that answers
+  (the newest go-live), at most 10.
+- **Match modes (feat-automation-triggers AT4, T-D28, T-D31):** `keyword_match` is `contains`
+  (substring), `exact` (the whole text, case, outer spacing and punctuation ignored), `similar` (contains
+  plus one wrong letter on words of 5+ letters — the pre-A2 rule; existing rows with keywords were
+  backfilled to it) or `any`. No keywords on a comment, story-reply or shared-post way reads as `any`
+  everywhere (save, read, matcher, go-live), whatever is stored. Keyword-matched beats `any` after the
+  target and own-way ranks (T-D9); the clash warning also names `keywordSharedWithAny`.
+- **The active window (AT5, T-D16, T-D30):** `active_starts_at` / `active_ends_at`, half-open
+  (start inclusive, end exclusive), compared with the event's time in `listRunCandidates`; it never
+  changes the status — the read shows `window_state` (`upcoming` · `active` · `ended`). Go-live and every
+  live save check `window_order`, `window_too_short` (< 1 hour) and `window_ended`, for `between` too.
+- **"From this post on" (AT7, T-D18, T-D19):** a save stores the picked stored post's `published_at` in
+  `target_starts_at`; a post not stored cannot go live (`target_post_not_found`).
+- **Any ad, boosted posts, story reposts (AT8, AT10, T-D10, T-D20):** `ad_id: null` = any ad (a specific
+  ad ranks first); an ad comment carrying `original_media_id` also matches the automations of that post;
+  a DM sharing a story (`story` / `ig_story`) stays a `message` event but goes to the newest live `any`
+  story-repost automation first.
+- **The draft test (AT11):** `POST /automations/keyword-test` runs a draft's trigger fields through
+  the same matcher — `live`, `allowed`, `started` are `not_checked` (`draft_not_saved`); the saved test
+  stops a live automation outside its window at `live` (`outside_window`).
 - **A "next post" never expires (P12):** it waits from its first go-live (`target_starts_at`) and links
   the first post published after it; a save may not change a linked one's target.
 - **The delete (AU16, P11):** an optional reason; the open runs are cancelled in the same commit; the
   contacts it collected stay; the purge sets the two contact keys null.
+- **The restore (change-automation-lifecycle AL3):** a deleted automation comes back until the purge — a
+  draft stays a draft, anything else comes back `paused` (never `live`; go-live reruns every check); a
+  link name taken meanwhile gets a free one and the warning `ref_code_changed`; the runs the delete
+  cancelled stay cancelled; it clears the 10-second lock so "undo, then go live" works at once.
+- **The 10-second lock (AL4):** a real status change stamps `state_changed_at` on the database clock;
+  go-live and live → paused inside 10 s answer `409 automation_recently_changed` with
+  `retry_after_seconds` and `Retry-After` — two tabs or a double tap never flip it twice.
+- **Reply like a person (AL7, AL10):** with at least 3 public reply lines at go-live, it skips 20 % of
+  public replies at random (`AUTOMATION_PUBLIC_REPLY_CHANCE_PERCENT` = 80) and paces the rest — one box
+  of 3600 ÷ `public_reply_hour_limit` (10, 20, 30, 60, 100; empty = 60) per automation, `0` = "no cap"
+  (no box, only the account's 20-second gap).
+- **Tags (AL8):** every save cleans `steps.tags.list` — trimmed, inner spaces collapsed, a case-only
+  repeat dropped (the first spelling kept) — and writes `steps.tags.when` (`sent`, the only value); an
+  automation saved before is answered `sent` (`automation-tags.util.ts`).
+- **The duplicate (AU15, AL9):** an optional `public_reply_texts` replaces the copied lines.
+- **Message versions (feat-automation-messages AM4, M-D6, M-D18):** a list message holds either its
+  own body or `versions` (1–3 bodies of its kind, never both — `versions_and_body`, `count`); every
+  version passes the message checks at `steps.messages.<n>.versions.<v>`, and its files are listed per
+  version. `automation-message-version.util.ts` is the one reader of a body. A second version needs
+  the plan's `message_versions` (PRO); the run draws one per message at its start.
+- **"No reply" (AM5, M-D9):** `condition` is `always` (absent) or `no_reply`; the first message may not
+  be `no_reply` (`no_reply_first`). A `no_reply` message she answered first is skipped `replied` and
+  the run moves on.
+- **Hello wait (AM6, M-D10):** `steps.hello.wait` is `now` (absent), `human` (a random 30–90 s) or
+  `slow` (5 min), added to the hello's `not_before`.
+- **Live scopes (AM9, M-D13, M-D24):** a `live_comment` automation's `target_scope` is `any_live`
+  (the default — a stored `any` reads as `any_live`, `effectiveAutomationTargetScope`) or `next_live`
+  (waits for the account's next Live and locks to it, the `next` post lock). Its first DM may not
+  wait (`live_wait_not_allowed`, M-D12); `live_comment` is off `APP_UNTESTED_META_TRIGGER_TYPES`.
+- **Card pictures (M-D11):** a card with a picture adds the feature part `card_images`, which answers
+  `feature_not_offered` until Meta's test passes.
 
 ## Lifecycle
 
@@ -131,7 +189,8 @@ once ROUTE row R40 wires it.
   automation_not_found`, `404 team_organization_required`; `409 automation_not_ready` (go-live, and a
   live save that breaks an account check),
   `automation_ref_code_exists`, `instagram_not_connected`, `next_post_already_linked`,
-  `record_changed`, `transition_not_allowed`; `422` on a personal organization's writes and a missing
+  `record_changed`, `transition_not_allowed`, `automation_recently_changed` (go-live and pause within
+  10 s of the last status change — `retry_after_seconds` + `Retry-After`, AL4); `422` on a personal organization's writes and a missing
   `X-Idempotency-Key` (routes 28, 34).
 - Two saves of one `ref_code` at the same moment both pass the lookup; the loser's write meets the
   account's link-name unique index and answers `409 automation_ref_code_exists` with
@@ -145,4 +204,6 @@ once ROUTE row R40 wires it.
 allows, statuses, the limits of 4.A.3 (`AUTOMATION_*_MAX_*`, full names — P6), `AUTOMATION_COUNT_SLOTS`
 (16), `AUTOMATION_LAST_TRIGGERED_UPDATE_SECONDS` (60), the sorts; the shared matcher's
 `AUTOMATION_KEYWORD_CLOSE_MATCH_MIN_LETTERS` (5) in `automation-run/automation-run-matching.util.ts`;
-`RESOURCE_QUOTA_LOCK_NAMESPACE.AUTOMATION_NEXT_POST`.
+`RESOURCE_QUOTA_LOCK_NAMESPACE.AUTOMATION_NEXT_POST`; change-automation-lifecycle's
+`AUTOMATION_STATE_CHANGE_COOLDOWN_SECONDS` (10), `AUTOMATION_KEYWORD_SHARED_WARNINGS_MAX_COUNT` (10),
+`AUTOMATION_PUBLIC_REPLY_HOUR_LIMIT_NO_CAP` (0) and `AUTOMATION_TAGS_WHEN_VALUES` / `_DEFAULT` (`sent`).

@@ -81,6 +81,12 @@ export interface SaveWaitingMessageInput {
    * (the default) — the random delay; `none` — at once (after a follow check, which sent her nothing).
    */
   answerDelay?: ChannelAnswerDelay | undefined;
+  /**
+   * A wait of its own added to the answer delay of a message with no `notBefore` — the hello's wait
+   * (feat-automation-messages AM6, M-D10), so the account's extra delay still applies on top; absent
+   * → none.
+   */
+  waitMilliseconds?: number | undefined;
   /** The plan holds the extra delay (`extra_delay`, PRO) — the account's own setting decides. */
   isExtraDelayAllowed?: boolean | undefined;
 }

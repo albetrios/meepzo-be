@@ -6,6 +6,7 @@ import {
 import type { AutomationRow } from './automation.repository.js';
 import type { AutomationKeywordTestOutput, AutomationTestStep } from './automation.types.js';
 import {
+  automationKeywordMatchModeOf,
   commentCandidateGroup,
   matchAutomationKeyword,
 } from './automation-run/automation-run-matching.util.js';
@@ -20,6 +21,15 @@ export const AUTOMATION_GATE_CHECKED_TRIGGER_TYPES: readonly AutomationTriggerTy
   'ad_comment',
   'dm_keyword',
 ];
+
+/**
+ * The trigger fields a keyword test reads — a saved automation's, or an unsaved draft's (route 8,
+ * feat-automation-triggers AT11).
+ */
+export type AutomationKeywordTestSubject = Pick<
+  AutomationRow,
+  'trigger_type' | 'also_start_from' | 'keywords' | 'keyword_match'
+>;
 
 /** A keyword match the test reports: the keyword and kind, both `null` for a no-keyword match. */
 export interface AutomationTestMatch {
@@ -51,7 +61,7 @@ function startsFromKeywordTestSource({
   automation,
   source,
 }: {
-  automation: AutomationRow;
+  automation: AutomationKeywordTestSubject;
   source: AutomationKeywordTestSource;
 }): boolean {
   const type = automation.trigger_type;
@@ -70,7 +80,9 @@ function startsFromKeywordTestSource({
  * @remarks
  * Pure.
  */
-export function defaultKeywordTestSource(automation: AutomationRow): AutomationKeywordTestSource {
+export function defaultKeywordTestSource(
+  automation: Pick<AutomationRow, 'trigger_type'>,
+): AutomationKeywordTestSource {
   if (AUTOMATION_COMMENT_TRIGGER_TYPES.includes(automation.trigger_type as AutomationTriggerType)) {
     return 'comment';
   }
@@ -79,8 +91,9 @@ export function defaultKeywordTestSource(automation: AutomationRow): AutomationK
 
 /**
  * Whether an automation starts from a source and its keywords match the text (route 35, AU17, D39):
- * the engine's own `matchAutomationKeyword`; no keywords matches every comment and story reply but
- * never a DM.
+ * the engine's own `matchAutomationKeyword` under the automation's mode (feat-automation-triggers
+ * AT4); `any` matches every text on its own way; no keywords matches every comment and story reply
+ * but never a DM; "also start from" always needs a keyword (T-D14).
  *
  * @remarks
  * Pure.
@@ -90,15 +103,20 @@ export function keywordTestMatch({
   text,
   source,
 }: {
-  automation: AutomationRow;
+  automation: AutomationKeywordTestSubject;
   text: string;
   source: AutomationKeywordTestSource;
 }): AutomationTestMatch | null {
   if (!startsFromKeywordTestSource({ automation, source })) return null;
+  const ownMode = automationKeywordMatchModeOf(automation.keyword_match);
+  const isOwnWay = source === defaultKeywordTestSource(automation);
+  // "Also start from" needs a keyword as written, even under `any` (T-D14).
+  const mode = !isOwnWay && ownMode === 'any' ? 'contains' : ownMode;
+  if (mode === 'any') return { keyword: null, kind: null };
   if (automation.keywords.length === 0) {
-    return source === 'dm' ? null : { keyword: null, kind: null };
+    return source === 'dm' || !isOwnWay ? null : { keyword: null, kind: null };
   }
-  const match = matchAutomationKeyword({ keywords: automation.keywords, text });
+  const match = matchAutomationKeyword({ keywords: automation.keywords, text, mode });
   return match === null ? null : { keyword: match.keyword, kind: match.kind };
 }
 
@@ -111,14 +129,18 @@ export function keywordTestMatch({
 export function keywordTestReason({
   hasOwnMatch,
   isLive,
+  isInsideWindow = true,
   isThisFirst,
 }: {
   hasOwnMatch: boolean;
   isLive: boolean;
+  /** Its active window holds now (feat-automation-triggers AT5); `true` without a window. */
+  isInsideWindow?: boolean;
   isThisFirst: boolean;
 }): AutomationKeywordTestOutput['reason'] {
   if (!hasOwnMatch) return 'no_keyword';
   if (!isLive) return 'not_live';
+  if (!isInsideWindow) return 'outside_window';
   return isThisFirst ? null : 'other_answers_first';
 }
 
@@ -136,8 +158,12 @@ function postCheck({
   if (automation.trigger_type === 'ad_comment') return 'not_checked';
   if (automation.target_scope === 'any') return 'passed';
   if (facts.mediaId === null) return 'not_checked';
-  if (automation.target_scope === 'between' && facts.mediaPublishedAt === null)
-    return 'not_checked';
+  // A dated scope needs the post's publish time; `from_post` knows only its picked post without it.
+  const isDated =
+    automation.target_scope === 'between' ||
+    (automation.target_scope === 'from_post' &&
+      facts.mediaId !== automation.target_instagram_media_id);
+  if (isDated && facts.mediaPublishedAt === null) return 'not_checked';
   return commentCandidateGroup({
     candidate: automation,
     kind: 'comment',
@@ -222,18 +248,18 @@ export function buildAutomationTestSteps({
   source,
   ownMatch,
   isOtherAutomationFirst,
+  isInsideWindow = true,
   facts,
 }: {
   automation: AutomationRow;
   source: AutomationKeywordTestSource;
   ownMatch: AutomationTestMatch | null;
   isOtherAutomationFirst: boolean;
+  /** Its active window holds now (feat-automation-triggers AT5); `true` without a window. */
+  isInsideWindow?: boolean;
   facts: AutomationTestFacts;
 }): AutomationTestStep[] {
-  const live: AutomationTestStep =
-    automation.status === 'live'
-      ? { step: 'live', state: 'passed', reason: null }
-      : { step: 'live', state: 'stopped', reason: 'automation_not_live' };
+  const live = liveStep({ automation, isInsideWindow });
   const matched = matchedStep({ automation, source, ownMatch, isOtherAutomationFirst, facts });
   if (
     !AUTOMATION_GATE_CHECKED_TRIGGER_TYPES.includes(
@@ -248,6 +274,50 @@ export function buildAutomationTestSteps({
     ];
   }
   return [live, matched, allowedStep({ automation, source, facts }), startedStep(facts.heldReason)];
+}
+
+/** The `live` step: not live, live outside its active window (AT5), or live. */
+function liveStep({
+  automation,
+  isInsideWindow,
+}: {
+  automation: Pick<AutomationRow, 'status'>;
+  isInsideWindow: boolean;
+}): AutomationTestStep {
+  if (automation.status !== 'live') {
+    return { step: 'live', state: 'stopped', reason: 'automation_not_live' };
+  }
+  if (!isInsideWindow) return { step: 'live', state: 'stopped', reason: 'outside_window' };
+  return { step: 'live', state: 'passed', reason: null };
+}
+
+/**
+ * The steps of an unsaved draft's test (route 8, feat-automation-triggers AT11): nothing is saved, so
+ * `live` is not checked (`draft_not_saved`); `matched` is its own keyword match and whether a live
+ * keyword automation answers first; `allowed` and `started` need a person and a saved automation, so
+ * they are not checked.
+ *
+ * @remarks
+ * Pure.
+ */
+export function buildDraftKeywordTestSteps({
+  ownMatch,
+  isOtherAutomationFirst,
+}: {
+  ownMatch: AutomationTestMatch | null;
+  isOtherAutomationFirst: boolean;
+}): AutomationTestStep[] {
+  let matched: AutomationTestStep = { step: 'matched', state: 'passed', reason: null };
+  if (ownMatch === null) matched = { step: 'matched', state: 'stopped', reason: 'no_keyword' };
+  else if (isOtherAutomationFirst) {
+    matched = { step: 'matched', state: 'stopped', reason: 'other_answers_first' };
+  }
+  return [
+    { step: 'live', state: 'not_checked', reason: 'draft_not_saved' },
+    matched,
+    { step: 'allowed', state: 'not_checked', reason: 'draft_not_saved' },
+    { step: 'started', state: 'not_checked', reason: 'draft_not_saved' },
+  ];
 }
 
 /** The `started` step from her once rule's hold: not checked, free, or held with its reason. */

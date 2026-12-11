@@ -24,6 +24,8 @@ import { createTestOrganization } from '@/tests/factories/organization.factory.j
 import { createTestUser } from '@/tests/factories/user.factory.js';
 import { operatorQuery } from '@/tests/helpers/operator-database.js';
 import { cleanupDatabase } from '@/tests/helpers/test-database.js';
+import { withAppDatabaseContext } from '@/infrastructure/database/contexts/database-context.js';
+import { AutomationRepository } from '@/domains/app/sub-domains/automation/automation.repository.js';
 
 vi.setConfig({ testTimeout: 60_000, hookTimeout: 60_000 });
 
@@ -95,6 +97,58 @@ describe('AutomationRepository and AutomationCountRepository (database)', () => 
     ).toBe('chk_automations_live_trigger_fields');
   });
 
+  it('keeps any_live and next_live to Live comments, with the next rules (feat-automation-messages AM9, M-D24)', async () => {
+    const live = { status: 'live', steps: completeAutomationSteps() } as const;
+    const liveComment = { ...live, trigger_type: 'live_comment' } as const;
+    expect(
+      await brokenConstraint(insertOwn({ ...liveComment, target_scope: 'any_live' })),
+    ).toBeUndefined();
+    // The previous release's any stays accepted for one release (expand / contract).
+    expect(
+      await brokenConstraint(insertOwn({ ...liveComment, target_scope: 'any' })),
+    ).toBeUndefined();
+    expect(await brokenConstraint(insertOwn({ ...live, target_scope: 'any_live' }))).toBe(
+      'chk_automations_live_target',
+    );
+    expect(
+      await brokenConstraint(
+        insertOwn({
+          ...liveComment,
+          target_scope: 'any_live',
+          target_instagram_media_id: '17900000000000001',
+        }),
+      ),
+    ).toBe('chk_automations_live_target');
+    expect(await brokenConstraint(insertOwn({ ...liveComment, target_scope: 'specific' }))).toBe(
+      'chk_automations_live_target',
+    );
+    // next_live: waiting from go-live with no end; linked holds the locked Live's media id.
+    expect(await brokenConstraint(insertOwn({ ...liveComment, target_scope: 'next_live' }))).toBe(
+      'chk_automations_live_next_post',
+    );
+    expect(
+      await brokenConstraint(
+        insertOwn({
+          ...liveComment,
+          target_scope: 'next_live',
+          next_post_status: 'waiting',
+          target_starts_at: new Date(),
+        }),
+      ),
+    ).toBeUndefined();
+    expect(
+      await brokenConstraint(
+        insertOwn({
+          ...liveComment,
+          target_scope: 'next_live',
+          next_post_status: 'linked',
+          next_post_linked_at: new Date(),
+          target_starts_at: new Date(),
+        }),
+      ),
+    ).toBe('chk_automations_live_next_post');
+  });
+
   it('keeps a ref code unique per account, drafts included (D43, AC-6.12)', async () => {
     await insertOwn({ trigger_type: 'ref_link', ref_code: 'spring' });
     expect(
@@ -107,6 +161,36 @@ describe('AutomationRepository and AutomationCountRepository (database)', () => 
       trigger_type: 'ref_link',
       ref_code: 'spring',
     });
+  });
+
+  it('offers the run engine only the live automations whose active window holds the event time (feat-automation-triggers AT5, T-D30)', async () => {
+    const at = new Date('2026-12-10T12:00:00.000Z');
+    const hour = 60 * 60 * 1000;
+    const always = await insertOwn({ status: 'live', name: 'Always' });
+    const active = await insertOwn({
+      status: 'live',
+      name: 'Active',
+      active_starts_at: at,
+      active_ends_at: new Date(at.getTime() + hour),
+    });
+    await insertOwn({
+      status: 'live',
+      name: 'Upcoming',
+      active_starts_at: new Date(at.getTime() + 1),
+    });
+    await insertOwn({ status: 'live', name: 'Ended', active_ends_at: at });
+    const names = await withAppDatabaseContext({
+      scope: scope(),
+      callback: async () =>
+        (
+          await new AutomationRepository().listRunCandidates({
+            organizationId: organization.id,
+            channelAccountId: account.channel_account_id,
+            at,
+          })
+        ).map((row) => row.name),
+    });
+    expect(names.sort()).toEqual([active.name, always.name].sort());
   });
 
   it('sums the 16 count slots and keeps them after the run is gone (AU19, AC-6.22 groundwork)', async () => {
@@ -205,6 +289,102 @@ describe('AutomationRepository and AutomationCountRepository (database)', () => 
       publishedAt: new Date(),
     });
     expect(again).toEqual([]);
+  });
+
+  it('locks a waiting next_live to the first Live commented at or after its go-live, never a post (feat-automation-messages AM9)', async () => {
+    const goLiveAt = new Date(Date.now() - MILLISECONDS_PER_DAY);
+    const nextLive = await insertOwn({
+      status: 'live',
+      trigger_type: 'live_comment',
+      target_scope: 'next_live',
+      target_starts_at: goLiveAt,
+      next_post_status: 'waiting',
+      steps: completeAutomationSteps(),
+    });
+    const nextPost = await insertOwn({
+      status: 'live',
+      target_scope: 'next',
+      target_starts_at: goLiveAt,
+      next_post_status: 'waiting',
+      steps: completeAutomationSteps(),
+    });
+    const link = (input: {
+      instagramMediaId: string;
+      publishedAt: Date;
+      targetScope?: 'next' | 'next_live';
+    }) =>
+      withAppDatabaseContext({
+        scope: scope(),
+        callback: () =>
+          new AutomationRepository().linkNextPost({
+            organizationId: organization.id,
+            channelAccountPublicId: account.public_id,
+            ...input,
+          }),
+      });
+    // A Live comment before the go-live takes nothing.
+    expect(
+      await link({
+        instagramMediaId: '18000000000000010',
+        publishedAt: new Date(goLiveAt.getTime() - 1),
+        targetScope: 'next_live',
+      }),
+    ).toEqual([]);
+    // A new post links only the post's `next`, never the Live's `next_live`.
+    expect(await link({ instagramMediaId: '18000000000000011', publishedAt: new Date() })).toEqual([
+      nextPost.public_id,
+    ]);
+    expect((await readAutomationRow(nextLive.public_id))?.next_post_status).toBe('waiting');
+    // Live X commented after go-live locks it; Live Y never does.
+    expect(
+      await link({
+        instagramMediaId: '18000000000000012',
+        publishedAt: new Date(),
+        targetScope: 'next_live',
+      }),
+    ).toEqual([nextLive.public_id]);
+    expect(await readAutomationRow(nextLive.public_id)).toMatchObject({
+      next_post_status: 'linked',
+      target_instagram_media_id: '18000000000000012',
+    });
+    expect(
+      await link({
+        instagramMediaId: '18000000000000013',
+        publishedAt: new Date(),
+        targetScope: 'next_live',
+      }),
+    ).toEqual([]);
+    expect((await readAutomationRow(nextLive.public_id))?.target_instagram_media_id).toBe(
+      '18000000000000012',
+    );
+  });
+
+  it('locks every waiting next_live of the account to the same Live in one statement (feat-automation-messages AM9)', async () => {
+    const goLiveAt = new Date(Date.now() - MILLISECONDS_PER_DAY);
+    const waitingOf = (name: string) =>
+      insertOwn({
+        name,
+        status: 'live',
+        trigger_type: 'live_comment',
+        target_scope: 'next_live',
+        target_starts_at: goLiveAt,
+        next_post_status: 'waiting',
+        steps: completeAutomationSteps(),
+      });
+    const first = await waitingOf('First');
+    const second = await waitingOf('Second');
+    const linked = await withAppDatabaseContext({
+      scope: scope(),
+      callback: () =>
+        new AutomationRepository().linkNextPost({
+          organizationId: organization.id,
+          channelAccountPublicId: account.public_id,
+          instagramMediaId: '18000000000000020',
+          publishedAt: new Date(),
+          targetScope: 'next_live',
+        }),
+    });
+    expect(linked.sort()).toEqual([first.public_id, second.public_id].sort());
   });
 
   it('sets the two contact keys null when an automation is purged (§ 4.3, R10, R11)', async () => {

@@ -804,6 +804,87 @@ function commentRunKindOf(dispatch: {
   return dispatch.adId === null ? 'comment' : 'ad_comment';
 }
 
+/**
+ * A stored story's or post's publish time (feat-automation-triggers AT5, AT8): a replied-to story
+ * for a story reply's `between`, a boosted post for its ad comment's `between` / `from_post`. Never
+ * Meta: one not stored answers `null`, which no date range matches.
+ */
+async function readStoredMediaPublishedAt({
+  context,
+  account,
+  instagramMediaId,
+}: {
+  context: ClaimedEventContext;
+  account: InstagramWebhookProcessingAccount;
+  instagramMediaId: string | null;
+}): Promise<Date | null> {
+  if (instagramMediaId === null) return null;
+  const stored = await context.services.instagramMediaService.findStoredMedia({
+    scope: context.scope,
+    channelAccount: {
+      organizationId: account.instagramAccount.organizationId,
+      channelAccountId: account.channelAccountId,
+    },
+    instagramMediaId,
+  });
+  return stored?.published_at ?? null;
+}
+
+/**
+ * A comment or live comment's run: links the commented post, starts the run, then the comment
+ * watch (WH13; feat-automation-triggers AT9 reads the boosted ad's post time).
+ */
+async function startCommentRunForDispatch({
+  context,
+  prepared,
+  trigger,
+  dispatch,
+}: {
+  context: ClaimedEventContext;
+  prepared: PreparedEvent;
+  trigger: AutomationRunTriggerInput;
+  dispatch: Extract<PreparedEvent['dispatch'], { inboundKind: 'comment' | 'live_comment' }>;
+}): Promise<AutomationRunHandlingResult> {
+  const { automationRunService } = context.services;
+  const storedPost = await linkCommentedPost({
+    context,
+    account: prepared.account,
+    instagramMediaId: dispatch.instagramMediaId,
+    commentedPost: prepared.commentedPost,
+  });
+  const mediaPublishedAt = storedPost?.published_at ?? null;
+  const handled = await automationRunService.startCommentRun({
+    ...trigger,
+    kind: commentRunKindOf(dispatch),
+    commentId: dispatch.instagramCommentId,
+    mediaId: dispatch.instagramMediaId,
+    adId: dispatch.adId,
+    parentCommentId: dispatch.parentCommentId,
+    isOwnComment: false,
+    mediaPublishedAt,
+    originalMediaId: dispatch.adId === null ? null : dispatch.originalMediaId,
+    originalMediaPublishedAt:
+      dispatch.adId === null
+        ? null
+        : await readStoredMediaPublishedAt({
+            context,
+            account: prepared.account,
+            instagramMediaId: dispatch.originalMediaId,
+          }),
+    text: dispatch.text,
+    commenterUsername: dispatch.username,
+  });
+  if (storedPost !== null && !UNWATCHED_COMMENT_OUTCOMES.has(handled.outcome)) {
+    await startCommentWatch({
+      context,
+      account: prepared.account,
+      storedPost,
+      occurredAt: prepared.occurredAt,
+    });
+  }
+  return handled;
+}
+
 /** The run engine's entry point for the dispatched kind (WH13, WH27; 4.B.10). */
 async function callRunEngine({
   context,
@@ -824,36 +905,8 @@ async function callRunEngine({
   const { dispatch } = prepared;
   switch (dispatch.inboundKind) {
     case 'comment':
-    case 'live_comment': {
-      const storedPost = await linkCommentedPost({
-        context,
-        account: prepared.account,
-        instagramMediaId: dispatch.instagramMediaId,
-        commentedPost: prepared.commentedPost,
-      });
-      const mediaPublishedAt = storedPost?.published_at ?? null;
-      const handled = await automationRunService.startCommentRun({
-        ...trigger,
-        kind: commentRunKindOf(dispatch),
-        commentId: dispatch.instagramCommentId,
-        mediaId: dispatch.instagramMediaId,
-        adId: dispatch.adId,
-        parentCommentId: dispatch.parentCommentId,
-        isOwnComment: false,
-        mediaPublishedAt,
-        text: dispatch.text,
-        commenterUsername: dispatch.username,
-      });
-      if (storedPost !== null && !UNWATCHED_COMMENT_OUTCOMES.has(handled.outcome)) {
-        await startCommentWatch({
-          context,
-          account: prepared.account,
-          storedPost,
-          occurredAt: prepared.occurredAt,
-        });
-      }
-      return handled;
-    }
+    case 'live_comment':
+      return startCommentRunForDispatch({ context, prepared, trigger, dispatch });
     case 'message':
     case 'story_reply':
     case 'story_mention':
@@ -865,7 +918,16 @@ async function callRunEngine({
         quickReplyPayload: dispatch.quickReplyPayload,
         attachmentEmail: dispatch.attachmentEmail,
         storyId: dispatch.storyId,
+        storyPublishedAt:
+          dispatch.inboundKind === 'story_reply'
+            ? await readStoredMediaPublishedAt({
+                context,
+                account: prepared.account,
+                instagramMediaId: dispatch.storyId,
+              })
+            : null,
         sharedMediaId: dispatch.sharedMediaId,
+        isStoryShare: dispatch.isStoryShare,
         isFirstMessage,
         isOwnerChatting: prepared.isOwnerChatting,
       });

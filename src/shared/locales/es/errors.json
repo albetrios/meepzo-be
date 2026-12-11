@@ -390,6 +390,10 @@
   "automationBackfillNotSupported": "Solo una automatización de comentarios o de comentarios de anuncios puede responder comentarios anteriores.",
   "automationBackfillInProgress": "Ya se están leyendo los comentarios anteriores.",
   "automationProblems": {
+    "window_order": "El final debe ser posterior al inicio.",
+    "window_too_short": "Esta franja debe durar al menos 1 hora.",
+    "window_ended": "Esta fecha de fin ya ha pasado: elige una posterior.",
+    "target_post_not_found": "Todavía no tenemos guardada esta publicación: elige una de la lista.",
     "missing": "Completa este campo.",
     "too_many": "Demasiados: quita algunos.",
     "count": "Número de elementos incorrecto.",
@@ -401,7 +405,10 @@
     "trigger_tag_in_tags": "Una automatización no puede añadir la etiqueta que la inicia.",
     "wait_too_long": "Una espera puede durar como máximo 23 horas.",
     "card_needs_more": "Una tarjeta necesita una imagen, una línea, un enlace o un botón además del título.",
+    "versions_and_body": "Usa versiones o un solo mensaje aquí, no ambos.",
+    "no_reply_first": "El primer mensaje siempre se envía: no puede esperar a \"sin respuesta\".",
     "comment_needs_hello": "Activa \"Saluda primero\". Instagram permite un solo mensaje hasta que respondan.",
+    "live_wait_not_allowed": "En un Live, el primer mensaje debe salir de inmediato. Quita su espera.",
     "reply_lines_too_few": "Añade al menos {{min}} respuestas para que no se repitan.",
     "account_not_connected": "Vuelve a conectar la cuenta primero.",
     "channel_lacks_feature": "Este canal no puede hacer \"{{part}}\".",
@@ -414,8 +421,12 @@
     "catch_all_taken": "\"{{name}}\" ya responde aquí. Páusala primero.",
     "file_not_usable": "Añade un archivo subido y revisado, o quítalo."
   },
+  "automationRecentlyChanged": "Esta automatización cambió de estado hace un momento. Vuelve a intentarlo en {{seconds}} s.",
   "automationWarnings": {
-    "keywordShared": "\"{{keyword}}\" también lo usa \"{{name}}\".",
+    "keywordShared": "\"{{keyword}}\" también lo usa \"{{name}}\". Responde \"{{winner}}\": gana la automatización que se activó la última.",
+    "keywordSharedWithoutKeyword": "\"{{name}}\" puede responder a los mismos mensajes, porque una de las dos no tiene palabras clave. Responde \"{{winner}}\": gana la automatización que se activó la última.",
+    "keywordSharedWithAny": "\"{{name}}\" responde a todos los mensajes (\"cualquiera\"). \"{{winner}}\" responde a los que coinciden con sus palabras clave: una automatización con palabras clave va antes que una que responde a cualquier mensaje.",
+    "refCodeChanged": "\"{{previous}}\" ahora es de \"{{name}}\", así que el nombre del enlace de esta automatización es \"{{ref_code}}\".",
     "accountPrivate": "@{{username}} es privada. Las automatizaciones de comentarios no funcionan hasta que sea pública."
   },
   "broadcastTransitionNotAllowed": "Esta difusión no puede hacer eso ahora.",

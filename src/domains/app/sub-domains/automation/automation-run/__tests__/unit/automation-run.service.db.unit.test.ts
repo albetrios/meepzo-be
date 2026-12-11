@@ -39,6 +39,7 @@ import {
 import {
   type AutomationFixtureRow,
   insertAutomation,
+  readAutomationRow,
 } from '@/domains/app/sub-domains/automation/__tests__/factories/automation.factory.js';
 import {
   insertAutomationRun,
@@ -1168,6 +1169,141 @@ describe('AutomationRunService (database, recording sending port)', () => {
       sql`DELETE FROM app.automation_runs WHERE organization_id = ${organization.id}`,
     );
     expect(await countsOf(automation.id)).toEqual(counts);
+  });
+
+  it('draws one version per list message with versions, keeps it on the run and saves it on the row (feat-automation-messages AM7, AS4)', async () => {
+    const automation = await liveAutomation({
+      steps: stepsWith({
+        messages: [
+          { kind: 'text', wait_minutes: 0, text: 'Plain' },
+          { kind: 'text', wait_minutes: 0, versions: [{ text: 'A' }, { text: 'B' }] },
+        ],
+      }),
+    });
+    draws.push(1);
+    await comment();
+    const [run] = await readRunRows(organization.id);
+    // Message 1 has one body: no draw. The hello has one version: no draw.
+    expect(run?.version_numbers).toMatchObject({ hello: 1, messages: { '2': 2 } });
+    await report('hello', 'sent');
+    await tap(run!.public_id, automation.public_id);
+    await report('messages', 'sent');
+    expect(port.steps()).toContain('messages#2');
+    expect(port.last('messages')).toMatchObject({ messageNumber: 2, versionNumber: 2 });
+  });
+
+  describe('a no_reply message skipped `replied` moves the run on (feat-automation-messages AS7)', () => {
+    /** A comment run whose hello was tapped and whose message 1 went: message 2 (`no_reply`) waits. */
+    async function runAtNoReplyMessage(messages: NonNullable<AutomationSteps['messages']>) {
+      const automation = await liveAutomation({ steps: stepsWith({ messages }) });
+      await comment();
+      const [run] = await readRunRows(organization.id);
+      await report('hello', 'sent');
+      await tap(run!.public_id, automation.public_id);
+      await report('messages', 'sent');
+      expect(port.last('messages')).toMatchObject({ messageNumber: 2 });
+      return run!;
+    }
+
+    it('counts the skipped message and saves the next one — the run stays running', async () => {
+      const run = await runAtNoReplyMessage([
+        { kind: 'text', wait_minutes: 0, text: 'Here it is' },
+        { kind: 'text', wait_minutes: 60, condition: 'no_reply', text: 'Still there?' },
+        { kind: 'text', wait_minutes: 0, text: 'Last one' },
+      ]);
+      await report('messages', 'skipped', 'replied');
+      expect(port.last('messages')).toMatchObject({ messageNumber: 3 });
+      expect(await readRunRow(run.id)).toMatchObject({
+        status: 'running',
+        current_step: 'messages',
+        last_message_number: 2,
+      });
+      await report('messages', 'sent');
+      expect(await readRunRow(run.id)).toMatchObject({
+        status: 'completed',
+        last_message_number: 3,
+      });
+    });
+
+    it('completes the run when the skipped message was the last — never a failure', async () => {
+      const run = await runAtNoReplyMessage([
+        { kind: 'text', wait_minutes: 0, text: 'Here it is' },
+        { kind: 'text', wait_minutes: 60, condition: 'no_reply', text: 'Still there?' },
+      ]);
+      await report('messages', 'skipped', 'replied');
+      expect(await readRunRow(run.id)).toMatchObject({
+        status: 'completed',
+        last_message_number: 2,
+        cancel_reason: null,
+      });
+    });
+
+    it('another skip reason still ends the run (AS7 changes only `replied`)', async () => {
+      const run = await runAtNoReplyMessage([
+        { kind: 'text', wait_minutes: 0, text: 'Here it is' },
+        { kind: 'text', wait_minutes: 60, condition: 'no_reply', text: 'Still there?' },
+      ]);
+      await report('messages', 'skipped', 'window_closed');
+      expect(await readRunRow(run.id)).toMatchObject({
+        status: 'cancelled',
+        cancel_reason: 'window_closed',
+      });
+    });
+  });
+  it.each([
+    // `human`: 30 s + the engine's draw (15 of 0–60) = 45 s.
+    { wait: 'human' as const, waitMilliseconds: 45_000 },
+    { wait: 'slow' as const, waitMilliseconds: 300_000 },
+    { wait: 'now' as const, waitMilliseconds: undefined },
+    { wait: undefined, waitMilliseconds: undefined },
+  ])(
+    'saves the hello with its own wait $wait on top of the answer delay (feat-automation-messages AM6, M-D10, A-5)',
+    async ({ wait, waitMilliseconds }) => {
+      const hello = stepsWith().hello!;
+      await liveAutomation({
+        steps: stepsWith({ hello: { ...hello, ...(wait === undefined ? {} : { wait }) } }),
+      });
+      draws.push(15);
+      await comment();
+      expect(port.steps()).toEqual(['hello']);
+      // The channel adds the wait to her answer delay — `notBefore` stays empty, so the account's
+      // extra delay still applies on top; `now` or no wait saves the hello as before (K4).
+      expect(port.last('hello')).toMatchObject({ notBefore: null });
+      expect(port.last('hello').waitMilliseconds).toBe(waitMilliseconds);
+    },
+  );
+  it('a Live comment locks a waiting next_live to its Live in the match unit; a later Live never matches (feat-automation-messages AM9, A-7)', async () => {
+    const liveX = '17900000000000101';
+    const liveY = '17900000000000102';
+    const nextLive = await liveAutomation({
+      trigger_type: 'live_comment',
+      target_scope: 'next_live',
+      target_starts_at: new Date(Date.now() - 60_000),
+      next_post_status: 'waiting',
+    });
+    const liveComment = async (mediaId: string) => {
+      const commentId = nextInstagramObjectId();
+      return service.startCommentRun({
+        scope: scope(),
+        channelAccountPublicId: account.public_id,
+        contact: await freshContact(),
+        event: event(`live_comment:${commentId}`),
+        kind: 'live_comment',
+        commentId,
+        mediaId,
+        text: 'link',
+        commenterUsername: 'jordan.lee',
+      });
+    };
+    expect((await liveComment(liveX)).outcome).not.toBe('nothing_matched');
+    expect(await readAutomationRow(nextLive.public_id)).toMatchObject({
+      next_post_status: 'linked',
+      target_instagram_media_id: liveX,
+    });
+    const [run] = await readRunRows(organization.id);
+    expect(run?.automation_id).toBe(nextLive.id);
+    expect((await liveComment(liveY)).outcome).toBe('nothing_matched');
+    expect((await readAutomationRow(nextLive.public_id))?.target_instagram_media_id).toBe(liveX);
   });
 
   it('the once key: a second comment on the same post is ignored once_per_post, open or done (AU22)', async () => {

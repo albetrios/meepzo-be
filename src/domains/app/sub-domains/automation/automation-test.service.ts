@@ -1,5 +1,5 @@
 import { withAppDatabaseContext } from '@/infrastructure/database/contexts/database-context.js';
-import { NotFoundError } from '@/shared/errors/index.js';
+import { fieldValidationError, NotFoundError } from '@/shared/errors/index.js';
 import type { OrganizationService } from '@/domains/tenancy/sub-domains/organization/organization.service.js';
 import { assertTeamOrganizationForRead } from '@/domains/tenancy/sub-domains/organization/organization-capability.js';
 import type { ChannelAccountService } from '@/domains/app/sub-domains/channel-account/channel-account.service.js';
@@ -8,6 +8,7 @@ import type { AutomationTriggerType } from './automation.constants.js';
 import { AutomationRepository, type AutomationRow } from './automation.repository.js';
 import { automationNotFoundError } from './automation.service.js';
 import type {
+  AutomationDraftKeywordTestInput,
   AutomationKeywordTestInput,
   AutomationKeywordTestOutput,
 } from './automation.types.js';
@@ -22,10 +23,32 @@ import {
   AUTOMATION_GATE_CHECKED_TRIGGER_TYPES,
   type AutomationTestFacts,
   buildAutomationTestSteps,
+  buildDraftKeywordTestSteps,
   defaultKeywordTestSource,
   keywordTestMatch,
   keywordTestReason,
 } from './automation-test.util.js';
+import {
+  automationWindowStateAt,
+  byKeywordThenNewest,
+  isKeywordSpecific,
+} from './automation-run/automation-run-matching.util.js';
+
+/** Whether an automation's active window holds at a time — `true` without a window (AT5). */
+function isInsideActiveWindow({
+  automation,
+  at,
+}: {
+  automation: Pick<AutomationRow, 'active_starts_at' | 'active_ends_at'>;
+  at: Date;
+}): boolean {
+  const state = automationWindowStateAt({
+    activeStartsAt: automation.active_starts_at,
+    activeEndsAt: automation.active_ends_at,
+    at,
+  });
+  return state === null || state === 'active';
+}
 
 /**
  * A stored comment as the test reads it (AT3) — the channel's port fills it (AUC13).
@@ -152,16 +175,15 @@ export class AutomationTestService {
         const effectiveSource =
           comment === null ? (source ?? defaultKeywordTestSource(automation)) : 'comment';
         const ownMatch = keywordTestMatch({ automation, text, source: effectiveSource });
-        const liveOnes = await this.automationRepository.listLiveOfAccount({
+        const first = await this.firstAnsweringLive({
           organizationId,
           channelAccountId: automation.channel_account_id,
+          text,
+          source: effectiveSource,
+          now,
         });
-        const first =
-          liveOnes.find(
-            (candidate) =>
-              keywordTestMatch({ automation: candidate, text, source: effectiveSource }) !== null,
-          ) ?? null;
         const isLive = automation.status === 'live';
+        const isInsideWindow = isInsideActiveWindow({ automation, at: now });
         const isThisFirst = first?.id === automation.id;
         const account = await this.dependencies.channelAccountService.readAutomationRunAccount({
           scope,
@@ -172,7 +194,8 @@ export class AutomationTestService {
           source: effectiveSource,
           ownMatch,
           // Only a live automation competes for first (AT5: a draft shows what the rest would do).
-          isOtherAutomationFirst: isLive && ownMatch !== null && !isThisFirst,
+          isOtherAutomationFirst: isLive && isInsideWindow && ownMatch !== null && !isThisFirst,
+          isInsideWindow,
           facts: {
             mediaId,
             mediaPublishedAt: comment?.mediaPublishedAt ?? null,
@@ -191,12 +214,17 @@ export class AutomationTestService {
           },
         });
         return {
-          is_match: ownMatch !== null && isLive && isThisFirst,
+          is_match: ownMatch !== null && isLive && isInsideWindow && isThisFirst,
           matched_keyword: ownMatch?.keyword ?? null,
           match_kind: ownMatch?.kind ?? null,
           first_answering_automation:
             first === null ? null : { id: first.public_id, name: first.name },
-          reason: keywordTestReason({ hasOwnMatch: ownMatch !== null, isLive, isThisFirst }),
+          reason: keywordTestReason({
+            hasOwnMatch: ownMatch !== null,
+            isLive,
+            isInsideWindow,
+            isThisFirst,
+          }),
           would_start: steps.every((each) => each.state !== 'stopped'),
           steps,
           checked_with: {
@@ -208,6 +236,144 @@ export class AutomationTestService {
         };
       },
     });
+  }
+
+  /**
+   * Route 8 — tests an unsaved draft's trigger fields (feat-automation-triggers AT11, T-D23): the same
+   * matcher as route 35 over the draft and the account's live automations, read without writes.
+   *
+   * @remarks
+   * - **Algorithm:** one read-only unit — the team check, the caller's account (`channel_account_id`
+   *   unknown or another organization's → the field error create answers), the draft's own match
+   *   (`keywordTestMatch`), then the live automations of the account inside their window now. A saved
+   *   draft would be the newest live one, so it answers first unless it has no keyword and a live
+   *   keyword-matched one matches (T-D9).
+   * - **Failure modes:** `400 validation_failed` (`channel_account_id`), `404 team_organization_required`.
+   * - **Side effects:** none — no row, no run, no Meta call.
+   * - **Notes:** `live`, `allowed` and `started` are `not_checked` (`draft_not_saved`): a draft has no
+   *   status, and her flags need a saved automation.
+   */
+  async testDraftKeyword({
+    scope,
+    channelAccountPublicId,
+    triggerType,
+    keywords,
+    keywordMatch,
+    text,
+    source,
+    now = new Date(),
+  }: AutomationDraftKeywordTestInput & {
+    scope: AutomationKeywordTestInput['scope'];
+    now?: Date;
+  }): Promise<AutomationKeywordTestOutput> {
+    return withAppDatabaseContext({
+      scope,
+      callback: async () => {
+        const organization =
+          await this.dependencies.organizationService.requireOrganizationByPublicId(
+            scope.organizationPublicId,
+          );
+        assertTeamOrganizationForRead({ organization });
+        const account = await this.dependencies.channelAccountService.readAutomationRunAccount({
+          scope,
+          channelAccountPublicId,
+        });
+        if (account === null) {
+          throw fieldValidationError({
+            field: 'channel_account_id',
+            messageKey: 'errors:validation.automationChannelAccountUnknown',
+          });
+        }
+        const draft = {
+          trigger_type: triggerType,
+          also_start_from: [],
+          keywords,
+          keyword_match: keywordMatch,
+        };
+        const effectiveSource = source ?? defaultKeywordTestSource(draft);
+        const ownMatch = keywordTestMatch({ automation: draft, text, source: effectiveSource });
+        const other =
+          ownMatch === null || isKeywordSpecific(draft)
+            ? null
+            : await this.firstAnsweringLive({
+                organizationId: account.organizationId,
+                channelAccountId: account.id,
+                text,
+                source: effectiveSource,
+                now,
+                isKeywordSpecificOnly: true,
+              });
+        const steps = buildDraftKeywordTestSteps({
+          ownMatch,
+          isOtherAutomationFirst: other !== null,
+        });
+        let reason: AutomationKeywordTestOutput['reason'] = null;
+        if (ownMatch === null) reason = 'no_keyword';
+        else if (other !== null) reason = 'other_answers_first';
+        return {
+          is_match: ownMatch !== null && other === null,
+          matched_keyword: ownMatch?.keyword ?? null,
+          match_kind: ownMatch?.kind ?? null,
+          first_answering_automation:
+            other === null ? null : { id: other.public_id, name: other.name },
+          reason,
+          would_start: steps.every((each) => each.state !== 'stopped'),
+          steps,
+          checked_with: {
+            text,
+            instagram_comment_id: null,
+            instagram_media_id: null,
+            contact_id: null,
+          },
+        };
+      },
+    });
+  }
+
+  /**
+   * The live automation of an account that answers a text first (route 35 and route 8), in the
+   * engine's order (`levelThreeMatches`): live ones inside their active window now (AT5) whose
+   * keywords match — its own way to start before "also start from", then keyword-matched before
+   * `any` (T-D9), then the newest. `isKeywordSpecificOnly` (a keyword-less draft, which starts its
+   * own way and would be the newest) keeps only the own-way keyword-matched ones.
+   */
+  private async firstAnsweringLive({
+    organizationId,
+    channelAccountId,
+    text,
+    source,
+    now,
+    isKeywordSpecificOnly = false,
+  }: {
+    organizationId: number;
+    channelAccountId: number;
+    text: string;
+    source: Parameters<typeof keywordTestMatch>[0]['source'];
+    now: Date;
+    isKeywordSpecificOnly?: boolean;
+  }): Promise<AutomationRow | null> {
+    const liveOnes = await this.automationRepository.listLiveOfAccount({
+      organizationId,
+      channelAccountId,
+    });
+    const isOwnWay = (candidate: AutomationRow) => source === defaultKeywordTestSource(candidate);
+    const matchingOnes = liveOnes
+      .filter(
+        (candidate) =>
+          isInsideActiveWindow({ automation: candidate, at: now }) &&
+          keywordTestMatch({ automation: candidate, text, source }) !== null,
+      )
+      .sort(
+        (left, right) =>
+          Number(isOwnWay(right)) - Number(isOwnWay(left)) || byKeywordThenNewest({ left, right }),
+      );
+    if (isKeywordSpecificOnly) {
+      return (
+        matchingOnes.find((candidate) => isOwnWay(candidate) && isKeywordSpecific(candidate)) ??
+        null
+      );
+    }
+    return matchingOnes[0] ?? null;
   }
 
   /**

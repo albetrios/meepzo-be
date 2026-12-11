@@ -124,6 +124,15 @@ reader (the contact's "what happened").
   `sent` then finds the run past that step and changes nothing.
 - **PRO at run time** (AU26, D57): without the plan's switch the email and phone asks are skipped,
   "Reply like a person" works as off, only version 1 is picked.
+- **List message versions** (feat-automation-messages AMC7, M-D6): at the run's start each list message
+  with 2+ versions draws one (`pickVersions`, plan-gated as above) into `version_numbers.messages["<n>"]`;
+  its saved message carries that `version_number`, so a retry sends the same version.
+- **`replied` moves on** (AS7, ASC6): a `no_reply` message skipped `replied` (she answered since the
+  previous message) counts as that message and goes to the next, or completes the run — never a failure.
+- **The hello wait** (AM6): `steps.hello.wait` `human` (30–90 s) or `slow` (5 min) is added to the hello's
+  `not_before`; `now` adds nothing.
+- **Live scopes** (AMC8): `any_live` matches every Live of the account; `next_live` locks to the first
+  Live commented after go-live (`linkNextPost`) and matches nothing after it.
 - **One end path** (fix-dm-engine-hardening AU1, F31): `endRun` is the only writer of a run's ended
   status — one locked run, or the bulk ends of the automation delete, the contact erase / pause and
   the hourly expiry — with its event, comment log, open-key delete and the end hook in one commit;

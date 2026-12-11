@@ -48,6 +48,11 @@ export interface AutomationBackfillReadTarget {
   target_starts_at: Date | null;
   target_ends_at: Date | null;
   keywords: string[];
+  /** How the keywords match (feat-automation-triggers AT4). */
+  keyword_match: string;
+  /** The active window (AT5): a past comment counts as matched only inside it, by its own time. */
+  active_starts_at: Date | null;
+  active_ends_at: Date | null;
   ad_id: string | null;
 }
 
@@ -395,6 +400,9 @@ export class AutomationBackfillRepository {
         target_starts_at: automations.target_starts_at,
         target_ends_at: automations.target_ends_at,
         keywords: automations.keywords,
+        keyword_match: automations.keyword_match,
+        active_starts_at: automations.active_starts_at,
+        active_ends_at: automations.active_ends_at,
         ad_id: automations.ad_id,
       })
       .from(automations)

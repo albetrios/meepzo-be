@@ -24,7 +24,9 @@ import type { AutomationWarning } from './automation.types.js';
 import {
   validateCreateAutomation,
   validateDeleteAutomationQuery,
+  validateDuplicateAutomation,
   validateEmptyAutomationAction,
+  validateDraftKeywordTest,
   validateKeywordTestAutomation,
   validateListAutomationsQuery,
   validatePauseAutomation,
@@ -194,6 +196,7 @@ export function createAutomationController({
       return reply.code(204).send();
     },
     ...createAutomationActionHandlers({ service, testService }),
+    ...createAutomationRestoreHandlers({ service }),
   };
 }
 
@@ -259,11 +262,12 @@ function createAutomationActionHandlers({
       request: FastifyRequest<{ Params: { automation_id: string } }>,
       _reply: FastifyReply,
     ) => {
-      validateEmptyAutomationAction(request.body);
+      const { publicReplyTexts } = validateDuplicateAutomation(request.body);
       const sourcePublicId = readAutomationPublicId(request);
       const automation = await service.duplicateAutomation({
         scope: requireOrganizationScope(request),
         automationPublicId: sourcePublicId,
+        publicReplyTexts,
         actingUserPublicId: getActingUserPublicId(requirePrincipal(request)),
       });
       await recordAutomationAudit({
@@ -317,6 +321,44 @@ function createAutomationActionHandlers({
         ...body,
       });
       return successResponse({ data: result, request_id: getRequestIdentifier(request) });
+    },
+    testDraftKeyword: async (request: FastifyRequest, _reply: FastifyReply) => {
+      const body = validateDraftKeywordTest(request.body);
+      const result = await testService.testDraftKeyword({
+        scope: requireOrganizationScope(request),
+        ...body,
+      });
+      return successResponse({ data: result, request_id: getRequestIdentifier(request) });
+    },
+  };
+}
+
+/**
+ * The restore handler (change-automation-lifecycle route 4, AL3): a deleted automation back as a
+ * draft or paused, its audit entry `app.automation.restore`, `meta.warnings` (`ref_code_changed`).
+ */
+function createAutomationRestoreHandlers({ service }: { service: AutomationService }) {
+  return {
+    restoreAutomation: async (
+      request: FastifyRequest<{ Params: { automation_id: string } }>,
+      _reply: FastifyReply,
+    ) => {
+      validateEmptyAutomationAction(request.body);
+      const { automation, warnings } = await service.restoreAutomation({
+        scope: requireOrganizationScope(request),
+        automationPublicId: readAutomationPublicId(request),
+        actingUserPublicId: getActingUserPublicId(requirePrincipal(request)),
+      });
+      await recordAutomationAudit({
+        request,
+        action: 'app.automation.restore',
+        metadata: { automation_public_id: automation.id, status: automation.status },
+      });
+      return successResponse({
+        data: automation,
+        request_id: getRequestIdentifier(request),
+        extraMeta: { warnings: renderWarnings({ request, warnings }) },
+      });
     },
   };
 }

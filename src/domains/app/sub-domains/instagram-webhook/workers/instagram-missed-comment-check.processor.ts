@@ -33,7 +33,10 @@ import {
   listInstagramMediaComments,
   readInstagramCommentTime,
 } from '@/domains/app/sub-domains/channel-connection/channel-connection-meta/meta-graph.client.js';
-import { MetaGraphApiError } from '@/domains/app/sub-domains/channel-connection/channel-connection-meta/meta-graph-error.util.js';
+import {
+  isMetaMediaNotFound,
+  MetaGraphApiError,
+} from '@/domains/app/sub-domains/channel-connection/channel-connection-meta/meta-graph-error.util.js';
 import type { InstagramAccountService } from '@/domains/app/sub-domains/instagram-account/instagram-account.service.js';
 import type { InstagramAccountSettingsService } from '@/domains/app/sub-domains/instagram-account/instagram-account-settings/instagram-account-settings.service.js';
 import {
@@ -64,6 +67,7 @@ import {
   INSTAGRAM_MISSED_COMMENT_OUTAGE_AFTER_MINUTES,
   INSTAGRAM_MISSED_COMMENT_OVERLAP_MINUTES,
   INSTAGRAM_MISSED_COMMENT_POSTS_PER_ROUND,
+  INSTAGRAM_GONE_POST_RECHECK_HOURS,
   INSTAGRAM_MISSED_COMMENT_ROUND_MINUTES,
   INSTAGRAM_MISSED_COMMENT_ROUND_PRIORITY,
   INSTAGRAM_MISSED_COMMENT_ROUND_USAGE_STOP_PERCENT,
@@ -562,7 +566,10 @@ export interface InstagramMissedCommentCheckServices {
   >;
   instagramAccountSettingsService: Pick<InstagramAccountSettingsService, 'findSettings'>;
   automationService: Pick<AutomationService, 'listLiveCommentAutomations'>;
-  instagramMediaService: Pick<InstagramMediaService, 'listWatchedPosts' | 'updateCommentWatch'>;
+  instagramMediaService: Pick<
+    InstagramMediaService,
+    'listWatchedPosts' | 'updateCommentWatch' | 'markMediaUnavailable' | 'clearMediaUnavailable'
+  >;
   instagramWebhookEventService: Pick<InstagramWebhookEventService, 'recordReceivedEvents'> &
     Partial<Pick<InstagramWebhookEventService, 'recordWebhooksSilent'>>;
 }
@@ -977,7 +984,8 @@ interface LookAtPostContext {
 /**
  * One watched post of a look: its watch stopped when nothing watches it any more, else its comments
  * read back, saved and its watch moved on; `paused` when the look must stop (Meta down, or its usage
- * reached the stop).
+ * reached the stop). A post Meta says no longer exists is marked gone and read again in
+ * {@link INSTAGRAM_GONE_POST_RECHECK_HOURS} (feat-instagram-collabs-and-media WK1, WK2).
  */
 async function lookAtPost({
   post,
@@ -1042,6 +1050,10 @@ async function lookAtPost({
   } catch (error) {
     if (!(error instanceof MetaGraphApiError)) throw error;
     result.callCount += 1;
+    if (isMetaMediaNotFound(error)) {
+      await markPostGone({ post, look, runInDatabaseSlot, services });
+      return 'next';
+    }
     logger.warn(
       {
         ...logFields,
@@ -1067,7 +1079,52 @@ async function lookAtPost({
   return read.isStopped ? 'paused' : 'next';
 }
 
-/** A post's read comments saved as webhook events, and its watch moved on, in one unit. */
+/**
+ * A watched post Meta says no longer exists (feat-instagram-collabs-and-media WK1, WK2): its "gone"
+ * time set (first time only — the health evaluation's `post_unavailable` fact) and its next read moved
+ * {@link INSTAGRAM_GONE_POST_RECHECK_HOURS} on, in one unit, so it no longer takes a place in every
+ * round.
+ */
+async function markPostGone({
+  post,
+  look,
+  runInDatabaseSlot,
+  services,
+}: {
+  post: InstagramMediaRow;
+  look: LookAtPostContext;
+  runInDatabaseSlot: <T>(callback: () => Promise<T>) => Promise<T>;
+  services: InstagramMissedCommentCheckServices;
+}): Promise<void> {
+  const { scope, channelAccount, now, logFields } = look;
+  await runInDatabaseSlot(async () => {
+    await services.instagramMediaService.markMediaUnavailable({
+      scope,
+      channelAccount,
+      instagramMediaId: post.instagram_media_id,
+      now,
+    });
+    await services.instagramMediaService.updateCommentWatch({
+      scope,
+      channelAccount,
+      instagramMediaId: post.instagram_media_id,
+      watch: {
+        commentsNextCheckAt: new Date(
+          now.getTime() + INSTAGRAM_GONE_POST_RECHECK_HOURS * MILLISECONDS_PER_HOUR,
+        ),
+      },
+    });
+  });
+  logger.info(
+    { ...logFields, instagramMediaId: post.instagram_media_id },
+    'app.instagram_webhook.missed_comment_post_unavailable',
+  );
+}
+
+/**
+ * A post's read comments saved as webhook events, and its watch moved on, in one unit; a post that
+ * had read as gone is cleared (feat-instagram-collabs-and-media WK1).
+ */
 async function saveReadComments({
   post,
   read,
@@ -1115,6 +1172,14 @@ async function saveReadComments({
         ...lastSeen,
       },
     });
+    if (post.unavailable_at !== null) {
+      await services.instagramMediaService.clearMediaUnavailable({
+        scope,
+        channelAccount,
+        instagramMediaId: post.instagram_media_id,
+        now,
+      });
+    }
     const times = rows
       .map((row) => row.occurred_at)
       .filter((at): at is Date => at instanceof Date)

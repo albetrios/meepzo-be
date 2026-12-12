@@ -44,7 +44,9 @@ import {
   listMetaAssignedInstagramAccounts,
   readMetaBusinessIdentity,
   readMetaGrantedPermissions,
+  listInstagramCollaborativeMedia,
   listInstagramMedia,
+  listInstagramMediaCollaborators,
   listInstagramStories,
   readInstagramAccountDemographics,
   readInstagramAccountProfile,
@@ -66,7 +68,11 @@ import {
   INSTAGRAM_WEBHOOK_SUBSCRIBED_FIELDS,
   unsubscribeInstagramWebhookFields,
 } from '@/domains/app/sub-domains/channel-connection/channel-connection-meta/meta-graph.client.js';
-import { MetaGraphApiError } from '@/domains/app/sub-domains/channel-connection/channel-connection-meta/meta-graph-error.util.js';
+import {
+  isMetaCollaboratorsExpansionRefused,
+  isMetaMediaNotFound,
+  MetaGraphApiError,
+} from '@/domains/app/sub-domains/channel-connection/channel-connection-meta/meta-graph-error.util.js';
 import { getEnv, resetEnvCacheForTests } from '@/shared/config/env.config.js';
 import { ServiceUnavailableError } from '@/shared/errors/index.js';
 import { encryptFieldSecret } from '@/shared/utils/security/field-secret-encryption.util.js';
@@ -75,7 +81,9 @@ const VERSION_PATH = `/${META_GRAPH_VERSION}`;
 const ACCOUNT_TOKEN = 'EAAG-long-lived-plain-token';
 const APP_USER_ID = '9876543210';
 const MEDIA_FIELDS =
-  'id,caption,media_type,media_product_type,media_url,thumbnail_url,permalink,timestamp,comments_count,like_count,children{id,media_type,media_url}';
+  'id,caption,media_type,media_product_type,media_url,thumbnail_url,permalink,timestamp,comments_count,like_count,children{id,media_type,media_url,thumbnail_url}';
+/** The post fields with the collab partners' expansion (feat-instagram-collabs-and-media IM1). */
+const MEDIA_FIELDS_WITH_COLLABORATORS = `${MEDIA_FIELDS},collaborators{id,username,invite_status}`;
 
 let encryptedAccountToken: string;
 
@@ -316,8 +324,13 @@ describe('Graph reads (token in the Authorization header, never the URL)', () =>
         { id: '18000000000000001', media_type: 'IMAGE', timestamp: '2026-11-20T10:00:00+0000' },
       ],
       nextCursor: 'cursor-two',
+      isCollaboratorsExpansionRefused: false,
     });
-    expect(lastPage).toEqual({ items: [{ id: '18000000000000002' }], nextCursor: null });
+    expect(lastPage).toEqual({
+      items: [{ id: '18000000000000002' }],
+      nextCursor: null,
+      isCollaboratorsExpansionRefused: false,
+    });
   });
 
   it('lists live stories with the story fields and no cursor on the first page', async () => {
@@ -370,6 +383,121 @@ describe('Graph reads (token in the Authorization header, never the URL)', () =>
         instagramMediaId: '18000000000000001',
       }),
     ).resolves.toEqual({ id: '18000000000000001', caption: 'hello' });
+  });
+
+  // feat-instagram-collabs-and-media IM1, IM2, IM6, WK3.
+  describe('collab partners and collab posts', () => {
+    it('asks for the partners on a media list when allowed; on a refusal reads the page again without them and says so', async () => {
+      graphWithAccountToken()
+        .get(`${VERSION_PATH}/${APP_USER_ID}/media`)
+        .query(withProof({ fields: MEDIA_FIELDS_WITH_COLLABORATORS, limit: '25' }))
+        .reply(400, graphError(10));
+      graphWithAccountToken()
+        .get(`${VERSION_PATH}/${APP_USER_ID}/media`)
+        .query(withProof({ fields: MEDIA_FIELDS, limit: '25' }))
+        .reply(200, { data: [{ id: '18000000000000001' }] });
+
+      await expect(
+        listInstagramMedia({
+          encryptedAccessToken: encryptedAccountToken,
+          instagramUserId: APP_USER_ID,
+          limit: 25,
+          isCollaboratorsIncluded: true,
+        }),
+      ).resolves.toEqual({
+        items: [{ id: '18000000000000001' }],
+        nextCursor: null,
+        isCollaboratorsExpansionRefused: true,
+      });
+    });
+
+    it('reads one post with its partners, and again without them when Meta refuses the expansion', async () => {
+      graphWithAccountToken()
+        .get(`${VERSION_PATH}/18000000000000001`)
+        .query(withProof({ fields: MEDIA_FIELDS_WITH_COLLABORATORS }))
+        .reply(400, graphError(10));
+      graphWithAccountToken()
+        .get(`${VERSION_PATH}/18000000000000001`)
+        .query(withProof({ fields: MEDIA_FIELDS }))
+        .reply(200, { id: '18000000000000001' });
+
+      await expect(
+        readInstagramMediaItem({
+          encryptedAccessToken: encryptedAccountToken,
+          instagramMediaId: '18000000000000001',
+          isCollaboratorsIncluded: true,
+        }),
+      ).resolves.toEqual({ id: '18000000000000001' });
+    });
+
+    it('never retries a post Meta says does not exist (code 100, subcode 33)', async () => {
+      graphWithAccountToken()
+        .get(`${VERSION_PATH}/18000000000000001`)
+        .query(withProof({ fields: MEDIA_FIELDS_WITH_COLLABORATORS }))
+        .reply(400, graphError(100, 33));
+
+      const failure = await readInstagramMediaItem({
+        encryptedAccessToken: encryptedAccountToken,
+        instagramMediaId: '18000000000000001',
+        isCollaboratorsIncluded: true,
+      }).catch((error: unknown) => error);
+      expect(isMetaMediaNotFound(failure)).toBe(true);
+      expect(isMetaCollaboratorsExpansionRefused(failure)).toBe(false);
+    });
+
+    it("lists one post's partners (the fallback read)", async () => {
+      graphWithAccountToken()
+        .get(`${VERSION_PATH}/18000000000000001/collaborators`)
+        .query(withProof({ fields: 'id,username,invite_status' }))
+        .reply(200, {
+          data: [{ id: '17841400000000777', username: 'maria.makes', invite_status: 'Pending' }],
+        });
+
+      await expect(
+        listInstagramMediaCollaborators({
+          encryptedAccessToken: encryptedAccountToken,
+          instagramMediaId: '18000000000000001',
+        }),
+      ).resolves.toEqual([
+        { id: '17841400000000777', username: 'maria.makes', invite_status: 'Pending' },
+      ]);
+    });
+
+    it('lists the collab posts other creators own with their owner username', async () => {
+      graphWithAccountToken()
+        .get(`${VERSION_PATH}/${APP_USER_ID}/collaborative_media`)
+        .query(
+          withProof({
+            fields:
+              'id,username,caption,media_type,media_product_type,media_url,thumbnail_url,permalink,timestamp,comments_count,like_count',
+            limit: '25',
+          }),
+        )
+        .reply(200, { data: [{ id: '18000000000000009', username: 'maria.makes' }] });
+
+      await expect(
+        listInstagramCollaborativeMedia({
+          encryptedAccessToken: encryptedAccountToken,
+          instagramUserId: APP_USER_ID,
+          limit: 25,
+        }),
+      ).resolves.toEqual({
+        items: [{ id: '18000000000000009', username: 'maria.makes' }],
+        nextCursor: null,
+      });
+    });
+  });
+
+  it('isMetaMediaNotFound needs both code 100 and subcode 33', () => {
+    const errorOf = (code: number, subcode?: number) =>
+      Object.assign(Object.create(MetaGraphApiError.prototype), {
+        instagramErrorCode: code,
+        instagramErrorSubcode: subcode,
+      }) as unknown;
+    expect(isMetaMediaNotFound(errorOf(100, 33))).toBe(true);
+    expect(isMetaMediaNotFound(errorOf(100))).toBe(false);
+    expect(isMetaMediaNotFound(errorOf(10, 33))).toBe(false);
+    expect(isMetaMediaNotFound(new Error('not Meta'))).toBe(false);
   });
 
   it("lists a post's comments newest first, 50 a page, with Meta's cursor (WC-26)", async () => {

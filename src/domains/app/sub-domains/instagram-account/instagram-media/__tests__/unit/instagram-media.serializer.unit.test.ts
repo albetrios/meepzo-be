@@ -45,7 +45,8 @@ describe('Instagram media serializers', () => {
       media_type: 'carousel_album',
       media_product_type: 'feed',
       media_url: 'https://cdn.example.com/cover.jpg',
-      thumbnail_url: null,
+      // No top-level thumbnail: a carousel takes its first child's picture (IM5).
+      thumbnail_url: 'https://cdn.example.com/red.jpg',
       permalink: 'https://www.instagram.com/p/AcmeCarousel/',
       published_at: '2026-11-18T12:00:00.000Z',
       comments_count: 31,
@@ -55,9 +56,16 @@ describe('Instagram media serializers', () => {
           instagram_media_id: '18030000000000005',
           media_type: 'image',
           media_url: 'https://cdn.example.com/red.jpg',
+          thumbnail_url: null,
         },
-        { instagram_media_id: '18030000000000006', media_type: 'video', media_url: null },
+        {
+          instagram_media_id: '18030000000000006',
+          media_type: 'video',
+          media_url: null,
+          thumbnail_url: null,
+        },
       ],
+      collaborators: [],
     });
   });
 

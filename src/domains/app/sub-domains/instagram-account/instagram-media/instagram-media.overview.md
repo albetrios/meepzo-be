@@ -18,11 +18,24 @@ IA17), in two halves:
   The same live reader serves route 181 (`…/tagged-media`, through the mention service). Every live
   read records the connection's Meta usage and waits on its pace
   (`iterations/change-instagram-ux-polish-2026-11-30-omdr/`, ROUTE row R5, MD1–MD4).
+  `iterations/feat-instagram-collabs-and-media-2026-12-11-cvzp/` (routes-final § 1) adds: each post's collab
+  partners (`collaborators`, at most 5 — asked as an expansion only when the connection holds
+  `pages_read_engagement`; a refused expansion reads the page again without it, then one paced, fail-open
+  `/collaborators` read per feed / reel post, at most 25 a page (`INSTAGRAM_MEDIA_COLLABORATORS_FALLBACK_MAX_CALLS`),
+  stopping after the first failed read — that page is then not cached), the `kind` and `media_type` filters on the post picker
+  (up to 3 Meta pages, asking only for the items still missing), a carousel's first-child picture, the
+  read-only `…/collaborative-media` list (other creators' collab posts, `is_automatable: false`,
+  `not_automatable_reason: not_owner`), and a 60 s cache on routes 13, 14 and the collab list
+  (`instagram-media-picker.cache.ts`), read after the access check and keyed with the connection's
+  list-cache generation. Route 181 stays live and uncached.
 - **The stored posts** — `app.instagram_media`: a post, reel or Live an automation ran on, owned by
   one channel account (`channel_account_id`, P47). Written only through `InstagramMediaService`: the
   stored post (`upsertFromInstagram` — event processing and "next post" linking), the missed-comment
   watch (`updateCommentWatch` — `comments_checked_at`, `comments_next_check_at`, empty = not watched,
-  `last_comment_at`; D40) and a Live's end (`recordLiveEnded` — `live_ended_at`); erased per account
+  `last_comment_at`; D40), a Live's end (`recordLiveEnded` — `live_ended_at`), the collab partners
+  (`collaborators`, written by every upsert) and the "post gone" fact (`unavailable_at` — set once by
+  `markMediaUnavailable` on Meta's code 100 / subcode 33, cleared by `clearMediaUnavailable` or any upsert;
+  read by the health evaluation's `post_unavailable`, feat-instagram-collabs-and-media IM8, IM9); erased per account
   by `deleteForAccount` on Meta's data deletion and the team delete. The repository also holds the
   missed-comment sweep's due-date reads (fix-dm-engine-hardening R14, IA1–IA2): `listCommentChecksDue`
   (retention scope, `app.instagram_accounts.next_comment_check_at` passed, accounts of live

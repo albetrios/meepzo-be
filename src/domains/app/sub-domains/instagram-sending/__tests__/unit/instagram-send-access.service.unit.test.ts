@@ -71,6 +71,7 @@ function accessOf(channelAccountPublicId: string): InstagramAccountReadAccess {
     channelConnectionPublicId: account.connection,
     clientBusinessId: account.business,
     encryptedAccessToken: 'ciphertext',
+    isCollaboratorsAccessGranted: false,
   };
 }
 

@@ -99,6 +99,8 @@ function post(index: number, values: Partial<InstagramMediaRow> = {}): Instagram
     comments_next_check_at: new Date(NOW.getTime() - 60_000),
     last_comment_at: null,
     live_ended_at: null,
+    collaborators: [],
+    unavailable_at: null,
     synced_at: NOW,
     created_at: NOW,
     updated_at: NOW,
@@ -136,6 +138,9 @@ interface Harness {
   services: InstagramMissedCommentCheckServices;
   saved: NewInstagramWebhookEvent[][];
   watches: Array<{ instagramMediaId: string; watch: Record<string, unknown> }>;
+  /** The posts marked gone and cleared (feat-instagram-collabs-and-media WK1). */
+  markedGone: string[];
+  cleared: string[];
   listWatchedPosts: ReturnType<typeof vi.fn>;
   readUsagePercent: ReturnType<typeof vi.fn>;
   isSweepShareSpent: ReturnType<typeof vi.fn>;
@@ -156,6 +161,8 @@ function harness({
 }): Harness {
   const saved: NewInstagramWebhookEvent[][] = [];
   const watches: Harness['watches'] = [];
+  const markedGone: string[] = [];
+  const cleared: string[] = [];
   const listWatchedPosts = vi.fn(async ({ limit }: { limit: number }) => posts.slice(0, limit));
   const readUsagePercent = vi.fn(async () => usagePercent);
   const isSweepShareSpent = vi.fn(() => false);
@@ -199,6 +206,12 @@ function harness({
         watches.push({ instagramMediaId, watch });
         return null;
       }),
+      markMediaUnavailable: vi.fn(async ({ instagramMediaId }: { instagramMediaId: string }) => {
+        markedGone.push(instagramMediaId);
+      }),
+      clearMediaUnavailable: vi.fn(async ({ instagramMediaId }: { instagramMediaId: string }) => {
+        cleared.push(instagramMediaId);
+      }),
     },
     instagramWebhookEventService: {
       recordReceivedEvents: vi.fn(async ({ events }: { events: NewInstagramWebhookEvent[] }) => {
@@ -211,6 +224,8 @@ function harness({
     services,
     saved,
     watches,
+    markedGone,
+    cleared,
     listWatchedPosts,
     readUsagePercent,
     isSweepShareSpent,
@@ -465,6 +480,66 @@ describe('the missed-comment look (WC-26)', () => {
     expect(testHarness.saved).toEqual([]);
   });
 
+  // feat-instagram-collabs-and-media WK1, WK2: Meta's "does not exist" (code 100, subcode 33).
+  it('marks a post Meta says no longer exists gone, reads it again in 6 hours, and goes on to the next', async () => {
+    const testHarness = harness({ posts: [post(1), post(2)], isCommentReplyTriggerEnabled: false });
+    graph()
+      .get(`/${META_GRAPH_VERSION}/${post(1).instagram_media_id}/comments`)
+      .query(true)
+      .reply(400, {
+        error: {
+          message: 'Unsupported get request.',
+          type: 'GraphMethodException',
+          code: 100,
+          error_subcode: 33,
+        },
+      });
+    graph()
+      .get(`/${META_GRAPH_VERSION}/${post(2).instagram_media_id}/comments`)
+      .query(true)
+      .reply(200, { data: [] });
+
+    await runLook(testHarness, 'round');
+
+    expect(testHarness.markedGone).toEqual([post(1).instagram_media_id]);
+    expect(testHarness.watches[0]).toEqual({
+      instagramMediaId: post(1).instagram_media_id,
+      watch: { commentsNextCheckAt: new Date(NOW.getTime() + 6 * 60 * 60 * 1000) },
+    });
+    expect(testHarness.watches[1]?.instagramMediaId).toBe(post(2).instagram_media_id);
+    expect(testHarness.cleared).toEqual([]);
+  });
+
+  it('clears a gone post on its next good read and returns it to the 30-minute round', async () => {
+    const gone = post(1, { unavailable_at: new Date(NOW.getTime() - 6 * 60 * 60 * 1000) });
+    const testHarness = harness({ posts: [gone], isCommentReplyTriggerEnabled: false });
+    graph()
+      .get(`/${META_GRAPH_VERSION}/${gone.instagram_media_id}/comments`)
+      .query(true)
+      .reply(200, { data: [] });
+
+    await runLook(testHarness, 'round');
+
+    expect(testHarness.cleared).toEqual([gone.instagram_media_id]);
+    expect(testHarness.markedGone).toEqual([]);
+    expect(testHarness.watches[0]?.watch).toMatchObject({
+      commentsNextCheckAt: new Date(NOW.getTime() + 30 * 60_000),
+    });
+  });
+
+  it('keeps every other refusal as it was: no mark, no back-off', async () => {
+    const testHarness = harness({ posts: [post(1)] });
+    graph()
+      .get(`/${META_GRAPH_VERSION}/${post(1).instagram_media_id}/comments`)
+      .query(true)
+      .reply(400, { error: { message: 'no', type: 'OAuthException', code: 100 } });
+
+    await runLook(testHarness, 'round');
+
+    expect(testHarness.markedGone).toEqual([]);
+    expect(testHarness.watches).toEqual([]);
+  });
+
   it('skips an account whose automation switch is off', async () => {
     const testHarness = harness({ posts: [post(1)] });
     vi.mocked(
@@ -478,6 +553,7 @@ describe('the missed-comment look (WC-26)', () => {
       encryptedAccessToken: encryptFieldSecret(ACCOUNT_TOKEN),
       instagramUserId: '17841400000000001',
       username: 'acme.shop',
+      isCollaboratorsAccessGranted: false,
     });
 
     await runLook(testHarness, 'round');

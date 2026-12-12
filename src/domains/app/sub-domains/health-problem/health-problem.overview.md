@@ -7,7 +7,8 @@ Parent: [App](../../app.overview.md)
 ## Purpose
 
 One record per problem episode and each live automation's health (feat-automation-health routes-final § 2,
-HP1–HP11): `app.health_problems` — an automation's failing or stopped delivery, an Instagram account's broken
+HP1–HP11): `app.health_problems` — an automation's failing or stopped delivery or its gone post (`post_unavailable`,
+feat-instagram-collabs-and-media HL1), an Instagram account's broken
 connection, refused insights, silent webhooks or conversations owned by another app (`conversation_routing`,
 feat-never-silent RG4), a connection's ending or ended token or missing permission — opened,
 refreshed and resolved by the health evaluation from what the checks already record; the automations' five health
@@ -42,6 +43,13 @@ and the `health` of routes 5–6. ROUTE row R2 built it.
   `routing_owned_elsewhere_at` (a 2534037 refusal or a hand-off notice) is within the kept send attempts (8 days) and
   either no attempt was `sent` after it or it is under 24 hours old (`HEALTH_CONVERSATION_ROUTING_HOLD_HOURS` — one
   chat owned elsewhere never flaps the account's problem); its notice is `instagram.conversation_routing`.
+- **Gone post (feat-instagram-collabs-and-media HL1–HL4):** `post_unavailable` is open while a live automation's
+  `specific` post or linked `next` post is stored with `app.instagram_media.unavailable_at` set (the missed-comment
+  look got Meta's "does not exist", code 100 / subcode 33 — unverified until the owner's Meta test); detail
+  `{ instagram_media_id, unavailable_since }`. It degrades, never stops (after `delivery_failing` in order); it
+  resolves when a good read clears the time or the automation is paused, deleted or moved to another post. Not a
+  delivery kind: Meta's outage neither hides nor keeps it. Its notice is `automation.post_unavailable`
+  (`healthPostUnavailable`, `en` + `es`).
 - **Meta's outage (§ 2.10):** while `sending_states.all_stop_reason = instagram_down`, no delivery problem opens or
   resolves.
 - **One alert per episode (HP6):** the dedupe key `health_problem:<hlpr_…>`, then `notified_at`; a kind an existing

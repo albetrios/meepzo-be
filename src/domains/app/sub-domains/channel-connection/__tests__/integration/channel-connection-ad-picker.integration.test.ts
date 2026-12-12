@@ -2,7 +2,7 @@ import { readChannelAccountRows } from '@/domains/app/sub-domains/channel-accoun
 import { Queue } from 'bullmq';
 import type { FastifyInstance } from 'fastify';
 import nock from 'nock';
-import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   getBullMQConnectionOptions,
   getBullMQKeyPrefix,
@@ -46,6 +46,9 @@ import {
   readChannelConnectionRows,
 } from '@/domains/app/sub-domains/channel-connection/__tests__/factories/channel-connection.factory.js';
 import { APP_PERMISSIONS } from '@/domains/app/app.permissions.js';
+import { bumpChannelConnectionListCacheGenerationAfterCommit } from '@/domains/app/sub-domains/channel-connection/channel-connection-list-cache-generation.cache.js';
+import { redisConnection } from '@/infrastructure/cache/redis.client.js';
+import { operatorQuery } from '@/tests/helpers/operator-database.js';
 
 /** The Graph path prefix every mocked call takes. */
 const GRAPH_PATH = `/${META_GRAPH_VERSION}`;
@@ -134,6 +137,7 @@ describe('Channel connection ad picker (routes 41, 15)', () => {
   });
 
   afterEach(async () => {
+    vi.restoreAllMocks();
     nock.cleanAll();
     await metaGraphCircuit.reset();
     await noticeQueue.obliterate({ force: true });
@@ -401,5 +405,184 @@ describe('Channel connection ad picker (routes 41, 15)', () => {
     const read = await get(channelAdAccountsPath(channelConnectionPublicId), personal.token);
     expect(read.statusCode).toBe(404);
     expect(bodyOf(read).error?.reason).toBe('team_organization_required');
+  });
+
+  /**
+   * The ad list's read cache (feat-instagram-collabs-and-media CC3–CC5, be-read-cache-guard's five
+   * tests): a page of `GET …/ads` is kept 60 s per organization, connection, generation and query;
+   * the connection's generation bump drops it; the access check runs before it; Redis down reads
+   * Meta live.
+   */
+  describe('the ad list cache (CC3, CC4, CC5)', () => {
+    const ADS_PAGE = {
+      data: [
+        {
+          id: '120200000000000009',
+          name: 'Cached sale',
+          effective_status: 'ACTIVE',
+          created_time: '2026-12-01T10:00:00+0000',
+          creative: {},
+        },
+      ],
+      paging: { cursors: { after: 'cursor-cached' } },
+    };
+
+    /** Meta's ad-account list and one ad page, each answered once. */
+    function mockAdPage(page: typeof ADS_PAGE = ADS_PAGE): nock.Scope {
+      mockAdAccounts();
+      return nock(META_GRAPH_BASE_URL)
+        .get(`${GRAPH_PATH}/act_${AD_ACCOUNT_ID}/ads`)
+        .query(true)
+        .reply(200, page);
+    }
+
+    function adsPath(channelConnectionPublicId: string): string {
+      return channelAdsPath({
+        channelConnectionPublicId,
+        query: { ad_account_id: AD_ACCOUNT_ID, limit: '5' },
+      });
+    }
+
+    it('serves a repeated read from the cache, even after Meta changed (test 1)', async () => {
+      const { channelConnectionPublicId } = await connectTwoAccounts();
+      mockAdPage();
+      const first = await get(adsPath(channelConnectionPublicId));
+      expect(first.statusCode, first.body).toBe(200);
+
+      // Meta now answers another ad; the cached page still stands, with no Meta call.
+      const changed = mockAdPage({
+        ...ADS_PAGE,
+        data: [{ ...ADS_PAGE.data[0]!, name: 'Changed' }],
+      });
+      const second = await get(adsPath(channelConnectionPublicId));
+
+      expect(second.statusCode, second.body).toBe(200);
+      // request_id differs per request; the cached payload must not.
+      expect(bodyOf(second).data).toEqual(bodyOf(first).data);
+      const { request_id: _secondRequestId, ...secondMeta } = bodyOf(second).meta as Record<
+        string,
+        unknown
+      >;
+      const { request_id: _firstRequestId, ...firstMeta } = bodyOf(first).meta as Record<
+        string,
+        unknown
+      >;
+      expect(secondMeta).toEqual(firstMeta);
+      expect(bodyOf(second).data[0]?.name).toBe('Cached sale');
+      expect(changed.isDone()).toBe(false);
+    });
+
+    it("drops the cached page when the connection's generation is bumped (test 2)", async () => {
+      // Every write path (login, pick, break, disconnect) bumps — channel-connection.service.unit.test.ts.
+      const { channelConnectionPublicId } = await connectTwoAccounts();
+      mockAdPage();
+      expect((await get(adsPath(channelConnectionPublicId))).statusCode).toBe(200);
+
+      await bumpChannelConnectionListCacheGenerationAfterCommit({
+        organizationPublicId: team.organization.public_id,
+        channelConnectionPublicId,
+      });
+      const fresh = mockAdPage({ ...ADS_PAGE, data: [{ ...ADS_PAGE.data[0]!, name: 'Fresh' }] });
+      const response = await get(adsPath(channelConnectionPublicId));
+
+      expect(response.statusCode, response.body).toBe(200);
+      expect(fresh.isDone()).toBe(true);
+      expect(bodyOf(response).data[0]?.name).toBe('Fresh');
+    });
+
+    it("never serves one organization's cached page to another (test 3)", async () => {
+      const { channelConnectionPublicId } = await connectTwoAccounts();
+      mockAdPage();
+      expect((await get(adsPath(channelConnectionPublicId))).statusCode).toBe(200);
+
+      const otherTeam = await createInstagramTeam();
+      const otherPlan = await createTestPlan({
+        features: CREATOR_PLAN_FEATURES,
+        priceMonthly: '29.00',
+        priceYearly: '276.00',
+      });
+      await createTestSubscription({
+        organizationId: otherTeam.organization.id,
+        planId: otherPlan.id,
+        status: 'ACTIVE',
+      });
+      const other = await connectInstagramAccountsThroughRoutes({
+        app,
+        token: otherTeam.ownerToken,
+        accounts: [nextAccount()],
+        grantedPermissions: [...META_REQUIRED_PERMISSIONS, META_ADS_PERMISSION],
+      });
+      const otherRead = mockAdPage({
+        ...ADS_PAGE,
+        data: [{ ...ADS_PAGE.data[0]!, name: 'Other shop' }],
+      });
+      const response = await get(adsPath(other.channelConnectionPublicId), otherTeam.ownerToken);
+
+      expect(response.statusCode, response.body).toBe(200);
+      expect(otherRead.isDone()).toBe(true);
+      expect(bodyOf(response).data[0]?.name).toBe('Other shop');
+    });
+
+    it('refuses a connection gone to error while its page is still cached (test 4)', async () => {
+      const { channelConnectionPublicId } = await connectTwoAccounts();
+      mockAdPage();
+      expect((await get(adsPath(channelConnectionPublicId))).statusCode).toBe(200);
+
+      // Straight in Postgres: no bump, so the page is still warm.
+      await operatorQuery`
+        UPDATE app.channel_connections SET status = 'error'
+        WHERE public_id = ${channelConnectionPublicId}`;
+      const response = await get(adsPath(channelConnectionPublicId));
+
+      expect(response.statusCode).toBe(404);
+      expect(bodyOf(response).error?.reason).toBe('instagram_reconnect_required');
+    });
+
+    it('reads Meta live each time while Redis is down for the cache (test 5)', async () => {
+      const { channelConnectionPublicId } = await connectTwoAccounts();
+      const isCacheKey = (key: unknown) =>
+        String(key).startsWith('app:connection_ads') ||
+        String(key).startsWith('app:list_cache_generation');
+      const originalGet = redisConnection.get.bind(redisConnection);
+      const originalSet = redisConnection.set.bind(redisConnection);
+      vi.spyOn(redisConnection, 'get').mockImplementation(((key: string) =>
+        isCacheKey(key)
+          ? Promise.reject(new Error('ECONNREFUSED'))
+          : originalGet(key)) as typeof redisConnection.get);
+      vi.spyOn(redisConnection, 'set').mockImplementation(((key: string, ...rest: unknown[]) =>
+        isCacheKey(key)
+          ? Promise.reject(new Error('ECONNREFUSED'))
+          : (originalSet as (...args: unknown[]) => Promise<unknown>)(
+              key,
+              ...rest,
+            )) as typeof redisConnection.set);
+
+      for (const attempt of [1, 2]) {
+        const read = mockAdPage();
+        const response = await get(adsPath(channelConnectionPublicId));
+        expect(response.statusCode, `${attempt}: ${response.body}`).toBe(200);
+        expect(read.isDone()).toBe(true);
+      }
+    });
+
+    it("never caches Meta's error, and reads the ad-account list live every time (CC3, C-D15)", async () => {
+      const { channelConnectionPublicId } = await connectTwoAccounts();
+      mockAdAccounts();
+      nock(META_GRAPH_BASE_URL)
+        .get(`${GRAPH_PATH}/act_${AD_ACCOUNT_ID}/ads`)
+        .query(true)
+        .reply(500, { error: { message: 'An unexpected error has occurred.', code: 2 } });
+      const failed = await get(adsPath(channelConnectionPublicId));
+      expect(failed.statusCode, failed.body).toBe(503);
+
+      const read = mockAdPage();
+      const second = await get(adsPath(channelConnectionPublicId));
+
+      expect(second.statusCode, second.body).toBe(200);
+      expect(bodyOf(second).data[0]?.name).toBe('Cached sale');
+      expect(read.isDone()).toBe(true);
+      // Both ad-account list answers were used: that list is never cached.
+      expect(nock.pendingMocks()).toEqual([]);
+    });
   });
 });

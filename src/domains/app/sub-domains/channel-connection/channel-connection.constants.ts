@@ -53,6 +53,18 @@ export const META_PERMISSION_NAMES_MAX = 20;
 export const META_ADS_PERMISSION = 'ads_read';
 
 /**
+ * The optional permission that lets Meta answer a post's collaborators
+ * (feat-instagram-collabs-and-media CC1, IM3, C-D7, C-D18) — `has_collaborators_access` reads it.
+ *
+ * @remarks
+ * Never in {@link META_REQUIRED_PERMISSIONS}: a login without it still succeeds and the health
+ * check never reports it missing. The login asks for permissions through Meta's login
+ * configuration (`config_id`), so the owner adds it there; a connection gains it at its next login
+ * or reconnect. Without it the pickers answer `collaborators: []`.
+ */
+export const META_PAGES_ENGAGEMENT_PERMISSION = 'pages_read_engagement';
+
+/**
  * The optional permission of Meta's numbers (feat-instagram-insights IN1, N-D2): the connect works
  * without it; the capability read (route 153) refuses `insights` with `permission_not_granted` and the
  * fix `reconnect`, and the daily snapshot makes no call for an account without it.

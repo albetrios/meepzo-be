@@ -70,6 +70,8 @@
     "healthDeliveryFailingMessage": "{{count}} messages of one automation failed in the last 24 hours. Open the health page to see why.",
     "healthDeliveryStoppedTitle": "Automation stopped delivering",
     "healthDeliveryStoppedMessage": "An automation started in the last 24 hours but sent no message. Open the health page to see why.",
+    "healthPostUnavailableTitle": "An automation's post was deleted",
+    "healthPostUnavailableMessage": "The Instagram post one of your automations answers is no longer available. Pick another post or pause the automation.",
     "healthTokenExpiringTitle": "Instagram connection expires soon",
     "healthTokenExpiringMessage": "An Instagram connection expires within a week. Reconnect it to keep your automations running.",
     "healthPermissionMissingTitle": "Instagram permission missing",

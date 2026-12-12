@@ -97,6 +97,7 @@ describe('NotificationDispatch — the check before send (UN11, AC-14.7)', () =>
         'instagram.insights_refused',
         'instagram.webhooks_silent',
         'instagram.conversation_routing',
+        'automation.post_unavailable',
         'broadcast.stopped',
       ],
     });

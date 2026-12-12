@@ -120,6 +120,8 @@ export const UPLOAD_PURPOSE_CONFIG: Record<UploadPurpose, UploadPurposeConfig> =
   },
   [UPLOAD_PURPOSES.MESSAGE_MEDIA]: {
     // Instagram's attachment types: no webp, no SVG, every type checkable by its leading bytes.
+    // `video/mp4` is a voice note (Meta's Send API lists mp4 audio; sent as `audio`); MP3
+    // (`audio/mpeg`) stays refused — Meta does not list it (feat-instagram-collabs-and-media UP1, UP2).
     allowedTypes: [
       'image/png',
       'image/jpeg',
@@ -127,6 +129,7 @@ export const UPLOAD_PURPOSE_CONFIG: Record<UploadPurpose, UploadPurposeConfig> =
       'audio/mp4',
       'audio/x-m4a',
       'audio/wav',
+      'video/mp4',
       'application/pdf',
     ],
     maxSize: Math.max(MESSAGE_IMAGE_MAX_BYTES, MESSAGE_AUDIO_MAX_BYTES, MESSAGE_FILE_MAX_BYTES),
@@ -137,6 +140,7 @@ export const UPLOAD_PURPOSE_CONFIG: Record<UploadPurpose, UploadPurposeConfig> =
       'audio/mp4': MESSAGE_AUDIO_MAX_BYTES,
       'audio/x-m4a': MESSAGE_AUDIO_MAX_BYTES,
       'audio/wav': MESSAGE_AUDIO_MAX_BYTES,
+      'video/mp4': MESSAGE_AUDIO_MAX_BYTES,
       'application/pdf': MESSAGE_FILE_MAX_BYTES,
     },
     magicByteVerifiedTypesOnly: true,

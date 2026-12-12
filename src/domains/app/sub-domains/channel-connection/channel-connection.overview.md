@@ -46,6 +46,13 @@ Sentry issue (fix-token-check-own-failure).
 | 16 | POST | `/social/channel-connections/{provider}/deauthorize` | PUBLIC (Meta's `signed_request`) | — |
 | 17 | POST | `/social/channel-connections/{provider}/data-deletion` | PUBLIC (Meta's `signed_request`) | — |
 
+feat-instagram-collabs-and-media (routes-final § 2): routes 4 and 42 answer `has_collaborators_access` (the stored
+`scopes` hold the optional `pages_read_engagement`, `META_PAGES_ENGAGEMENT_PERMISSION` — never required, never
+reported missing); route 15 caches its whole answer for 60 s after `readAdAccess` (`channel-connection-ads.cache.ts`);
+`channel-connection-list-cache-generation.cache.ts` holds one generation per connection, bumped after commit in
+`finishLogin`, `pickAccounts`, `markConnectionBroken` and `disconnectConnection`, and baked into every cached
+picker and ad page of the connection.
+
 `{provider}` and `{channel_connection_id}` share the segment after `channel-connections/`; the next segment tells them
 apart (MCC10). Team organizations only: a write on a personal one is `422`, a read `404 team_organization_required`.
 

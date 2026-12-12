@@ -4,11 +4,28 @@ import type { ChannelAccountKey } from '@/domains/app/sub-domains/channel-accoun
 import type { ChannelConnectionKey } from '@/domains/app/sub-domains/channel-connection/channel-connection.repository.js';
 import type { ChannelConnectionUsageService } from '@/domains/app/sub-domains/channel-connection/channel-connection-usage.service.js';
 import type {
+  INSTAGRAM_COLLABORATIVE_MEDIA_NOT_AUTOMATABLE_REASON,
+  InstagramCollaboratorInviteStatus,
   InstagramMediaKind,
   InstagramMediaProductType,
   InstagramMediaType,
   InstagramSingleMediaType,
 } from './instagram-media.constants.js';
+
+/**
+ * One collaborator of a post (feat-instagram-collabs-and-media IM1, IM9) — the wire item of the
+ * post picker's `collaborators[]` and the stored element of `app.instagram_media.collaborators`.
+ *
+ * @remarks
+ * JSON-safe snake_case keys, so the same shape is stored, cached and answered. `invite_status` is
+ * Meta's `Accepted` / `Pending` lowered (C-D19); a collaborator with any other status is dropped.
+ */
+export interface InstagramMediaCollaborator {
+  /** The collaborator's Instagram user id — digits. */
+  instagram_user_id: string;
+  username: string;
+  invite_status: InstagramCollaboratorInviteStatus;
+}
 
 /** One item of a carousel (routes-final § 1.C.6). */
 export interface InstagramMediaChildOutput {
@@ -16,6 +33,8 @@ export interface InstagramMediaChildOutput {
   /** `image` or `video`; `null` when Instagram sends a type this API does not know. */
   media_type: InstagramSingleMediaType | null;
   media_url: string | null;
+  /** A video child's cover picture (IM5); `null` for an image child or when Meta sends none. */
+  thumbnail_url: string | null;
 }
 
 /**
@@ -45,6 +64,38 @@ export interface InstagramMediaItemOutput {
   like_count: number | null;
   /** A carousel's items; `null` for a single image or video. */
   children: InstagramMediaChildOutput[] | null;
+  /**
+   * The post's collaborators, at most 5 (feat-instagram-collabs-and-media IM1); `[]` when it has
+   * none, the connection lacks `pages_read_engagement`, or Meta refused the read (K3).
+   */
+  collaborators: InstagramMediaCollaborator[];
+}
+
+/**
+ * The collaborative media item (feat-instagram-collabs-and-media route 3, IM6) — a collab post
+ * another creator owns that the account was invited to, read live from Meta, never stored.
+ *
+ * @remarks
+ * The post item's fields Meta gives, plus `owner_username` and the fixed `is_automatable: false` /
+ * `not_automatable_reason: 'not_owner'` — only a post's owner can reply to, hide or delete its
+ * comments, so it can never be an automation's target. The screen's copy is the frontend's (K5).
+ */
+export interface InstagramCollaborativeMediaItemOutput {
+  instagram_media_id: string;
+  /** The post's owner's username; `null` when Meta sends none. */
+  owner_username: string | null;
+  kind: InstagramMediaKind;
+  caption: string | null;
+  media_type: InstagramMediaType | null;
+  media_product_type: InstagramMediaProductType | null;
+  media_url: string | null;
+  thumbnail_url: string | null;
+  permalink: string | null;
+  published_at: string | null;
+  comments_count: number | null;
+  like_count: number | null;
+  is_automatable: false;
+  not_automatable_reason: typeof INSTAGRAM_COLLABORATIVE_MEDIA_NOT_AUTOMATABLE_REASON;
 }
 
 /**
@@ -84,6 +135,17 @@ export interface InstagramMediaListInput {
   after: string | undefined;
   /** The request id, sent to Instagram as `X-Request-Id`. */
   requestId: string;
+}
+
+/**
+ * Input of `InstagramMediaService.listMedia` — a page and the post picker's optional filters
+ * (feat-instagram-collabs-and-media IM4); both may combine.
+ */
+export interface InstagramMediaPostListInput extends InstagramMediaListInput {
+  /** Only this kind (`post` · `reel` · `ad_post`); `undefined` — every kind. */
+  kind: InstagramMediaKind | undefined;
+  /** Only this media type (`image` · `video` · `carousel_album`); `undefined` — every type. */
+  mediaType: InstagramMediaType | undefined;
 }
 
 /** Input of `InstagramMediaService.upsertFromInstagram` (IA17). */

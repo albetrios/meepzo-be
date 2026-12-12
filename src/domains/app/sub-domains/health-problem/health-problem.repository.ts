@@ -98,6 +98,14 @@ export interface HealthAutomationFacts {
   runCount: number;
   newestSentAt: Date | null;
   newestFailedAt: Date | null;
+  /**
+   * The post the automation's matching depends on — a `specific` target or a linked `next` post —
+   * when it is stored and Meta said it no longer exists; `null` otherwise
+   * (feat-instagram-collabs-and-media HL2).
+   */
+  targetInstagramMediaId: string | null;
+  /** When that post first read as gone (`app.instagram_media.unavailable_at`, HL2). */
+  targetUnavailableAt: Date | null;
 }
 
 /** The subject keys of one episode — the open-once key with its kind. */
@@ -250,7 +258,9 @@ export class HealthProblemRepository {
              coalesce(m.failed_count, 0)::int AS failed_count,
              coalesce(m.sent_count, 0)::int AS sent_count,
              m.newest_sent_at, m.newest_failed_at,
-             coalesce(r.run_count, 0)::int AS run_count
+             coalesce(r.run_count, 0)::int AS run_count,
+             g.instagram_media_id AS target_instagram_media_id,
+             g.unavailable_at AS target_unavailable_at
       FROM app.automations a
       LEFT JOIN LATERAL (
         SELECT count(*) FILTER (WHERE x.status IN ('sent', 'unknown', 'skipped', 'failed', 'expired')
@@ -272,6 +282,15 @@ export class HealthProblemRepository {
           AND y.started_at >= ${since}::timestamptz
           AND y.started_at < ${runsBefore.toISOString()}::timestamptz
       ) r ON true
+      -- feat-instagram-collabs-and-media HL2: the targeted post's "gone" time — only for the scopes whose
+      -- matching depends on that one post (a specific post, a linked next post); the partial index
+      -- idx_instagram_media_unavailable holds only gone posts.
+      LEFT JOIN app.instagram_media g
+        ON g.organization_id = a.organization_id
+       AND g.channel_account_id = a.channel_account_id
+       AND g.instagram_media_id = a.target_instagram_media_id
+       AND g.unavailable_at IS NOT NULL
+       AND (a.target_scope = 'specific' OR (a.target_scope = 'next' AND a.next_post_status = 'linked'))
       WHERE a.organization_id = ${organizationId}
         AND a.status = 'live'
         AND a.deleted_at IS NULL
@@ -293,6 +312,8 @@ export class HealthProblemRepository {
       newest_sent_at: TimestampValue;
       newest_failed_at: TimestampValue;
       run_count: number;
+      target_instagram_media_id: string | null;
+      target_unavailable_at: TimestampValue;
     }>(result).map((row) => ({
       id: Number(row.id),
       name: row.name,
@@ -309,6 +330,8 @@ export class HealthProblemRepository {
       runCount: Number(row.run_count),
       newestSentAt: dateOrNull(row.newest_sent_at),
       newestFailedAt: dateOrNull(row.newest_failed_at),
+      targetInstagramMediaId: row.target_instagram_media_id,
+      targetUnavailableAt: dateOrNull(row.target_unavailable_at),
     }));
   }
 

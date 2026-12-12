@@ -101,6 +101,7 @@ describe('Instagram webhook hygiene (database, the real run engine — fix-dm-en
       connectionStatus: 'connected',
       isAutomationEnabled: true,
       encryptedAccessToken: 'v1:fake-ciphertext',
+      isCollaboratorsAccessGranted: false,
       instagramUserId: '17841400000000001',
       username: 'acme.shop',
     };

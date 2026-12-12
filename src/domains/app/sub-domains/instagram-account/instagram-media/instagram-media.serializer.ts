@@ -1,5 +1,7 @@
 import {
+  type InstagramCollaborativeMediaGraphItem,
   type InstagramMediaChildGraphItem,
+  type InstagramMediaCollaboratorGraphItem,
   type InstagramMediaGraphItem,
   type InstagramStoryGraphItem,
   readAnswerCount,
@@ -7,6 +9,9 @@ import {
   readAnswerText,
 } from '@/domains/app/sub-domains/channel-connection/channel-connection-meta/meta-graph.client.js';
 import {
+  INSTAGRAM_COLLABORATIVE_MEDIA_NOT_AUTOMATABLE_REASON,
+  INSTAGRAM_COLLABORATOR_INVITE_STATUSES,
+  INSTAGRAM_MEDIA_COLLABORATORS_MAX_COUNT,
   INSTAGRAM_MEDIA_PRODUCT_TYPES,
   INSTAGRAM_MEDIA_TYPES,
   INSTAGRAM_STORY_LIFETIME_MS,
@@ -16,7 +21,9 @@ import {
   type InstagramSingleMediaType,
 } from './instagram-media.constants.js';
 import type {
+  InstagramCollaborativeMediaItemOutput,
   InstagramMediaChildOutput,
+  InstagramMediaCollaborator,
   InstagramMediaItemOutput,
   InstagramStoryOutput,
 } from './instagram-media.types.js';
@@ -92,6 +99,7 @@ function serializeInstagramMediaChildren(
         instagram_media_id: instagramMediaId,
         media_type: readInstagramSingleMediaType(child.media_type),
         media_url: readAnswerText(child.media_url),
+        thumbnail_url: readAnswerText(child.thumbnail_url),
       },
     ];
   });
@@ -99,19 +107,97 @@ function serializeInstagramMediaChildren(
 }
 
 /**
+ * A carousel's picture when Meta sends no top-level `thumbnail_url` (feat-instagram-collabs-and-media
+ * IM5): its first child's `thumbnail_url` (a video child's cover), else that child's `media_url` (an
+ * image child); `null` when the carousel has no child.
+ */
+function readCarouselPicture(children: readonly InstagramMediaChildOutput[] | null): string | null {
+  const firstChild = children?.[0];
+  if (firstChild === undefined) return null;
+  return firstChild.thumbnail_url ?? firstChild.media_url;
+}
+
+/**
+ * A post's collaborators as Meta lists them (`collaborators.data`, or the fallback's list — IM1,
+ * IM2), shaped as {@link InstagramMediaCollaborator}: `invite_status` lowered (C-D19), at most
+ * {@link INSTAGRAM_MEDIA_COLLABORATORS_MAX_COUNT}.
+ *
+ * @remarks
+ * - **Algorithm:** keeps each entry with an id, a username and an `Accepted` / `Pending` status, in
+ *   Meta's order, then cuts the list to the maximum (Meta's own limit — the stored column's check).
+ * - **Failure modes:** none — anything that is not a list reads as `[]`; a malformed entry is
+ *   dropped, never failing the picker or the post's save (K3).
+ * - **Side effects:** none.
+ * - **Notes:** the same list the picker answers and `app.instagram_media.collaborators` stores (IM9).
+ */
+export function readInstagramMediaCollaborators(
+  collaborators: unknown,
+): InstagramMediaCollaborator[] {
+  if (!Array.isArray(collaborators)) return [];
+  const read = collaborators.flatMap((entry: InstagramMediaCollaboratorGraphItem | null) => {
+    const instagramUserId = readAnswerId(entry?.id);
+    const username = readAnswerText(entry?.username);
+    const inviteStatus = readLoweredValue({
+      value: entry?.invite_status,
+      allowed: INSTAGRAM_COLLABORATOR_INVITE_STATUSES,
+    });
+    if (instagramUserId === null || username === null || inviteStatus === null) return [];
+    return [{ instagram_user_id: instagramUserId, username, invite_status: inviteStatus }];
+  });
+  return read.slice(0, INSTAGRAM_MEDIA_COLLABORATORS_MAX_COUNT);
+}
+
+/**
  * Shapes one post or reel of Meta's `/{instagram_user_id}/media` answer as the Instagram media item
  * (routes-final § 2.C.6, IA15): types lowered, `kind` from the product type, `timestamp` →
- * `published_at` (ISO 8601), `children.data` → `children` (IA16). A missing `media_url` falls back to
- * `thumbnail_url`, then `permalink` (plan:L811); any other field Meta leaves out is `null`.
+ * `published_at` (ISO 8601), `children.data` → `children` (IA16). A carousel without a top-level
+ * `thumbnail_url` takes its first child's picture (feat-instagram-collabs-and-media IM5). A missing
+ * `media_url` falls back to `thumbnail_url`, then `permalink` (plan:L811); `collaborators` is Meta's
+ * expansion read by {@link readInstagramMediaCollaborators} (IM1) — `[]` when the read did not ask
+ * for it; any other field Meta leaves out is `null`.
  */
 export function serializeInstagramMediaItem(
   item: InstagramMediaGraphItem,
 ): InstagramMediaItemOutput {
   const mediaProductType = readInstagramMediaProductType(item.media_product_type);
+  const mediaType = readInstagramMediaType(item.media_type);
+  const children = serializeInstagramMediaChildren(item.children);
+  const thumbnailUrl =
+    readAnswerText(item.thumbnail_url) ??
+    (mediaType === 'carousel_album' ? readCarouselPicture(children) : null);
+  const permalink = readAnswerText(item.permalink);
+  return {
+    instagram_media_id: readAnswerId(item.id) ?? String(item.id),
+    kind: readInstagramMediaKind(mediaProductType),
+    caption: readAnswerText(item.caption),
+    media_type: mediaType,
+    media_product_type: mediaProductType,
+    media_url: readAnswerText(item.media_url) ?? thumbnailUrl ?? permalink,
+    thumbnail_url: thumbnailUrl,
+    permalink,
+    published_at: readInstagramTimestamp(item.timestamp)?.toISOString() ?? null,
+    comments_count: readAnswerCount(item.comments_count),
+    like_count: readAnswerCount(item.like_count),
+    children,
+    collaborators: readInstagramMediaCollaborators(item.collaborators?.data),
+  };
+}
+
+/**
+ * Shapes one collaborative post another creator owns (Meta's `/{instagram_user_id}/collaborative_media`)
+ * as the collaborative media item (feat-instagram-collabs-and-media route 3, IM6): the post item's
+ * fields Meta gives, `owner_username` from its `username`, and always `is_automatable: false` with
+ * `not_automatable_reason: 'not_owner'` — only the post's owner can automate its comments.
+ */
+export function serializeInstagramCollaborativeMediaItem(
+  item: InstagramCollaborativeMediaGraphItem,
+): InstagramCollaborativeMediaItemOutput {
+  const mediaProductType = readInstagramMediaProductType(item.media_product_type);
   const thumbnailUrl = readAnswerText(item.thumbnail_url);
   const permalink = readAnswerText(item.permalink);
   return {
     instagram_media_id: readAnswerId(item.id) ?? String(item.id),
+    owner_username: readAnswerText(item.username),
     kind: readInstagramMediaKind(mediaProductType),
     caption: readAnswerText(item.caption),
     media_type: readInstagramMediaType(item.media_type),
@@ -122,7 +208,8 @@ export function serializeInstagramMediaItem(
     published_at: readInstagramTimestamp(item.timestamp)?.toISOString() ?? null,
     comments_count: readAnswerCount(item.comments_count),
     like_count: readAnswerCount(item.like_count),
-    children: serializeInstagramMediaChildren(item.children),
+    is_automatable: false,
+    not_automatable_reason: INSTAGRAM_COLLABORATIVE_MEDIA_NOT_AUTOMATABLE_REASON,
   };
 }
 

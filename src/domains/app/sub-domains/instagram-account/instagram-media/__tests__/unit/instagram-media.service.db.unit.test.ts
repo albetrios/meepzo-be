@@ -279,4 +279,88 @@ describe('InstagramMediaService stored posts (database)', () => {
       }),
     ).resolves.toBeNull();
   });
+
+  it('stores the read partners, lowered, and [] for a read without them (feat-instagram-collabs-and-media IM9)', async () => {
+    const withPartners = await service.upsertFromInstagram({
+      scope,
+      channelAccount,
+      mediaItem: {
+        ...CAROUSEL_POST,
+        collaborators: {
+          data: [
+            { id: '17841400000000077', username: 'studio.partner', invite_status: 'Accepted' },
+          ],
+        },
+      },
+    });
+    expect(withPartners?.collaborators).toEqual([
+      {
+        instagram_user_id: '17841400000000077',
+        username: 'studio.partner',
+        invite_status: 'accepted',
+      },
+    ]);
+
+    const withoutPartners = await service.upsertFromInstagram({
+      scope,
+      channelAccount,
+      mediaItem: CAROUSEL_POST,
+    });
+    expect(withoutPartners?.collaborators).toEqual([]);
+  });
+
+  it('marks a stored post gone once, keeps the first time, and a good read clears it (IM8)', async () => {
+    await service.upsertFromInstagram({ scope, channelAccount, mediaItem: CAROUSEL_POST });
+    const target = { scope, channelAccount, instagramMediaId: CAROUSEL_POST.id };
+    const firstTime = new Date('2026-12-11T06:00:00.000Z');
+
+    const marked = await service.markMediaUnavailable({ ...target, now: firstTime });
+    expect(marked?.unavailable_at?.toISOString()).toBe(firstTime.toISOString());
+
+    const markedAgain = await service.markMediaUnavailable({
+      ...target,
+      now: new Date('2026-12-11T12:00:00.000Z'),
+    });
+    expect(markedAgain?.unavailable_at?.toISOString()).toBe(firstTime.toISOString());
+
+    const cleared = await service.clearMediaUnavailable({ ...target, now: new Date() });
+    expect(cleared?.unavailable_at).toBeNull();
+    // Nothing left to clear: no write.
+    await expect(service.clearMediaUnavailable({ ...target, now: new Date() })).resolves.toBeNull();
+
+    await service.markMediaUnavailable({ ...target, now: firstTime });
+    const refreshed = await service.upsertFromInstagram({
+      scope,
+      channelAccount,
+      mediaItem: CAROUSEL_POST,
+    });
+    expect(refreshed?.unavailable_at).toBeNull();
+  });
+
+  it("never marks another organization's post, and answers null for a post not stored (IM8)", async () => {
+    await service.upsertFromInstagram({ scope, channelAccount, mediaItem: CAROUSEL_POST });
+
+    await expect(
+      service.markMediaUnavailable({
+        scope: otherScope,
+        channelAccount: {
+          organizationId: otherOrganizationId,
+          channelAccountId: channelAccount.channelAccountId,
+        },
+        instagramMediaId: CAROUSEL_POST.id,
+        now: new Date(),
+      }),
+    ).resolves.toBeNull();
+    await expect(
+      service.markMediaUnavailable({
+        scope,
+        channelAccount,
+        instagramMediaId: '18030000000009999',
+        now: new Date(),
+      }),
+    ).resolves.toBeNull();
+    const [row] = await operatorQuery<Array<{ unavailable_at: Date | null }>>`
+      SELECT unavailable_at FROM app.instagram_media WHERE instagram_media_id = ${CAROUSEL_POST.id}`;
+    expect(row?.unavailable_at).toBeNull();
+  });
 });

@@ -4,6 +4,7 @@ import dotenv from 'dotenv';
 import { describe, expect, it } from 'vitest';
 import { envSchemaDefaults, envSchemaKeys } from '@/shared/config/env-schema.js';
 import * as sendingConstants from '@/domains/app/sub-domains/instagram-sending/instagram-sending.constants.js';
+import { UPLOAD_PURPOSE_CONFIG, UPLOAD_PURPOSES } from '@/domains/upload/upload.constants.js';
 
 /**
  * The engine's numbers live in the one sending constants file and the one environment-varying
@@ -42,5 +43,20 @@ describe('the sending settings file and the sending switch (AC-17.25)', () => {
       ),
     ];
     for (const name of engineNames) expect(envSchemaKeys).not.toContain(name);
+  });
+});
+
+/**
+ * Every message file the `message-media` upload purpose accepts can be sent: each type has Meta's
+ * attachment type (feat-instagram-collabs-and-media UP1 — an MP4 voice note goes as `audio`).
+ */
+describe('the attachment type of each message file type', () => {
+  it('maps every message-media upload type, and an MP4 voice note to audio', () => {
+    const attachmentTypeOf = sendingConstants.INSTAGRAM_ATTACHMENT_TYPE_OF_CONTENT_TYPE;
+    for (const contentType of UPLOAD_PURPOSE_CONFIG[UPLOAD_PURPOSES.MESSAGE_MEDIA].allowedTypes) {
+      expect(attachmentTypeOf[contentType], contentType).toBeDefined();
+    }
+    expect(attachmentTypeOf['video/mp4']).toBe('audio');
+    expect(attachmentTypeOf['audio/mpeg']).toBeUndefined();
   });
 });

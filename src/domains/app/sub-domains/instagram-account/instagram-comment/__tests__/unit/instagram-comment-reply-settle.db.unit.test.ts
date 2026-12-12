@@ -194,6 +194,7 @@ describe('the unconfirmed reply settle (database)', () => {
             instagramAccountPublicId: row.channelAccountPublicId,
             connectionStatus: 'connected',
             isAutomationEnabled: true,
+            isCollaboratorsAccessGranted: false,
             encryptedAccessToken: 'v1:fake-ciphertext',
             instagramUserId: ACCOUNT_INSTAGRAM_USER_ID,
             username: ACCOUNT_USERNAME,

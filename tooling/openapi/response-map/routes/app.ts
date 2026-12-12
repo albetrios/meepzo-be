@@ -167,6 +167,13 @@ export const appRouteResponses: Record<string, ResponseDefinition> = {
     schema: wrapUncountedPaginated(schemas.instagramStorySchema, [schemas.instagramStoryExample]),
     example: null,
   },
+  'GET /api/v1/app/social/instagram/accounts/{channel_account_id}/collaborative-media': {
+    statusCode: 200,
+    schema: wrapUncountedPaginated(schemas.instagramCollaborativeMediaItemSchema, [
+      schemas.instagramCollaborativeMediaItemExample,
+    ]),
+    example: null,
+  },
   // ── Our own analytics (feat-instagram-insights routes 182–184) ──
   'GET /api/v1/app/analytics/channel-accounts/{channel_account_id}': {
     statusCode: 200,

@@ -122,6 +122,9 @@
   "GET /api/v1/app/social/instagram/accounts/:channel_account_id/stories": {
     "model": "organization"
   },
+  "GET /api/v1/app/social/instagram/accounts/:channel_account_id/collaborative-media": {
+    "model": "organization"
+  },
   "GET /api/v1/app/social/instagram/accounts/:channel_account_id/mentions": {
     "model": "organization"
   },

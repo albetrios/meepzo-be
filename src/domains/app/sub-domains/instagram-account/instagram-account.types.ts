@@ -105,6 +105,12 @@ export interface InstagramAccountReadAccess {
   clientBusinessId: string | null;
   /** The connection's encrypted token; `null` when it has none. */
   encryptedAccessToken: string | null;
+  /**
+   * Whether the connection holds `pages_read_engagement` (its stored `scopes`), so the post picker
+   * asks Meta for each post's collaborators (feat-instagram-collabs-and-media IM3); `false` when the
+   * connection is gone.
+   */
+  isCollaboratorsAccessGranted: boolean;
 }
 
 /**
@@ -258,6 +264,12 @@ export interface InstagramWebhookProcessingAccount {
   instagramUserId: string;
   /** Its username — a mention by the account itself is not stored (IM1); `null` when unknown. */
   username: string | null;
+  /**
+   * Whether its connection holds `pages_read_engagement` (the connection's stored `scopes`, read
+   * with its token) — the comment intake's post read then asks for the collaborators
+   * (feat-instagram-collabs-and-media WK4); `false` unless the account is `connected`.
+   */
+  isCollaboratorsAccessGranted: boolean;
 }
 
 /** The last "Allow access to messages" answer on the account (feat-meta-connect-flow IG4). */

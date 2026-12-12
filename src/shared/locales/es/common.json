@@ -70,6 +70,8 @@
     "healthDeliveryFailingMessage": "{{count}} mensajes de una automatización fallaron en las últimas 24 horas. Abre la página de estado para ver por qué.",
     "healthDeliveryStoppedTitle": "Una automatización dejó de entregar",
     "healthDeliveryStoppedMessage": "Una automatización se inició en las últimas 24 horas pero no envió ningún mensaje. Abre la página de estado para ver por qué.",
+    "healthPostUnavailableTitle": "Se eliminó la publicación de una automatización",
+    "healthPostUnavailableMessage": "La publicación de Instagram a la que responde una de tus automatizaciones ya no está disponible. Elige otra publicación o pausa la automatización.",
     "healthTokenExpiringTitle": "La conexión de Instagram vence pronto",
     "healthTokenExpiringMessage": "Una conexión de Instagram vence en menos de una semana. Vuelve a conectarla para que tus automatizaciones sigan funcionando.",
     "healthPermissionMissingTitle": "Falta un permiso de Instagram",

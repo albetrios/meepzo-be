@@ -305,6 +305,12 @@ export const INSTAGRAM_ATTACHMENT_UPLOAD_MAX_TRIES = 3;
 /**
  * The message-file content types Instagram takes and the attachment type each is sent as (SN20,
  * SN21 — the upload domain's `message-media` purpose, RC-61): images, voice notes, PDFs.
+ *
+ * @remarks
+ * `video/mp4` is a voice note sent as `audio` (feat-instagram-collabs-and-media UP1): Meta's Send API
+ * lists mp4 among its audio formats; the upload is not decoded, so an MP4 carrying a video track is
+ * sent as audio too and Meta decides (a refusal ends the message `failed` · `attachment_failed`, UP3).
+ * Every type the `message-media` purpose accepts must have an entry here, or it uploads and never sends.
  */
 export const INSTAGRAM_ATTACHMENT_TYPE_OF_CONTENT_TYPE: Readonly<
   Record<string, 'image' | 'audio' | 'file'>
@@ -315,6 +321,7 @@ export const INSTAGRAM_ATTACHMENT_TYPE_OF_CONTENT_TYPE: Readonly<
   'audio/mp4': 'audio',
   'audio/x-m4a': 'audio',
   'audio/wav': 'audio',
+  'video/mp4': 'audio',
   'application/pdf': 'file',
 };
 

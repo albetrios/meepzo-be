@@ -27,7 +27,10 @@ the tag intake (R38) with the stuck-event pick-up — its 1-minute pass and the 
 and the full pass after an outage (R39, WH17); with `SCALED_SWEEPS_ENABLED` the every-minute due-date
 sweep `repair-missed-comment-sweep` instead (fix-dm-engine-hardening R14, WC-14: every account by its
 `next_comment_check_at`, no 5,000 cap, a webhook gap bringing a busy account forward, the look held to
-20 % of the connection's calls). The root holds no table of its own and writes the events only through the nested sub-domain's
+20 % of the connection's calls). A watched post Meta says no longer exists (code 100 / subcode 33) is marked
+gone (`app.instagram_media.unavailable_at`, the health evaluation's `post_unavailable` fact) and read again
+only every 6 hours (`INSTAGRAM_GONE_POST_RECHECK_HOURS`); a good read clears it and returns it to the 30-minute
+round (feat-instagram-collabs-and-media WK1, WK2). The root holds no table of its own and writes the events only through the nested sub-domain's
 service.
 
 ## Layout
@@ -278,7 +281,9 @@ service.
   is taken in, WH3), the flood count (more than 20 of her message events a minute → `skipped flood`,
   WH16; a stop word still opts her out), the owner's quiet time (an echo of hers in 6 hours that is
   not ours, WH10 — read inside a flood too), a commented post not stored yet (fail-open Meta read — its publish time for `between` and
-  "next post", its row for the missed-comment watch; kept at R41, P315), a late comment's time (R39's reader, failing open). A new contact's profile is a
+  "next post", its row for the missed-comment watch; kept at R41, P315 — stored with its collab partners when the
+  connection holds `pages_read_engagement`, read again without them if Meta refuses the expansion; it never marks a
+  post gone, feat-instagram-collabs-and-media WK3), a late comment's time (R39's reader, failing open). A new contact's profile is a
   `contact-profile` task after the commit (S11).
 - **A skipped event of hers still counts for her broadcast** (fix-instagram-automation-test-run WH3,
   D6): skipped `automation_disabled` or `flood` (and `account_disconnected`, should one reach the

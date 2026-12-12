@@ -56,7 +56,10 @@ import { listOrganizationApiKeysQueryDto } from '@/domains/tenancy/sub-domains/o
 import { listOrganizationChooserQueryDto } from '@/domains/tenancy/sub-domains/organization/organization.dto.js';
 import { ListUsersDto } from '@/domains/user/user.dto.js';
 import { listMyMembershipInvitationsQueryDto } from '@/domains/tenancy/sub-domains/membership/membership-invitation/membership-invitation.dto.js';
-import { ListInstagramMediaQueryDto } from '@/domains/app/sub-domains/instagram-account/instagram-media/instagram-media.dto.js';
+import {
+  ListInstagramMediaQueryDto,
+  ListInstagramPostsQueryDto,
+} from '@/domains/app/sub-domains/instagram-account/instagram-media/instagram-media.dto.js';
 import { listInstagramMentionsQueryDto } from '@/domains/app/sub-domains/instagram-account/instagram-mention/instagram-mention.dto.js';
 import { instagramAnalyticsQueryDto } from '@/domains/app/sub-domains/instagram-analytics/instagram-analytics.dto.js';
 import { instagramAccountDiagnosticsQueryDto } from '@/domains/app/sub-domains/instagram-account/instagram-account-health/instagram-account-health.dto.js';
@@ -90,10 +93,14 @@ export const routeQuerySchemaMap: Record<string, ZodTypeAny> = {
   'DELETE /api/v1/tenancy/organization/memberships/{membership_id}': deleteMembershipQueryDto,
   'DELETE /api/v1/tenancy/organization/roles/{role_id}': deleteMemberRoleQueryDto,
   'GET /api/v1/notify/webhooks': listWebhooksQueryDto,
-  // The post and story pickers (launch R5): Instagram's own paging — limit 1–50, after.
+  // The post and story pickers (launch R5): Instagram's own paging — limit 1–50, after; the post
+  // picker also takes the kind / media_type filters (feat-instagram-collabs-and-media IM4).
   'GET /api/v1/app/social/instagram/accounts/{channel_account_id}/media':
-    ListInstagramMediaQueryDto,
+    ListInstagramPostsQueryDto,
   'GET /api/v1/app/social/instagram/accounts/{channel_account_id}/stories':
+    ListInstagramMediaQueryDto,
+  // Other creators' collab posts (feat-instagram-collabs-and-media route 3): the pickers' paging.
+  'GET /api/v1/app/social/instagram/accounts/{channel_account_id}/collaborative-media':
     ListInstagramMediaQueryDto,
   // The mention list and the tagged media (feat-instagram-engage routes 180–181).
   'GET /api/v1/app/social/instagram/accounts/{channel_account_id}/mentions':

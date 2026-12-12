@@ -193,6 +193,44 @@ export const MESSAGE_MONTH_COUNT_CACHE_TTL_SECONDS = 10;
 export const SEGMENT_COUNT_CACHE_TTL_SECONDS = 60;
 
 /**
+ * How long one page of an Instagram picker (the post picker, the story picker and the
+ * collaborative-media list) is served from Redis, in seconds (feat-instagram-collabs-and-media IM7,
+ * C-D11 — supersedes IA16's "no read cache").
+ *
+ * @remarks
+ * Each page is one to three live Meta calls; the builder's picker reopens on every step, so a
+ * minute saves the repeat calls without letting a deleted or newly published post linger.
+ * Invalidation is the connection's list-cache generation (CC4), bumped after every change that
+ * alters an answer; the TTL bounds only what a failed bump leaves. Its own literal, at the 60 s
+ * ceiling of be-read-cache-guard.
+ */
+export const INSTAGRAM_PICKER_CACHE_TTL_SECONDS = 60;
+
+/**
+ * How long one page of a connection's ad picker is served from Redis, in seconds
+ * (feat-instagram-collabs-and-media CC3, C-D15) — the whole answer, so a hit skips both Meta calls.
+ *
+ * @remarks
+ * Invalidated by the connection's list-cache generation (CC4) like the Instagram pickers; the TTL
+ * bounds what a failed bump leaves (an ad's channel account up to a minute old). Its own literal,
+ * not an alias of {@link INSTAGRAM_PICKER_CACHE_TTL_SECONDS}: the two answer different questions,
+ * at the 60 s ceiling of be-read-cache-guard.
+ */
+export const CHANNEL_CONNECTION_ADS_CACHE_TTL_SECONDS = 60;
+
+/**
+ * How long a connection's list-cache generation outlives its last bump, in seconds
+ * (feat-instagram-collabs-and-media CC4).
+ *
+ * @remarks
+ * Not a cache TTL: the generation is a version baked into every cached picker and ad page of the
+ * connection. It only has to outlive those pages (60 s at most) so a page written before a bump can
+ * never be read again; a day carries a wide margin, and a bump after it expired starts from the
+ * current time in milliseconds, never from a value an old page used.
+ */
+export const CHANNEL_CONNECTION_LIST_CACHE_GENERATION_TTL_SECONDS = SECONDS_PER_DAY;
+
+/**
  * How long a FRESHNESS invalidation tombstone blocks repopulation, in seconds.
  *
  * @remarks

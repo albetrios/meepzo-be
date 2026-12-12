@@ -53,6 +53,8 @@ const NOTICE_OF_KIND: Partial<Record<HealthProblemKind, { type: NotificationType
   {
     delivery_failing: { type: 'automation.delivery_failing', key: 'healthDeliveryFailing' },
     delivery_stopped: { type: 'automation.delivery_stopped', key: 'healthDeliveryStopped' },
+    // feat-instagram-collabs-and-media HL4.
+    post_unavailable: { type: 'automation.post_unavailable', key: 'healthPostUnavailable' },
     token_expiring: { type: 'instagram.token_expiring', key: 'healthTokenExpiring' },
     permission_missing: { type: 'instagram.permission_missing', key: 'healthPermissionMissing' },
     insights_refused: { type: 'instagram.insights_refused', key: 'healthInsightsRefused' },

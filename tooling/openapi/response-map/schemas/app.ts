@@ -282,6 +282,7 @@ export const channelConnectionSchema = {
     status_changed_at: { type: 'string', format: 'date-time' },
     scopes: { type: 'array', items: { type: 'string' } },
     has_ads_access: { type: 'boolean' },
+    has_collaborators_access: { type: 'boolean' },
     connected_by_user_id: { type: 'string', nullable: true },
     connected_at: { type: 'string', format: 'date-time' },
     last_checked_at: { type: 'string', format: 'date-time', nullable: true },
@@ -302,6 +303,7 @@ export const channelConnectionExample = {
   status_changed_at: '2026-11-24T09:00:00.000Z',
   scopes: ['instagram_basic', 'instagram_manage_messages', 'instagram_manage_comments'],
   has_ads_access: false,
+  has_collaborators_access: false,
   connected_by_user_id: 'usr_m7n2p5q8w1r4x9k3a1b2c',
   connected_at: '2026-11-24T09:00:00.000Z',
   last_checked_at: '2026-11-24T09:00:00.000Z',
@@ -604,6 +606,17 @@ const instagramMediaChildSchema = {
     instagram_media_id: { type: 'string' },
     media_type: { type: 'string', enum: ['image', 'video'], nullable: true },
     media_url: { type: 'string', nullable: true },
+    thumbnail_url: { type: 'string', nullable: true },
+  },
+};
+
+// Mirrors InstagramMediaCollaborator (feat-instagram-collabs-and-media IM1).
+const instagramMediaCollaboratorSchema = {
+  type: 'object',
+  properties: {
+    instagram_user_id: { type: 'string' },
+    username: { type: 'string' },
+    invite_status: { type: 'string', enum: ['accepted', 'pending'] },
   },
 };
 
@@ -626,6 +639,7 @@ export const instagramMediaItemSchema = {
     comments_count: { type: 'integer', nullable: true },
     like_count: { type: 'integer', nullable: true },
     children: { type: 'array', items: instagramMediaChildSchema, nullable: true },
+    collaborators: { type: 'array', items: instagramMediaCollaboratorSchema, maxItems: 5 },
   },
 };
 
@@ -646,13 +660,65 @@ export const instagramMediaItemExample = {
       instagram_media_id: '18030000000000005',
       media_type: 'image',
       media_url: 'https://scontent.cdninstagram.com/v/handmade-shop-carousel-red.jpg',
+      thumbnail_url: null,
     },
     {
       instagram_media_id: '18030000000000006',
       media_type: 'video',
       media_url: 'https://scontent.cdninstagram.com/o1/v/handmade-shop-carousel-blue.mp4',
+      thumbnail_url: 'https://scontent.cdninstagram.com/v/handmade-shop-carousel-blue-cover.jpg',
     },
   ],
+  collaborators: [
+    {
+      instagram_user_id: '17841400000000077',
+      username: 'studio.partner',
+      invite_status: 'accepted',
+    },
+  ],
+};
+
+// ── Collaborative media item (feat-instagram-collabs-and-media route 3, IM6) ──
+// Mirrors serializeInstagramCollaborativeMediaItem key for key.
+export const instagramCollaborativeMediaItemSchema = {
+  type: 'object',
+  properties: {
+    instagram_media_id: { type: 'string' },
+    owner_username: { type: 'string', nullable: true },
+    kind: { type: 'string', enum: ['post', 'reel', 'ad_post'] },
+    caption: { type: 'string', nullable: true },
+    media_type: { type: 'string', enum: ['image', 'video', 'carousel_album'], nullable: true },
+    media_product_type: {
+      type: 'string',
+      enum: ['feed', 'reels', 'story', 'ad', 'live'],
+      nullable: true,
+    },
+    media_url: { type: 'string', nullable: true },
+    thumbnail_url: { type: 'string', nullable: true },
+    permalink: { type: 'string', nullable: true },
+    published_at: { type: 'string', format: 'date-time', nullable: true },
+    comments_count: { type: 'integer', nullable: true },
+    like_count: { type: 'integer', nullable: true },
+    is_automatable: { type: 'boolean', enum: [false] },
+    not_automatable_reason: { type: 'string', enum: ['not_owner'] },
+  },
+};
+
+export const instagramCollaborativeMediaItemExample = {
+  instagram_media_id: '18030000000000009',
+  owner_username: 'studio.partner',
+  kind: 'reel',
+  caption: 'Our collab drop is live',
+  media_type: 'video',
+  media_product_type: 'reels',
+  media_url: 'https://scontent.cdninstagram.com/o1/v/studio-partner-collab.mp4',
+  thumbnail_url: 'https://scontent.cdninstagram.com/v/studio-partner-collab-cover.jpg',
+  permalink: 'https://www.instagram.com/reel/StudioPartnerCollab/',
+  published_at: '2026-12-01T10:00:00.000Z',
+  comments_count: 12,
+  like_count: 340,
+  is_automatable: false,
+  not_automatable_reason: 'not_owner',
 };
 
 // ── Instagram story (route 6) ──

@@ -112,6 +112,8 @@ describe('Upload — message files (integration)', () => {
       ['audio/mp4', 'voice.m4a', MESSAGE_AUDIO_MAX_BYTES],
       ['audio/x-m4a', 'voice.m4a', MESSAGE_AUDIO_MAX_BYTES],
       ['audio/wav', 'voice.wav', MESSAGE_AUDIO_MAX_BYTES],
+      // feat-instagram-collabs-and-media UP1: an MP4 voice note, at the audio cap.
+      ['video/mp4', 'voice.mp4', MESSAGE_AUDIO_MAX_BYTES],
       ['application/pdf', 'menu.pdf', MESSAGE_FILE_MAX_BYTES],
     ] as const;
     for (const [contentType, fileName, cap] of cases) {
@@ -133,6 +135,7 @@ describe('Upload — message files (integration)', () => {
     for (const [contentType, fileName] of [
       ['image/webp', 'picture.webp'],
       ['audio/ogg', 'voice.ogg'],
+      ['audio/mpeg', 'voice.mp3'],
     ] as const) {
       const response = await requestMessageFile({
         token,

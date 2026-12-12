@@ -164,6 +164,36 @@ The canonical exports live under [src/shared/constants/](src/shared/constants/) 
   - Increasing → not allowed past 60 s (be-read-cache-guard); a missed tombstone would hold an old pace longer.
 - **Last reviewed**: 2026-11-24
 
+## INSTAGRAM_PICKER_CACHE_TTL_SECONDS
+
+- **Value**: 60 seconds
+- **Source**: [src/shared/constants/ttl.constants.ts](src/shared/constants/ttl.constants.ts)
+- **Rationale**: One page of an Instagram account's post, story or collab-post picker (`app:instagram_picker:<organization>:<channel account>:<connection>:<generation>:<list>:<query hash>`, feat-instagram-collabs-and-media IM7, C-D11 — supersedes IA16's "no read cache"). Each page is one to three live Meta calls and the builder reopens the picker on every step. Read only after the database access check (organization, account, connection connected, token present); invalidated by the connection's list-cache generation (CC4), bumped after commit when a login or reconnect finishes, accounts are picked, the connection breaks or is disconnected; errors and `503`s are never cached; Redis down → Meta (fail-open). Its own literal.
+- **Consequences of change**:
+  - Decreasing → more Meta calls and usage on every picker reopen.
+  - Increasing → not allowed past 60 s (be-read-cache-guard); a deleted or new post would linger longer when a bump fails.
+- **Last reviewed**: 2026-12-11
+
+## CHANNEL_CONNECTION_ADS_CACHE_TTL_SECONDS
+
+- **Value**: 60 seconds
+- **Source**: [src/shared/constants/ttl.constants.ts](src/shared/constants/ttl.constants.ts)
+- **Rationale**: One page of a connection's ad picker, the whole answer (`app:connection_ads:<organization>:<connection>:<generation>:<query hash>`, feat-instagram-collabs-and-media CC3, C-D15), so a hit skips both Meta calls (the ad accounts and the ads page). Read only after `readAdAccess` (connection connected, `ads_read` held); the empty `missing` page, `404 ad_account_not_found` and `503`s are never cached; invalidated by the same list-cache generation as the pickers. The ad-account list (route 41) stays live. Its own literal, not an alias of `INSTAGRAM_PICKER_CACHE_TTL_SECONDS`.
+- **Consequences of change**:
+  - Decreasing → more Meta calls on the ad picker.
+  - Increasing → not allowed past 60 s (be-read-cache-guard); an ad's channel account could be up to that old when a bump fails (or when one channel account is disconnected alone, which bumps nothing).
+- **Last reviewed**: 2026-12-11
+
+## CHANNEL_CONNECTION_LIST_CACHE_GENERATION_TTL_SECONDS
+
+- **Value**: 1 day (`SECONDS_PER_DAY`)
+- **Source**: [src/shared/constants/ttl.constants.ts](src/shared/constants/ttl.constants.ts)
+- **Rationale**: Not a cache TTL — the life of a connection's list-cache generation (`app:list_cache_generation:<organization>:<connection>`, feat-instagram-collabs-and-media CC4), the version baked into every cached picker and ad page of the connection. It only has to outlive those pages (60 s); each bump stores the larger of the old value + 1 and the current time in milliseconds, so a bump after it expired never reuses a value an old page carried.
+- **Consequences of change**:
+  - Decreasing below 60 s → a page written before a bump could be read again; never.
+  - Increasing → a few more idle Redis keys.
+- **Last reviewed**: 2026-12-11
+
 ## MESSAGE_MONTH_COUNT_CACHE_TTL_SECONDS
 
 - **Value**: 10 seconds

@@ -138,6 +138,20 @@ export const INSTAGRAM_WEBHOOK_EVENT_RETRY_BATCH_SIZE = 500;
 export const INSTAGRAM_MISSED_COMMENT_ROUND_MINUTES = 30;
 
 /**
+ * How long a watched post Meta says no longer exists waits before the missed-comment look reads it
+ * again (feat-instagram-collabs-and-media WK2): 6 hours.
+ *
+ * @remarks
+ * Rationale: a deleted post would otherwise keep its old next-check time and take a place in every
+ * 25-post round; at 6 hours it costs at most 4 Meta calls a day until its automation stops targeting
+ * it (the watch then ends), and a post that was only hidden by a Meta hiccup comes back within 6
+ * hours (a good read returns it to the 30-minute round and clears its "gone" time). Consequences of
+ * change: shorter → more wasted calls and crowded rounds; longer → a wrongly-marked post's alert stays
+ * open longer. Last reviewed: 2026-12-11.
+ */
+export const INSTAGRAM_GONE_POST_RECHECK_HOURS = 6;
+
+/**
  * The full pass after an outage is spread over this many minutes across accounts (plan §34 rule 20
  * `MISSED_FULL_PASS_SPREAD_MINUTES`).
  */

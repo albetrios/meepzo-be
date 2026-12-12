@@ -59,6 +59,8 @@ const GLOBAL_LIMITER_ONLY_ALLOWLIST = new Set<string>([
   // The post and story pickers (launch R5): plain authenticated reads, one Instagram call each.
   'src/domains/app/sub-domains/instagram-account/instagram-media/instagram-media.routes.ts → GET /social/instagram/accounts/:channel_account_id/media',
   'src/domains/app/sub-domains/instagram-account/instagram-media/instagram-media.routes.ts → GET /social/instagram/accounts/:channel_account_id/stories',
+  // Other creators' collab posts (feat-instagram-collabs-and-media route 3): a plain read like the pickers.
+  'src/domains/app/sub-domains/instagram-account/instagram-media/instagram-media.routes.ts → GET /social/instagram/accounts/:channel_account_id/collaborative-media',
   // The mention list and the tagged media (feat-instagram-engage routes 180–181): plain reads.
   'src/domains/app/sub-domains/instagram-account/instagram-mention/instagram-mention.routes.ts → GET /social/instagram/accounts/:channel_account_id/mentions',
   'src/domains/app/sub-domains/instagram-account/instagram-mention/instagram-mention.routes.ts → GET /social/instagram/accounts/:channel_account_id/tagged-media',

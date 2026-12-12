@@ -65,6 +65,7 @@ describe('serializeChannelConnection', () => {
       status_changed_at: '2026-11-24T09:00:00.000Z',
       scopes: ['instagram_basic', 'instagram_manage_messages', 'instagram_manage_comments'],
       has_ads_access: false,
+      has_collaborators_access: false,
       connected_by_user_id: 'usr_abcdefghij0123456789k',
       connected_at: '2026-11-24T09:00:00.000Z',
       last_checked_at: null,
@@ -92,6 +93,16 @@ describe('serializeChannelConnection', () => {
       accounts: [],
     });
     expect(output.has_ads_access).toBe(true);
+  });
+
+  it('reads collab partners access from the granted pages_read_engagement permission (CC1)', () => {
+    const granted = serializeChannelConnection({
+      connection: connectionRow({ scopes: ['instagram_basic', 'pages_read_engagement'] }),
+      connected_by_user_public_id: null,
+      accounts: [],
+    });
+    expect(granted.has_collaborators_access).toBe(true);
+    expect(granted.has_ads_access).toBe(false);
   });
 });
 

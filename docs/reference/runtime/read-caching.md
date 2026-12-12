@@ -172,9 +172,16 @@ trade: not a pool checkout removed, but a public route that stops touching Postg
 | Organization permissions | `perm:…` | MFA-session window | membership / role / permission writes (+ Sentry on failure) |
 | Organization locale | i18n locale cache | short | organization-settings write |
 | Unread notification count | `notify:unread-count:<userPublicId>` | 60 s | mark-read, mark-all-read, delete (only when a row went), invitation accepted / declined fan-outs — all post-commit, 15 s tombstone |
+| Instagram pickers (posts, stories, collab posts) | `app:instagram_picker:<organization>:<channel account>:<connection>:<generation>:<list>:<query hash>` | 60 s | the connection's list-cache generation, bumped after commit on login / reconnect, account pick, break, disconnect (feat-instagram-collabs-and-media IM7, CC4) |
+| Connection ad picker | `app:connection_ads:<organization>:<connection>:<generation>:<query hash>` | 60 s | the same generation (CC3, CC4) |
 
 Memoized in process (not Redis, per the section above): the public plan catalog
 (`plan-catalog-memo.ts`) and the permission catalog (`permission-catalog-memo.ts`), 60 s each.
+
+The two picker caches are the one deliberate exception to "don't cache a paginated value": each page is one to
+three live Meta calls (cost and Meta's rate limit, not a database checkout), and a per-connection generation
+counter — not a tombstone per key — invalidates every page of a connection at once (feat-instagram-collabs-and-media
+C-D11, CC4).
 
 Deliberately **not** cached, with reasons: "my organizations" (one transaction already; presigned URLs in the payload; invalidation spans every membership, rename and logo change), membership and role lists (one transaction, batched, and searchable), and the personal-organization id (two in-transaction round trips would become one Redis hop — not worth an invalidation surface).
 

@@ -41,6 +41,11 @@ export interface ChannelConnectionAccess {
   clientBusinessId: string;
   /** The ciphertext; `null` when the connection has no token (revoked). */
   encryptedAccessToken: string | null;
+  /**
+   * The permissions Meta granted the connection (`app.channel_connections.scopes`) — the optional
+   * reads' checks (feat-instagram-collabs-and-media IM3, WK4).
+   */
+  scopes: readonly string[];
 }
 
 /**
@@ -137,6 +142,7 @@ export class ChannelConnectionTokenService {
           channelConnectionPublicId: connection.public_id,
           clientBusinessId: connection.client_business_id,
           encryptedAccessToken: token?.encryptedAccessToken ?? null,
+          scopes: connection.scopes,
         };
       },
     });

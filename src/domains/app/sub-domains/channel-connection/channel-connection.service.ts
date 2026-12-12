@@ -78,6 +78,14 @@ import {
   mintChannelConnectState,
 } from './channel-connection-state.js';
 import type { ChannelConnectionTokenService } from './channel-connection-token.service.js';
+import {
+  getCachedChannelConnectionAdPage,
+  setCachedChannelConnectionAdPage,
+} from './channel-connection-ads.cache.js';
+import {
+  bumpChannelConnectionListCacheGenerationAfterCommit,
+  readChannelConnectionListCacheGeneration,
+} from './channel-connection-list-cache-generation.cache.js';
 import type { ChannelConnectionUsageService } from './channel-connection-usage.service.js';
 import {
   serializeChannelConnection,
@@ -399,6 +407,11 @@ export class ChannelConnectionService {
     const committed = await withAppDatabaseContext({
       scope,
       callback: () => this.commitLogin({ scope, caller, provider, requestId, payload, login }),
+    });
+    // CC4: new scopes and accounts — every cached picker and ad page of the connection goes.
+    await bumpChannelConnectionListCacheGenerationAfterCommit({
+      organizationPublicId: scope.organizationPublicId,
+      channelConnectionPublicId: committed.connection.public_id,
     });
 
     await this.accountPort.startAccountSetups({
@@ -844,6 +857,11 @@ export class ChannelConnectionService {
     }).catch((error: unknown) => {
       throw toPickRaceError(error);
     });
+    // CC4: the connection's accounts changed — its cached picker and ad pages go.
+    await bumpChannelConnectionListCacheGenerationAfterCommit({
+      organizationPublicId: scope.organizationPublicId,
+      channelConnectionPublicId: connection.public_id,
+    });
 
     const connectedAccounts = [...committed.picked.values()]
       .filter(({ result }) => result === 'connected')
@@ -980,9 +998,14 @@ export class ChannelConnectionService {
    * `ad_account_id` not among them → `404 ad_account_not_found`; (3) `GET /act_{id}/ads` with `limit`
    * and Meta's `after` passed through; (4) one unit — the organization's channel accounts whose
    * Instagram id is an ad's `instagram_user_id` (not revoked), so each ad names the account it runs
-   * as. Without `ads_read` the page is empty and `adAccess` is `missing`.
+   * as. Without `ads_read` the page is empty and `adAccess` is `missing`. Between (1) and (2), the
+   * 60 s cache (feat-instagram-collabs-and-media CC3): the whole granted answer, keyed with the
+   * verified organization, the connection `readAdAccess` read, the connection's list-cache
+   * generation (CC4), `ad_account_id`, `limit` and `after` — a hit skips both Meta calls; a
+   * generation Redis cannot read means no cache for this read (fail-open).
    * Failure modes: as route 41, plus `404 ad_account_not_found` (not one of the connection's, or Meta
-   * refused reading it). Side effects: two Meta calls; on a refused token, the break (MC11).
+   * refused reading it) — never cached, nor a `503` or the `missing` page. Side effects: two Meta
+   * calls on a miss; on a refused token, the break (MC11).
    */
   async listAds({
     scope,
@@ -1005,6 +1028,31 @@ export class ChannelConnectionService {
     };
     const access = await this.readAdAccess({ scope, channelConnectionPublicId });
     if (access === null) return missing;
+    // CC3, CC5: after the access check, keyed from the verified scope and the row it read.
+    const generation = await readChannelConnectionListCacheGeneration({
+      organizationPublicId: scope.organizationPublicId,
+      channelConnectionPublicId: access.connection.public_id,
+    });
+    const cacheKey =
+      generation === null
+        ? null
+        : {
+            organizationPublicId: scope.organizationPublicId,
+            channelConnectionPublicId: access.connection.public_id,
+            generation,
+            adAccountId,
+            limit,
+            after,
+          };
+    const cached = cacheKey === null ? null : await getCachedChannelConnectionAdPage(cacheKey);
+    if (cached !== null) {
+      return {
+        adAccess: CHANNEL_CONNECTION_AD_ACCESS.GRANTED,
+        items: cached.items,
+        limit,
+        nextCursor: cached.nextCursor,
+      };
+    }
     const adAccounts = await this.readAdsFromMeta({
       scope,
       requestId,
@@ -1031,18 +1079,25 @@ export class ChannelConnectionService {
         ad.instagramUserId === null ? [] : [ad.instagramUserId],
       ),
     });
+    const items = page.items.map((ad) =>
+      serializeMetaAd({
+        ad,
+        ad_account_id: adAccountId,
+        channel_account_public_id:
+          ad.instagramUserId === null
+            ? null
+            : (accountByInstagramId.get(ad.instagramUserId) ?? null),
+      }),
+    );
+    if (cacheKey !== null) {
+      await setCachedChannelConnectionAdPage({
+        key: cacheKey,
+        page: { items, nextCursor: page.nextCursor },
+      });
+    }
     return {
       adAccess: CHANNEL_CONNECTION_AD_ACCESS.GRANTED,
-      items: page.items.map((ad) =>
-        serializeMetaAd({
-          ad,
-          ad_account_id: adAccountId,
-          channel_account_public_id:
-            ad.instagramUserId === null
-              ? null
-              : (accountByInstagramId.get(ad.instagramUserId) ?? null),
-        }),
-      ),
+      items,
       limit,
       nextCursor: page.nextCursor,
     };
@@ -1090,6 +1145,11 @@ export class ChannelConnectionService {
           organizationId: channelConnection.organizationId,
           channelConnectionId: channelConnection.channelConnectionId,
           requestId,
+        });
+        // CC4: after this unit commits (and never on a rollback), its cached pages go.
+        await bumpChannelConnectionListCacheGenerationAfterCommit({
+          organizationPublicId: scope.organizationPublicId,
+          channelConnectionPublicId: broken.public_id,
         });
         return true;
       },
@@ -1175,6 +1235,11 @@ export class ChannelConnectionService {
         if (!wasLive) throw channelConnectionNotFoundError();
         return revoked;
       },
+    });
+    // CC4: the connection is gone — its cached picker and ad pages go.
+    await bumpChannelConnectionListCacheGenerationAfterCommit({
+      organizationPublicId: scope.organizationPublicId,
+      channelConnectionPublicId: snapshot.connection.public_id,
     });
     return {
       channelConnectionPublicId: snapshot.connection.public_id,

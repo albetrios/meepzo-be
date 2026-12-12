@@ -29,6 +29,11 @@ export interface ChannelConnectionOutput {
   scopes: string[];
   /** `ads_read` granted (MC13). */
   has_ads_access: boolean;
+  /**
+   * `pages_read_engagement` granted (feat-instagram-collabs-and-media CC2) — the pickers can read
+   * a post's collaborators; `false` → "Reconnect to show collab partners".
+   */
+  has_collaborators_access: boolean;
   connected_by_user_id: string | null;
   connected_at: string;
   last_checked_at: string | null;

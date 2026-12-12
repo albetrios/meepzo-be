@@ -34,8 +34,10 @@ function mailOutboxDatabase(
 /**
  * Worker contexts that may RECORD an outbox row: the maintenance worker scope, and — the
  * transactional outbox of an organization- or user-scoped job — the job's own unit, so a
- * notification email commits with the job's write (feat-instagram-dm-sending UN11). Reading,
- * claiming and updating rows stays maintenance-only.
+ * notification email commits with the job's write (feat-instagram-dm-sending UN11). The same
+ * contexts may ask whether a dedupe key is already recorded ({@link existsMailOutboxWithDedupeKeys},
+ * the notification once-check — feat-notifications-links-tags-and-inbox NT6). Reading rows,
+ * claiming and updating them stays maintenance-only.
  */
 const MAIL_OUTBOX_RECORD_WORKER_CONTEXT_KINDS: readonly WorkerDatabaseContextKind[] = [
   'system_table',
@@ -95,6 +97,28 @@ export async function insertMailOutbox(data: MailEnqueueInput): Promise<string> 
     throw new Error('Failed to insert mail outbox row');
   }
   return mailOutboxToken;
+}
+
+/**
+ * Whether any of these dedupe keys is already recorded in `auth.mail_outbox`, in any status — the
+ * once-check of a notification whose recipients got no in-app row (feat-notifications-links-tags-and-inbox
+ * NT6).
+ *
+ * @remarks
+ * Served by the unique `idx_mail_outbox_dedupe_key`; reads only the id, never a row's address or
+ * body. Joins the caller's unit like {@link insertMailOutbox}, so a key recorded earlier in the same
+ * unit counts. An empty list answers `false` without a query.
+ */
+export async function existsMailOutboxWithDedupeKeys(
+  dedupeKeys: readonly string[],
+): Promise<boolean> {
+  if (dedupeKeys.length === 0) return false;
+  const rows = await mailOutboxDatabase(MAIL_OUTBOX_RECORD_WORKER_CONTEXT_KINDS)
+    .select({ id: mail_outbox.id })
+    .from(mail_outbox)
+    .where(inArray(mail_outbox.dedupe_key, [...dedupeKeys]))
+    .limit(1);
+  return rows.length > 0;
 }
 
 /** Loads one outbox row by its token, or `null` when the row is gone (retention, a restore). */

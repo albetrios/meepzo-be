@@ -133,6 +133,7 @@ function contactBulkActionTaskInputOf({
     channelAccountPublicId: input.channelAccountPublicId,
     action: input.action,
     tag: input.tag,
+    targetTag: input.targetTag ?? null,
     contactPublicIds: input.contactPublicIds === null ? null : [...input.contactPublicIds],
     filter: input.filter === null ? null : { ...input.filter },
     ...(input.selectedAt === undefined ? {} : { selectedAt: input.selectedAt }),

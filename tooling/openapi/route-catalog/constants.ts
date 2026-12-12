@@ -30,6 +30,7 @@ export const DOMAIN_LABELS: Record<string, string> = {
   '/api/v1/uploads': 'UPLOAD',
   '/api/v1/app': 'APP',
   '/api/v1/mcp': 'MCP',
+  '/l': 'TRACKED LINK',
   '/livez': 'HEALTH',
   '/metrics': 'METRICS',
   '/internal/ops': 'OPS',
@@ -37,6 +38,15 @@ export const DOMAIN_LABELS: Record<string, string> = {
 
 export const ROUTE_METHOD_PATTERN = /\b[a-zA-Z][\w$]*\.(get|post|patch|put|delete)\s*[(<]/g;
 export const ROUTE_PATH_PATTERN = /['"]([/][^'"]*)['"]/;
+
+/**
+ * Route files mounted at the server root instead of under their domain's `/api/v1/<segment>` prefix
+ * (relative to `src/domains/`). One today: the public tracked-link redirect `GET /l/{tracked_link_code}`
+ * (feat-notifications-links-tags-and-inbox TL3), registered by `appRootRoutesPlugin` in `src/routes.ts`.
+ */
+export const ROOT_MOUNTED_ROUTE_FILES: ReadonlySet<string> = new Set([
+  'app/sub-domains/tracked-link/tracked-link.routes.ts',
+]);
 
 export const SUPPLEMENTAL_ROUTES: ParsedRoute[] = [
   {

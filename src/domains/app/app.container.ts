@@ -1,4 +1,5 @@
 import { instagramInboundBacklogPort } from '@/domains/app/sub-domains/instagram-webhook/instagram-webhook-event/instagram-webhook-event.repository.js';
+import { env } from '@/shared/config/env.config.js';
 import type { FastifyInstance } from 'fastify';
 import { redisConnection } from '@/infrastructure/cache/redis.client.js';
 import {
@@ -96,6 +97,8 @@ import {
   INSTAGRAM_PAST_COMMENT_READ_QUEUE,
 } from './sub-domains/instagram-webhook/workers/instagram-past-comment-read.processor.js';
 import { ContactTagEventRepository } from './sub-domains/contact/contact-tag-event/contact-tag-event.repository.js';
+import { ContactTagRepository } from './sub-domains/contact/contact-tag/contact-tag.repository.js';
+import { ContactTagService } from './sub-domains/contact/contact-tag/contact-tag.service.js';
 import { ContactTagEventService } from './sub-domains/contact/contact-tag-event/contact-tag-event.service.js';
 import { ContactPropertyRepository } from './sub-domains/contact/contact-property/contact-property.repository.js';
 import { ContactPropertyService } from './sub-domains/contact/contact-property/contact-property.service.js';
@@ -107,6 +110,7 @@ import { ContactRepository } from './sub-domains/contact/contact.repository.js';
 import { ContactService } from './sub-domains/contact/contact.service.js';
 import type {
   ContactErasureStep,
+  ContactLinkClickCounter,
   ContactPauseStep,
   ContactRunEventReader,
 } from './sub-domains/contact/contact.types.js';
@@ -133,6 +137,9 @@ import { InstagramConversationRepository } from './sub-domains/instagram-convers
 import { InstagramConversationService } from './sub-domains/instagram-conversation/instagram-conversation.service.js';
 import { SavedReplyRepository } from './sub-domains/saved-reply/saved-reply.repository.js';
 import { SavedReplyService } from './sub-domains/saved-reply/saved-reply.service.js';
+import { TrackedLinkRepository } from './sub-domains/tracked-link/tracked-link.repository.js';
+import { TrackedLinkService } from './sub-domains/tracked-link/tracked-link.service.js';
+import { createRedisTrackedLinkClickRecordLimiter } from './sub-domains/tracked-link/tracked-link-click/tracked-link-click-record-limiter.js';
 import {
   type InstagramConversationFilePort,
   InstagramConversationErasureService,
@@ -255,6 +262,8 @@ export type AppContainer = {
   contactService: ContactService;
   /** The contact tag events (3.B): the tag-event recorder and the erase step; intake reads at R38. */
   contactTagEventService: ContactTagEventService;
+  /** Routes 3–5 of feat-notifications-links-tags-and-inbox § 2 and the tag list's rows — the tag screen. */
+  contactTagService: ContactTagService;
   /**
    * The contacts' custom properties (feat-audience § 1.B, ROUTE row R7): routes RC-1 … RC-5 and the
    * contact's `properties` (list, detail, PATCH).
@@ -287,6 +296,11 @@ export type AppContainer = {
   instagramCommentService: InstagramCommentService;
   /** The organization's saved replies (feat-instagram-inbox § 3, ROUTE row R10): routes 170–174. */
   savedReplyService: SavedReplyService;
+  /**
+   * The tracked links (feat-notifications-links-tags-and-inbox § 1, R2–R3): the public redirect and the
+   * compose step's link upsert.
+   */
+  trackedLinkService: TrackedLinkService;
   /** Broadcasts (§ 7.A, ROUTE row R22): routes 70–76, the send, the segment delete's draft step. */
   broadcastService: BroadcastService;
   /**
@@ -541,6 +555,12 @@ function createInstagramSendingServices({
   return {
     instagramSendLaneService,
     sendingStateService,
+    // The tracked links (feat-notifications-links-tags-and-inbox R2): the redirect, and the compose
+    // step's link upsert (R3).
+    trackedLinkService: new TrackedLinkService(
+      new TrackedLinkRepository(),
+      createRedisTrackedLinkClickRecordLimiter(),
+    ),
     messageMonthCountService,
     channelConnectionUsageService,
     // The tickets' work (SN2, SN24, R37): the account jobs' task handlers (R40) are added and the
@@ -724,9 +744,12 @@ function createContactServices({
   runEventReader,
   broadcastRecipientService,
   conversationErasureService,
+  linkClickCounter,
 }: {
   organizationService: OrganizationService;
   automationService: AutomationService;
+  /** The tracked links' batched count — routes 18–20's `counts.link_clicks` (BT3). */
+  linkClickCounter: ContactLinkClickCounter;
   /** The team inbox's erase (feat-instagram-inbox CV11, R13): her conversation, notes and files. */
   conversationErasureService: InstagramConversationErasureService;
   cancelContactOpenRuns: ContactPauseStep;
@@ -739,6 +762,7 @@ function createContactServices({
 }): {
   contactService: ContactService;
   contactTagEventService: ContactTagEventService;
+  contactTagService: ContactTagService;
   contactPropertyService: ContactPropertyService;
   contactErasureSteps: ContactErasureStep[];
 } {
@@ -801,6 +825,13 @@ function createContactServices({
       });
     }
   };
+  // The tag screen (feat-notifications-links-tags-and-inbox § 2): its jobs go through the contact
+  // service (the port is read at call time, once both exist); the list reads its rows back.
+  const contactTagService = new ContactTagService({
+    repository: new ContactTagRepository(),
+    organizationService,
+    jobPort: () => contactService,
+  });
   const contactService = new ContactService(
     new ContactRepository(),
     organizationService,
@@ -815,6 +846,7 @@ function createContactServices({
           broadcastRecipientService.skipContactWaitingRecipients(input).then(() => undefined),
       ],
       tagEventRecorder: contactTagEventService,
+      tagCatalog: contactTagService,
       // Route 21's job (WC-36, S19 — R46).
       bulkActionQueue: contactBulkActionQueue,
       sendingPorts: channelSendingPorts,
@@ -845,9 +877,17 @@ function createContactServices({
       automationTraceReader: (input) => new AutomationTraceService().traceContact(input),
       // Her custom property values on the list, the detail and the PATCH (feat-audience CTC15).
       propertyValues: contactPropertyService,
+      // `counts.link_clicks` (feat-notifications-links-tags-and-inbox BT3): one read per page.
+      linkClickCounter,
     },
   );
-  return { contactService, contactTagEventService, contactPropertyService, contactErasureSteps };
+  return {
+    contactService,
+    contactTagEventService,
+    contactTagService,
+    contactPropertyService,
+    contactErasureSteps,
+  };
 }
 
 /**
@@ -873,9 +913,12 @@ function createAutomationServices({
   conversationErasureService,
   commentHidePorts,
   storedPosts,
+  linkClickCounter,
 }: {
   organizationService: OrganizationService;
   channelAccountService: ChannelAccountService;
+  /** The tracked links' batched count for the contacts' `counts.link_clicks` (BT3). */
+  linkClickCounter: ContactLinkClickCounter;
   /** The team inbox's erase (feat-instagram-inbox CV11, R13) — the contact erase's step. */
   conversationErasureService: InstagramConversationErasureService;
   entitlementService: ChannelAccountEntitlementService;
@@ -935,16 +978,22 @@ function createAutomationServices({
       },
     },
   );
-  const { contactService, contactTagEventService, contactPropertyService, contactErasureSteps } =
-    createContactServices({
-      organizationService,
-      automationService,
-      cancelContactOpenRuns: (input) => automationRunService.cancelContactOpenRuns(input),
-      channelSendingPorts,
-      runEventReader: (input) => automationRunService.listContactRunEvents(input),
-      broadcastRecipientService,
-      conversationErasureService,
-    });
+  const {
+    contactService,
+    contactTagEventService,
+    contactTagService,
+    contactPropertyService,
+    contactErasureSteps,
+  } = createContactServices({
+    organizationService,
+    automationService,
+    cancelContactOpenRuns: (input) => automationRunService.cancelContactOpenRuns(input),
+    channelSendingPorts,
+    runEventReader: (input) => automationRunService.listContactRunEvents(input),
+    broadcastRecipientService,
+    conversationErasureService,
+    linkClickCounter,
+  });
   // The run engine (sub-domain 4.B, R14): the intake calls its entry points; it saves every step
   // as a waiting message through the channel's sending port (AU35 — the shared record, filled per
   // channel by its sending sub-domain, Instagram's at R19–R20) and writes contacts through 3.
@@ -987,6 +1036,7 @@ function createAutomationServices({
     automationReplyStateService,
     contactService,
     contactTagEventService,
+    contactTagService,
     contactPropertyService,
     automationRunService,
   };
@@ -1101,7 +1151,15 @@ function createInstagramSendWork({
   const lanes = container.instagramSendLaneService;
   const messageService = container.instagramOutgoingMessageService;
   // One composer for every lane: the last-moment read, the card pictures by their links (AS5).
-  const composeService = new InstagramSendComposeService({ filePort: messageFilePort });
+  // A4 TL4, TL5: owner URLs go through tracked links only while `LINK_REDIRECT_BASE_URL` is set.
+  const linkRedirectBaseUrl = env.LINK_REDIRECT_BASE_URL;
+  const composeService = new InstagramSendComposeService({
+    filePort: messageFilePort,
+    trackedLinks:
+      linkRedirectBaseUrl === undefined
+        ? undefined
+        : { port: container.trackedLinkService, baseUrl: linkRedirectBaseUrl },
+  });
   const sendCore = new InstagramSendCoreService({
     laneService: lanes,
     messageService: container.instagramOutgoingMessageService,
@@ -1817,6 +1875,7 @@ export function createAppContainer({
     broadcastRecipientService,
     commentHidePorts: { instagram: conversations.instagramCommentService },
     storedPosts: createStoredPostPort(mediaAndErasure.instagramMediaService),
+    linkClickCounter: (input) => sending.trackedLinkService.countContactLinkClicks(input),
   });
   const { instagramWebhookEventService, instagramWebhookService } = createInstagramWebhookServices({
     instagramAccountService,

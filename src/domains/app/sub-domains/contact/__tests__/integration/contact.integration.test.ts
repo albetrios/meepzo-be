@@ -1733,6 +1733,13 @@ describe('Contact routes (list, open, update, bulk, tags, erase)', () => {
     return (response.json() as { data: Record<string, unknown> }).data;
   }
 
+  /** The tag list's `{ tag, contact_count }` per entry (its tag-row fields are A4 R5's suite). */
+  function tagCountsOf(response: InjectHttpResult): Array<{ tag: string; contact_count: number }> {
+    return (response.json() as { data: Array<{ tag: string; contact_count: number }> }).data.map(
+      (entry) => ({ tag: entry.tag, contact_count: entry.contact_count }),
+    );
+  }
+
   describe('GET /app/contacts/{contact_id} (route 19)', () => {
     it('opens one contact with her note, pause, first automation, open runs and current automation (AC-5.3, feat-audience CT8)', async () => {
       const automation = await insertAutomation({
@@ -1854,7 +1861,7 @@ describe('Contact routes (list, open, update, bulk, tags, erase)', () => {
       expect(dataOf(opened)).toMatchObject({
         comment_count: 4,
         open_run_count: 1,
-        counts: { messages_sent: 2, comments: 4, automations_triggered: 2 },
+        counts: { messages_sent: 2, comments: 4, automations_triggered: 2, link_clicks: 0 },
       });
 
       const updated = await update({
@@ -1866,6 +1873,7 @@ describe('Contact routes (list, open, update, bulk, tags, erase)', () => {
         messages_sent: 2,
         comments: 4,
         automations_triggered: 2,
+        link_clicks: 0,
       });
 
       const quietOpened = await injectAuthenticated(app, {
@@ -1877,9 +1885,10 @@ describe('Contact routes (list, open, update, bulk, tags, erase)', () => {
         messages_sent: 0,
         comments: 0,
         automations_triggered: 0,
+        link_clicks: 0,
       });
-      // The list carries no counts — the detail and the PATCH answer only (CT10).
-      expect(bodyOf(await list()).data[0]).not.toHaveProperty('counts');
+      // The list carries link clicks only — the engagement counts stay on the detail and the PATCH answer (CT10, BT3).
+      expect(bodyOf(await list()).data[0]?.counts).toEqual({ link_clicks: 0 });
     });
 
     it('carries her custom property values by key on the detail, {} for none (feat-audience CT15)', async () => {
@@ -1994,7 +2003,7 @@ describe('Contact routes (list, open, update, bulk, tags, erase)', () => {
       expect((await readContactRow(jordan.id))?.tags).toEqual(['vip', 'spring sale']);
       const tags = await tagList();
       expect(tags.statusCode).toBe(200);
-      expect(dataOf(tags)).toEqual([
+      expect(tagCountsOf(tags)).toEqual([
         { tag: 'vip', contact_count: 2 },
         { tag: 'spring sale', contact_count: 1 },
       ]);
@@ -2859,7 +2868,7 @@ describe('Contact routes (list, open, update, bulk, tags, erase)', () => {
     it("drops an erased contact's tags from the counts", async () => {
       const contact = await contactOfTeam();
       await update({ contactPublicId: contact.public_id, payload: { add_tags: ['vip'] } });
-      expect(dataOf(await tagList({ token: team.viewerToken }))).toEqual([
+      expect(tagCountsOf(await tagList({ token: team.viewerToken }))).toEqual([
         { tag: 'vip', contact_count: 1 },
       ]);
 
@@ -2878,7 +2887,7 @@ describe('Contact routes (list, open, update, bulk, tags, erase)', () => {
             const avery = await contactOfTeam();
             // The read with no fold first: the counts must already be current.
             const tagsNow = async () =>
-              dataOf(
+              tagCountsOf(
                 await injectAuthenticated(app, {
                   method: 'GET',
                   url: `${CONTACT_TAGS_PATH}?channel_account_id=${account.public_id}`,

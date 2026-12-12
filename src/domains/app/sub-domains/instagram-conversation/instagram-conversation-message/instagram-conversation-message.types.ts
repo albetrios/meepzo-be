@@ -5,6 +5,7 @@ import type { InstagramConversationMessageKind } from './instagram-conversation-
 import type {
   InstagramConversationMessageAttachment,
   InstagramConversationMessageReaction,
+  InstagramConversationMessageSentContent,
 } from './instagram-conversation-message.schema.js';
 
 /** Route 164's parsed query (2.B.8). */
@@ -29,6 +30,12 @@ export interface InstagramTeamReplyInput {
   savedReplyPublicId: string | undefined;
 }
 
+/** Route 7's parsed body (A4 routes-final § 3.8): re-send a reply that may have arrived. */
+export interface InstagramTeamReplyRetryInput {
+  /** `confirm_resend` — default `false`; only a `no_answer` or `worker_lost` failure needs it (IX4, PM-6). */
+  confirmResend: boolean;
+}
+
 /** Route 166's parsed body: a reaction, or `null` to take ours back. */
 export interface InstagramMessageReactionInput {
   reaction: string | null;
@@ -39,6 +46,29 @@ export interface InstagramConversationMessageAttachmentOutput {
   type: string;
   /** A short-lived link to our copy, or Meta's link while it lives; `null` when neither. */
   url: string | null;
+}
+
+/** Where a tap came from (A4 IX5): a button, a quick reply or a starter question. */
+export type InstagramConversationMessageTapSource = 'button' | 'quick_reply' | 'starter';
+
+/**
+ * A tap as the routes show it (A4 IX5): its source, the title she tapped, and the automation or
+ * broadcast whose message carried it — read from our own payload, never returned raw.
+ */
+export interface InstagramConversationMessageTapOutput {
+  source: InstagramConversationMessageTapSource;
+  title: string | null;
+  automation: { id: string; name: string } | null;
+  broadcast: { id: string; name: string } | null;
+}
+
+/**
+ * The names a page's taps show (A4 IX5), by public id — `aut_…` → automation name, `brc_…` →
+ * broadcast name; a public id missing here shows no automation or broadcast.
+ */
+export interface InstagramConversationMessageTapNames {
+  automations: ReadonlyMap<string, string>;
+  broadcasts: ReadonlyMap<string, string>;
 }
 
 /** The Instagram conversation message object (routes-final § 2.B.6). */
@@ -59,6 +89,13 @@ export interface InstagramConversationMessageOutput {
   failure_reason: string | null;
   is_edited: boolean;
   is_unsent: boolean;
+  /**
+   * What we sent beyond the text (A4 IX1–IX2): buttons, quick replies, cards with the original URLs;
+   * `null` for every other message.
+   */
+  sent_content: InstagramConversationMessageSentContent | null;
+  /** Her tap (A4 IX5); `null` when the message is no tap. */
+  tap: InstagramConversationMessageTapOutput | null;
   /** ISO 8601, or `null`. */
   seen_at: string | null;
   /** ISO 8601. */
@@ -82,6 +119,11 @@ export interface InboundInstagramConversationMessage {
   attachments: InstagramConversationMessageAttachment[];
   replyToMetaMessageId: string | null;
   reaction: InstagramConversationMessageReaction | null;
+  /**
+   * The raw payload of a button, starter or quick-reply tap (A4 IX5, L-D23) — at most 1,000
+   * characters; `null` or absent when the message is no tap.
+   */
+  tapPayload?: string | null | undefined;
 }
 
 /** The intake's write of one inbound message, in its event transaction (CVC2, K1). */
@@ -121,6 +163,11 @@ export interface RecordSentConversationMessageInput {
   kind: InstagramConversationMessageKind;
   text: string | null;
   uploadPublicId: string | null;
+  /**
+   * The buttons, quick replies or cards it sent (A4 IX1–IX2) — written to `sent_content`; `null` or
+   * absent for a text or file.
+   */
+  sentContent?: InstagramConversationMessageSentContent | null | undefined;
   metaMessageId: string | null;
   automationId: number | null;
   automationRunId: number | null;

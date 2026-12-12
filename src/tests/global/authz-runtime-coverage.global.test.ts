@@ -98,6 +98,12 @@ const RUNTIME_COVERAGE: Readonly<Record<string, string>> = {
     'cross-organization-mutation: saved reply PATCH',
   'DELETE /api/v1/app/saved-replies/:saved_reply_id':
     'cross-organization-mutation: saved reply DELETE',
+  // feat-notifications-links-tags-and-inbox R5: contact-tag.integration.test.ts changes and deletes
+  // another organization's tag → 404 contact_tag_not_found, and reads the row back unchanged.
+  'PATCH /api/v1/app/contact-tags/:contact_tag_id':
+    'cross-organization-mutation: contact tag PATCH',
+  'DELETE /api/v1/app/contact-tags/:contact_tag_id':
+    'cross-organization-mutation: contact tag DELETE',
   // feat-audience R7: contact-property.integration.test.ts reads, changes and deletes another
   // organization's property → 404 contact_property_not_found, and reads the row back unchanged.
   'GET /api/v1/app/contact-properties/:contact_property_id':
@@ -311,6 +317,11 @@ const RUNTIME_COVERAGE: Readonly<Record<string, string>> = {
     'cross-organization-mutation: instagram conversation reply',
   'POST /api/v1/app/social/instagram/conversations/:instagram_conversation_id/messages/:instagram_conversation_message_id/reactions':
     'cross-organization-mutation: instagram conversation reaction',
+  // feat-notifications-links-tags-and-inbox R8: instagram-conversation-message.integration.test.ts
+  // retries a failed reply of another organization's conversation → 404
+  // instagram_conversation_not_found, and reads the reply back still failed.
+  'POST /api/v1/app/social/instagram/conversations/:instagram_conversation_id/messages/:instagram_conversation_message_id/retry':
+    'cross-organization-mutation: instagram conversation reply retry',
   'POST /api/v1/app/social/instagram/conversations/:instagram_conversation_id/typing':
     'cross-organization-mutation: instagram conversation typing',
   // feat-instagram-inbox R9: instagram-conversation-note.integration.test.ts lists, adds and

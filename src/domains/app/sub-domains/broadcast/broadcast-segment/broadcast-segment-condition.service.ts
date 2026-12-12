@@ -1,5 +1,6 @@
 import type { RequestScopedPostgresDatabase } from '@/infrastructure/database/contexts/database-context-runtime.js';
 import {
+  NotFoundError,
   ValidationError,
   type ValidationErrorItem,
   fieldValidationError,
@@ -39,6 +40,7 @@ import {
   buildSegmentAudienceCondition,
   contactFilterTwinConditions,
   segmentAutomationPublicIds,
+  segmentClickedLinkPublicIds,
   segmentPropertyPublicIds,
   selectNobodyWhere,
 } from './broadcast-segment-condition.repository.js';
@@ -62,6 +64,11 @@ export interface ConditionReferenceResolution {
    * the property (feat-audience R7) — empty when every one resolved and fits.
    */
   missingPropertyPublicIds: readonly string[];
+  /**
+   * The `brc_…` a `clicked_link` condition names that the account does not hold
+   * (feat-notifications-links-tags-and-inbox BT2) — empty when every one resolved.
+   */
+  missingBroadcastPublicIds: readonly string[];
 }
 
 /** `400` at `field` — an automation the conditions name is not this account's (BC12, BS6). */
@@ -436,6 +443,7 @@ export class BroadcastSegmentConditionService
     conditions,
     field,
     liveOnly = false,
+    clickedLinkMissing = 'foreign',
   }: {
     databaseHandle?: RequestScopedPostgresDatabase | undefined;
     organizationId: number;
@@ -444,6 +452,11 @@ export class BroadcastSegmentConditionService
     /** The request field a missing reference is refused at; `null` for a stored tree. */
     field: string | null;
     liveOnly?: boolean;
+    /**
+     * How a missing `clicked_link` id is refused on a write: `not_found` on the segment routes
+     * (`404 automation_not_found` / `404 broadcast_not_found`), `foreign` elsewhere (`400`).
+     */
+    clickedLinkMissing?: 'not_found' | 'foreign';
   }): Promise<ConditionReferenceResolution> {
     const repository = new BroadcastSegmentConditionRepository(databaseHandle);
     const publicIds = segmentAutomationPublicIds(conditions);
@@ -454,9 +467,35 @@ export class BroadcastSegmentConditionService
       liveOnly,
     });
     const missingAutomationPublicIds = publicIds.filter((publicId) => !automationIds.has(publicId));
+    const clickedLinkIds = segmentClickedLinkPublicIds(conditions);
+    if (
+      field !== null &&
+      clickedLinkMissing === 'not_found' &&
+      clickedLinkIds.automationPublicIds.some((publicId) => !automationIds.has(publicId))
+    ) {
+      throw new NotFoundError('Automation').withReason('automation_not_found');
+    }
     if (field !== null && missingAutomationPublicIds.length > 0) {
       throw foreignAutomationError(field);
     }
+    const broadcastIds = await repository.findAccountBroadcastIds({
+      organizationId,
+      channelAccountId,
+      broadcastPublicIds: clickedLinkIds.broadcastPublicIds,
+    });
+    const missingBroadcastPublicIds = clickedLinkIds.broadcastPublicIds.filter(
+      (publicId) => !broadcastIds.has(publicId),
+    );
+    if (field !== null && missingBroadcastPublicIds.length > 0) {
+      if (clickedLinkMissing === 'not_found') {
+        throw new NotFoundError('Broadcast').withReason('broadcast_not_found');
+      }
+      throw fieldValidationError({
+        field,
+        messageKey: 'errors:validation.segmentConditionsForeignBroadcastId',
+      });
+    }
+    for (const [publicId, broadcastId] of broadcastIds) automationIds.set(publicId, broadcastId);
     const propertyPublicIds = segmentPropertyPublicIds(conditions);
     // A tree naming no property reads nothing more.
     const properties: SegmentPropertyReferences =
@@ -477,6 +516,7 @@ export class BroadcastSegmentConditionService
       references: { automationIds, properties },
       missingAutomationPublicIds,
       missingPropertyPublicIds: [...new Set(propertyIssues.map((issue) => issue.propertyPublicId))],
+      missingBroadcastPublicIds,
     };
   }
 
@@ -664,9 +704,19 @@ export class BroadcastSegmentConditionService
       channelAccountId,
       automationPublicIds: [...new Set([...treeIds, ...twinIds])],
     });
+    const broadcastPublicIds =
+      tree === null ? [] : segmentClickedLinkPublicIds(tree).broadcastPublicIds;
+    const broadcastIds = await new BroadcastSegmentConditionRepository().findAccountBroadcastIds({
+      organizationId,
+      channelAccountId,
+      broadcastPublicIds,
+    });
+    for (const [publicId, broadcastId] of broadcastIds) automationIds.set(publicId, broadcastId);
     return {
       automationIds,
-      isTreeResolved: treeIds.every((publicId) => automationIds.has(publicId)),
+      isTreeResolved:
+        treeIds.every((publicId) => automationIds.has(publicId)) &&
+        broadcastPublicIds.every((publicId) => broadcastIds.has(publicId)),
       isTwinResolved: twinIds.every((publicId) => automationIds.has(publicId)),
     };
   }

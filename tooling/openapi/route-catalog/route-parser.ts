@@ -11,6 +11,7 @@ import {
   ROUTE_SUCCESS_STATUS_PATH,
   ROUTES_TS_PATH,
   SUPPLEMENTAL_ROUTES,
+  ROOT_MOUNTED_ROUTE_FILES,
 } from './constants.js';
 import { listDomainRouteFiles } from './file-collectors.js';
 import { classifyIdempotency } from './idempotency-classifier.js';
@@ -61,8 +62,9 @@ function parseRouteFile(
   const domainFolder = relativePath.split('/')[0];
   if (!domainFolder) return [];
 
-  const prefix = prefixByDomainFolder.get(domainFolder);
-  if (!prefix) return [];
+  const isRootMounted = ROOT_MOUNTED_ROUTE_FILES.has(relativePath);
+  const prefix = isRootMounted ? '' : prefixByDomainFolder.get(domainFolder);
+  if (prefix === undefined) return [];
 
   const content = readFileSync(filePath, 'utf-8');
   const routes: ParsedRoute[] = [];
@@ -90,7 +92,7 @@ function parseRouteFile(
         method,
         fullPath,
         access,
-        domainKey: prefix,
+        domainKey: isRootMounted ? `/${fullPath.split('/')[1] ?? ''}` : prefix,
         domain: inferDomainSlug(domainFolder, fullPath),
         subDomain,
         subDomainLabel,

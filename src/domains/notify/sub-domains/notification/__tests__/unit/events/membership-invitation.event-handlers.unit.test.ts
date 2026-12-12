@@ -111,7 +111,7 @@ describe('membership-invitation notification handlers (item #10, launch D84, UN1
     });
   });
 
-  it('tells the inviter in the app only when an invitation is declined (D84)', async () => {
+  it('tells the inviter when an invitation is declined, offering email too — the kind is email only (D84, L-D60)', async () => {
     createAndDispatchNotificationMock.mockResolvedValue(dispatched(['usr_inviter']));
 
     await emitDeclined({
@@ -129,7 +129,7 @@ describe('membership-invitation notification handlers (item #10, launch D84, UN1
         type: 'membership.invite_declined',
         title: 'Invitation declined',
         message: 'Dana Scully declined your invitation to join Acme.',
-        channels: ['in_app'],
+        channels: ['in_app', 'email'],
         dedupe_key: 'inv_declined000000000001',
       }),
     });

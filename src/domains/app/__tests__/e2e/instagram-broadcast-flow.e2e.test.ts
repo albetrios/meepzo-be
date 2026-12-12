@@ -13,6 +13,7 @@ import { setMonthCount } from '@/domains/app/sub-domains/instagram-sending/__tes
 import { createTestApp } from '@/tests/helpers/test-app.js';
 import { cleanupDatabase } from '@/tests/helpers/test-database.js';
 import { operatorQuery } from '@/tests/helpers/operator-database.js';
+import { readNotificationEmailUserIds } from '@/tests/helpers/notification-email.helper.js';
 import { testApiPath } from '@/tests/helpers/test-api-prefix.helper.js';
 import { injectAuthenticated } from '@/tests/helpers/test-http-inject.helper.js';
 import {
@@ -178,23 +179,21 @@ describe('Flow — a broadcast from draft to done (R56)', () => {
     expect(settled.get(recent)).toMatchObject({ status: 'skipped', reason: 'recent_broadcast' });
     expect([...settled.values()].filter((row) => row.status === 'sent')).toHaveLength(307);
 
-    // The end duty: `done`, and one in-app "Broadcast done" note each to the member who sent it,
-    // the Owner and the Admin with sent, skipped and replies — no email (AC-21.8).
+    // The end duty: `done`, and one "Broadcast done" email each to the member who sent it, the
+    // Owner and the Admin — the `broadcast` kind is email only now, so no inbox row
+    // (feat-notifications-links-tags-and-inbox NT1; was in-app only, AC-21.8).
     expect(
       (await runBroadcastEndDuty({ context: repairContext(), services: endServices() })).done,
     ).toBe(1);
     const done = await readBroadcast(publicId);
     expect(done).toMatchObject({ status: 'done', sent: 307, skipped: 3 });
-    const notes = await operatorQuery<Array<{ user_id: string; data: Record<string, unknown> }>>`
-      SELECT user_id, data FROM notify.notifications
-      WHERE organization_id = ${team.organization.id} AND type = 'broadcast.done'`;
-    expect(notes.map((row) => Number(row.user_id)).sort()).toEqual(
-      [team.owner.id, team.editor.id, await adminUserId()].sort(),
+    expect(await readNotificationEmailUserIds({ type: 'broadcast.done' })).toEqual(
+      [team.owner.id, team.editor.id, await adminUserId()].sort((left, right) => left - right),
     );
-    expect(notes[0]?.data).toMatchObject({ sent: 307, skipped: 3, replies: 0 });
-    const [mail] = await operatorQuery<Array<{ count: number }>>`
-      SELECT count(*)::int AS count FROM auth.mail_outbox`;
-    expect(mail?.count).toBe(0);
+    const [inbox] = await operatorQuery<Array<{ count: number }>>`
+      SELECT count(*)::int AS count FROM notify.notifications
+      WHERE organization_id = ${team.organization.id} AND type = 'broadcast.done'`;
+    expect(inbox?.count).toBe(0);
     // Twice changes nothing.
     expect(
       (await runBroadcastEndDuty({ context: repairContext(), services: endServices() })).done,
@@ -227,12 +226,9 @@ describe('Flow — a broadcast from draft to done (R56)', () => {
       (await readInstagramOutgoingMessages(team.organization.id))
         .filter((row) => row.broadcast_id === broadcast.id)
         .sort((left, right) => (left.message_number ?? 0) - (right.message_number ?? 0));
+    // The "Broadcast done" notice is email only (feat-notifications-links-tags-and-inbox NT1).
     const doneNotes = async () =>
-      (
-        await operatorQuery<Array<{ count: number }>>`
-          SELECT count(*)::int AS count FROM notify.notifications
-          WHERE organization_id = ${team.organization.id} AND type = 'broadcast.done'`
-      )[0]?.count;
+      (await readNotificationEmailUserIds({ type: 'broadcast.done' })).length;
 
     // Message 1 goes out through the real broadcast lane; its result saves message 2, an hour on.
     const { bodies } = mockInstagramSends();
@@ -598,14 +594,14 @@ describe('Flow — a broadcast from draft to done (R56)', () => {
         skipped: 0,
         created_by_user_id: team.editor.id,
       });
-      const notes = await operatorQuery<Array<{ user_id: string }>>`
-      SELECT user_id FROM notify.notifications
-      WHERE organization_id = ${team.organization.id} AND type = 'broadcast.done'`;
+      // The note is an email (feat-notifications-links-tags-and-inbox NT1).
       const told =
         change === 'demote'
           ? [team.owner.id, team.editor.id, await adminUserId()]
           : [team.owner.id, await adminUserId()];
-      expect(notes.map((row) => Number(row.user_id)).sort()).toEqual(told.sort());
+      expect(await readNotificationEmailUserIds({ type: 'broadcast.done' })).toEqual(
+        told.sort((left, right) => left - right),
+      );
     },
   );
 

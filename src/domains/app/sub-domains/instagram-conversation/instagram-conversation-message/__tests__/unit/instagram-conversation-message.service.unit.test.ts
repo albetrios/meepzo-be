@@ -19,6 +19,7 @@ const mocks = vi.hoisted(() => ({
     insert: vi.fn(),
     finishTeamReply: vi.fn(),
     findViewByPublicId: vi.fn(),
+    findTapNames: vi.fn(),
   },
   savedReplies: {
     findByPublicId: vi.fn(),
@@ -150,6 +151,8 @@ function messageRow(overrides: Record<string, unknown> = {}) {
     kind: 'text',
     text: 'On its way',
     attachments: [],
+    sent_content: null,
+    tap_payload: null,
     reply_to_meta_message_id: null,
     reaction: null,
     meta_message_id: 'm_meta_1',
@@ -251,6 +254,10 @@ describe('InstagramConversationMessageService', () => {
     mocks.messages.insert.mockResolvedValue({ id: 51, public_id: MESSAGE_PUBLIC_ID });
     mocks.messages.finishTeamReply.mockResolvedValue(true);
     mocks.messages.findViewByPublicId.mockResolvedValue(messageRow());
+    mocks.messages.findTapNames.mockResolvedValue({
+      automations: new Map(),
+      broadcasts: new Map(),
+    });
     dependencies = {
       organizationService: {
         requireOrganizationByPublicId: vi.fn(async () => ({ id: 7, type: 'TEAM' })),

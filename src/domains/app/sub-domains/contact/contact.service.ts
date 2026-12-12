@@ -98,6 +98,7 @@ import type {
   ContactPropertyValueOutput,
   ContactPropertyValuesPort,
   ContactConversationSummaryReader,
+  ContactLinkClickCounter,
   ContactRunEventReader,
   ContactSelection,
   ContactSendState,
@@ -111,6 +112,7 @@ import type {
   RecordContactInteractionInput,
   RecordInboundContactEventInput,
 } from './contact.types.js';
+import type { ContactFilterBody } from './contact.dto.js';
 import {
   mergeContactTags,
   normalizeContactEmail,
@@ -122,6 +124,15 @@ import {
   type ContactBulkActionLockedRow,
   ContactBulkActionRepository,
 } from './contact-bulk-action/contact-bulk-action.repository.js';
+import type {
+  ContactTagJobPort,
+  ContactTagPreparedJob,
+  ContactTagService,
+} from './contact-tag/contact-tag.service.js';
+import {
+  type SerializedContactTagListEntry,
+  serializeContactTagListEntry,
+} from './contact-tag/contact-tag.serializer.js';
 import { INSTAGRAM_ID_REGEX } from '@/shared/constants/instagram.constants.js';
 
 /**
@@ -170,6 +181,16 @@ export interface ContactServicePorts {
   automationOutcomeReader?: ContactAutomationOutcomeReader;
   /** Route 2's read of feat-never-silent (TR5) — the automation trace. */
   automationTraceReader?: ContactAutomationTraceReader;
+  /**
+   * The tag rows (feat-notifications-links-tags-and-inbox § 2, CG2): the tag list's rows and use,
+   * and the `rename_tag` source row's delete at its last piece.
+   */
+  tagCatalog?: Pick<ContactTagService, 'describeTagCounts' | 'deleteRenamedSourceRow'>;
+  /**
+   * Routes 18–20's `counts.link_clicks` (feat-notifications-links-tags-and-inbox BT3) — the tracked
+   * links' batched count for the page; none wired → every contact reads 0.
+   */
+  linkClickCounter?: ContactLinkClickCounter;
   /**
    * The one condition language (feat-audience CTC4): the list's, the bulk count's and the bulk
    * pieces' filter SQL — the segment folder's condition service, wired by the app container.
@@ -346,6 +367,11 @@ type BulkActionPiece = ReadonlyArray<
   Pick<ContactRow, 'id' | 'public_id' | 'tags' | 'automations_off_at'>
 >;
 
+/** The selection of a tag route's job: every live contact holding `tag` (CG3–CG5). */
+function tagHoldersFilter(tag: string): ContactFilterBody {
+  return { tags: tag };
+}
+
 /** What one worked bulk piece did before its row commit: the count, its last contact, whether last. */
 interface BulkPieceWork {
   changedCount: number;
@@ -410,7 +436,7 @@ type ErasableContact = Pick<ContactRow, 'id' | 'instagram_user_id' | 'tags'>;
  * - Only this service writes contacts (CT1). Nothing here logs a contact's personal data — log
  *   lines carry public ids and counts (CT4).
  */
-export class ContactService {
+export class ContactService implements ContactTagJobPort {
   private readonly pauseSteps: readonly ContactPauseStep[];
 
   /** The bulk action rows (fix-dm-engine-hardening R11) — inside the caller's unit of work. */
@@ -436,8 +462,9 @@ export class ContactService {
    * CT1–CT3): the flat filters by their twin conditions (an unknown `automation_id` or
    * `first_automation_id` → an empty page) AND the `conditions` tree, no audience exclusions; then
    * the repository list with `q` and the sort and order resolved (default
-   * `last_message_received_at`, newest first; `username` A→Z), and the page's set custom property
-   * values in one more query (feat-audience CT15). `assignee=me` (feat-audience CT4)
+   * `last_message_received_at`, newest first; `username` A→Z), the page's set custom property
+   * values in one more query (feat-audience CT15), and the page's `counts.link_clicks` in one
+   * batched read (BT3). `assignee=me` (feat-audience CT4)
    * resolves the caller's active membership through the membership resolver port — an API key or a
    * caller without one gets an empty page. Failure modes: `404 team_organization_required` on a
    * personal organization; `400` at `querystring.conditions…` (not JSON, a tree error, another
@@ -482,15 +509,25 @@ export class ContactService {
             channelAccountId,
           },
         });
+        const contactIds = page.items.map((row) => row.id);
         const propertyValues = await this.readPropertyValues({
           organizationId: organization.id,
-          contactIds: page.items.map((row) => row.id),
+          contactIds,
+        });
+        const linkClicks = await this.readLinkClicks({
+          organizationId: organization.id,
+          contactIds,
         });
         const now = new Date();
         return {
           ...page,
           items: page.items.map((row) =>
-            serializeContact({ contact: row, now, properties: propertyValues.get(row.id) }),
+            serializeContact({
+              contact: row,
+              now,
+              link_clicks: linkClicks.get(row.id) ?? 0,
+              properties: propertyValues.get(row.id),
+            }),
           ),
         };
       },
@@ -502,9 +539,10 @@ export class ContactService {
    *
    * @remarks
    * Algorithm: one unit of work — the team check, the detail read (her first automation's name and
-   * open-run count in the same statement), her engagement counts (`readEngagementCounts`), the
-   * pausing user's public id, her set custom property values (feat-audience CT15). Failure modes:
-   * `404 contact_not_found`, `404 team_organization_required`. Side effects: none.
+   * open-run count in the same statement), her engagement counts (`readEngagementCounts`), her
+   * `counts.link_clicks` (BT3), the pausing user's public id, her set custom property values
+   * (feat-audience CT15). Failure modes: `404 contact_not_found`, `404 team_organization_required`.
+   * Side effects: none.
    */
   async getContact({ scope, contactPublicId }: ContactDeleteInput): Promise<ContactDetailOutput> {
     return withAppDatabaseContext({
@@ -1200,9 +1238,11 @@ export class ContactService {
         if (channelAccountId === null) {
           return { changedCount: 0, lastContactPublicId: null, isLastPiece: true };
         }
-        const isDelete = input.action === 'delete';
+        // L-D41: a piece uses its row whenever one exists under its token — the tag routes' jobs
+        // always write one; route 21 writes one only with RESUME_SWEEPS_ENABLED. A delete always
+        // has a row (feat-audience). Looking the token up when it is present keeps both paths.
         const bulkAction =
-          (isDelete || env.RESUME_SWEEPS_ENABLED) && input.bulkActionToken !== undefined
+          input.bulkActionToken !== undefined
             ? await this.bulkActionRepository.lockByToken({
                 organizationId,
                 token: input.bulkActionToken,
@@ -1217,6 +1257,7 @@ export class ContactService {
         }
         const afterContactPublicId =
           bulkAction === null ? input.afterContactPublicId : bulkAction.cursor;
+        const isDelete = input.action === 'delete';
         const work = isDelete
           ? await this.workBulkDeletePiece({
               organizationId,
@@ -1254,6 +1295,13 @@ export class ContactService {
           lastContactPublicId: work.lastContactPublicId ?? afterContactPublicId,
           isLastPiece: work.isLastPiece,
         };
+        if (result.isLastPiece && input.action === 'rename_tag' && input.tag !== null) {
+          await this.ports.tagCatalog?.deleteRenamedSourceRow({
+            organizationId,
+            channelAccountId,
+            name: input.tag,
+          });
+        }
         if (bulkAction !== null) {
           await this.bulkActionRepository.commitPiece({
             organizationId,
@@ -1493,6 +1541,11 @@ export class ContactService {
     piece: BulkActionPiece;
   }): Promise<number> {
     const { action, tag } = input;
+    if (action === 'rename_tag') {
+      const targetTag = input.targetTag ?? null;
+      if (tag === null || targetTag === null) return 0;
+      return this.applyBulkTagRenames({ organizationId, channelAccountId, tag, targetTag, piece });
+    }
     if (action === 'add_tag' || action === 'remove_tag') {
       if (tag === null) return 0;
       return this.applyBulkTagChanges({ organizationId, channelAccountId, action, tag, piece });
@@ -1546,6 +1599,139 @@ export class ContactService {
       })),
     });
     return changed.length;
+  }
+
+  /**
+   * A `rename_tag` piece (feat-notifications-links-tags-and-inbox CG1, CG4, CG6): each contact
+   * holding `tag` gets `targetTag` in its place — or just loses `tag` when she already holds
+   * `targetTag`, so a tag is held once and a contact at 50 tags never goes over. The counts move by
+   * the piece (`tag` down by every changed contact, `targetTag` up by those that did not hold it).
+   * No tag event is written: a rename or merge must not start a `tag_added` automation (CG1).
+   */
+  private async applyBulkTagRenames({
+    organizationId,
+    channelAccountId,
+    tag,
+    targetTag,
+    piece,
+  }: {
+    organizationId: number;
+    channelAccountId: number;
+    tag: string;
+    targetTag: string;
+    piece: BulkActionPiece;
+  }): Promise<number> {
+    const changed = piece.filter((contact) => contact.tags.includes(tag));
+    let gainedCount = 0;
+    for (const contact of changed) {
+      const holdsTarget = contact.tags.includes(targetTag);
+      if (!holdsTarget) gainedCount += 1;
+      await this.contactRepository.replaceTags({
+        organizationId,
+        contactId: contact.id,
+        tags: holdsTarget
+          ? contact.tags.filter((held) => held !== tag)
+          : contact.tags.map((held) => (held === tag ? targetTag : held)),
+      });
+    }
+    if (changed.length === 0) return 0;
+    await this.contactRepository.applyTagCountDeltas({
+      organizationId,
+      channelAccountId,
+      deltas: [
+        { tag, delta: -changed.length },
+        ...(gainedCount === 0 ? [] : [{ tag: targetTag, delta: gainedCount }]),
+      ],
+    });
+    return changed.length;
+  }
+
+  /**
+   * The tag routes' job (feat-notifications-links-tags-and-inbox CG3–CG6, {@link ContactTagJobPort}),
+   * inside the tag change's unit: counts the account's live contacts holding `tag` — no cap (L-D27)
+   * — and, when any does, writes the job's action row under a fresh token (always row-backed,
+   * L-D41); `null` when no contact holds it.
+   */
+  async recordTagJob(input: {
+    organizationId: number;
+    organizationPublicId: string;
+    channelAccountId: number;
+    channelAccountPublicId: string;
+    action: 'rename_tag' | 'remove_tag';
+    tag: string;
+    targetTag: string | null;
+    actorUserPublicId: string;
+  }): Promise<ContactTagPreparedJob | null> {
+    const filter = tagHoldersFilter(input.tag);
+    const filterSql = await this.readStoredBulkFilter({
+      organizationId: input.organizationId,
+      channelAccountId: input.channelAccountId,
+      filter,
+      actorUserPublicId: input.actorUserPublicId,
+    });
+    if (filterSql === 'unreadable' || filterSql === null) return null;
+    const matchedCount = await this.contactRepository.countBulkSelection({
+      organizationId: input.organizationId,
+      channelAccountId: input.channelAccountId,
+      contactPublicIds: null,
+      filter: filterSql,
+      cap: Number.MAX_SAFE_INTEGER,
+    });
+    if (matchedCount === 0) return null;
+    const token = randomBytes(8).toString('hex');
+    await this.bulkActionRepository.insert({
+      organizationId: input.organizationId,
+      channelAccountId: input.channelAccountId,
+      token,
+      action: input.action,
+      tag: input.tag,
+      targetTag: input.targetTag,
+      selection: { contactPublicIds: null, filter },
+      selectedContactIds: null,
+      actorUserPublicId: input.actorUserPublicId === '' ? null : input.actorUserPublicId,
+    });
+    return {
+      organizationPublicId: input.organizationPublicId,
+      channelAccountPublicId: input.channelAccountPublicId,
+      token,
+      action: input.action,
+      tag: input.tag,
+      targetTag: input.targetTag,
+      actorUserPublicId: input.actorUserPublicId,
+      matchedCount,
+    };
+  }
+
+  /**
+   * After the tag change's commit: enqueues its job's first piece under the row's token
+   * ({@link ContactTagJobPort}). A failure is logged, not thrown — the row is the outbox (L-D41):
+   * the resume duty re-adds it when it is on, and the row stops blocking changes after 10 minutes.
+   */
+  async enqueueTagJob(job: ContactTagPreparedJob): Promise<void> {
+    const queue = this.ports.bulkActionQueue;
+    try {
+      if (queue === undefined) throw bulkActionUnavailableError();
+      await queue.enqueueContactBulkAction({
+        organizationPublicId: job.organizationPublicId,
+        channelAccountPublicId: job.channelAccountPublicId,
+        action: job.action,
+        tag: job.tag,
+        targetTag: job.targetTag,
+        contactPublicIds: null,
+        filter: tagHoldersFilter(job.tag),
+        actorUserPublicId: job.actorUserPublicId,
+        bulkActionToken: job.token,
+      });
+    } catch (error) {
+      logger.warn(
+        {
+          organizationPublicId: job.organizationPublicId,
+          action: job.action,
+          error_name: (error as Error | null)?.name,
+        },
+        'app.contact_tag.job_enqueue_failed',
+      );
+    }
   }
 
   /** A bulk piece's automation pause or resume (WC-36): the owner fields and the pause steps. */
@@ -1602,7 +1788,7 @@ export class ContactService {
     scope: OrganizationPrincipalDatabaseScope;
     channelAccountPublicId: string;
     limit: number;
-  }): Promise<ContactTagCountOutput[]> {
+  }): Promise<ContactTagCountOutput[] | SerializedContactTagListEntry[]> {
     return withAppDatabaseContext({
       scope,
       callback: async () => {
@@ -1620,7 +1806,14 @@ export class ContactService {
           channelAccountId,
           limit,
         });
-        return rows.map(serializeContactTagCount);
+        const catalog = this.ports.tagCatalog;
+        if (catalog === undefined) return rows.map(serializeContactTagCount);
+        const entries = await catalog.describeTagCounts({
+          organizationId: organization.id,
+          channelAccountId,
+          counts: rows,
+        });
+        return entries.map(serializeContactTagListEntry);
       },
     });
   }
@@ -1848,6 +2041,7 @@ export class ContactService {
     const counts = engagementCounts.get(row.id);
     const conversation =
       (await this.ports.conversationSummaryReader?.({ organizationId, contactId: row.id })) ?? null;
+    const linkClicks = await this.readLinkClicks({ organizationId, contactIds: [row.id] });
     const pausedBy = row.automations_off_by_user_id;
     const userPublicIds =
       pausedBy === null
@@ -1868,8 +2062,20 @@ export class ContactService {
       automations_paused_by_user_public_id:
         pausedBy === null ? null : (userPublicIds.get(pausedBy) ?? null),
       now: new Date(),
+      link_clicks: linkClicks.get(row.id) ?? 0,
       properties: propertyValues.get(row.id),
     });
+  }
+
+  /** The page's `counts.link_clicks` by contact id (BT3) — one batched read, inside the caller's unit. */
+  private async readLinkClicks(input: {
+    organizationId: number;
+    contactIds: readonly number[];
+  }): Promise<ReadonlyMap<number, number>> {
+    if (this.ports.linkClickCounter === undefined || input.contactIds.length === 0) {
+      return new Map();
+    }
+    return this.ports.linkClickCounter(input);
   }
 
   /**

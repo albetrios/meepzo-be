@@ -235,7 +235,7 @@ function reportTable(report: AppPartitionUpkeepTableReport): void {
 }
 
 /**
- * Keeps the fourteen time-split `app` tables' parts ready and drops the expired ones (feat-instagram-dm-
+ * Keeps the sixteen time-split `app` tables' parts ready and drops the expired ones (feat-instagram-dm-
  * sending WC-55, WC-48–WC-52; routes-final § 5.B WHC13, § 4.B AUC14, § 6.B SNC13; P92, P96, S17;
  * fix-dm-engine-hardening § 9 AW1, AW2, AW4, WC-16, WC-18; feat-instagram-inbox R3;
  * feat-instagram-engage R1–R2; feat-instagram-insights R1–R3).

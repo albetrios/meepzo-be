@@ -29,6 +29,9 @@
   "POST /api/v1/app/contacts/bulk-actions": "team",
   "POST /api/v1/app/contacts/bulk-deletions": "team",
   "GET /api/v1/app/contact-tags": "team",
+  "PATCH /api/v1/app/contact-tags/:contact_tag_id": "team",
+  "POST /api/v1/app/contact-tags/merge": "team",
+  "DELETE /api/v1/app/contact-tags/:contact_tag_id": "team",
   "GET /api/v1/app/automations": "team",
   "GET /api/v1/app/automations/:automation_id": "team",
   "GET /api/v1/app/automations/:automation_id/backfills/:automation_backfill_id": "team",
@@ -251,6 +254,7 @@
   "GET /api/v1/app/social/instagram/conversations/:instagram_conversation_id/messages": "team",
   "POST /api/v1/app/social/instagram/conversations/:instagram_conversation_id/messages": "team",
   "POST /api/v1/app/social/instagram/conversations/:instagram_conversation_id/messages/:instagram_conversation_message_id/reactions": "team",
+  "POST /api/v1/app/social/instagram/conversations/:instagram_conversation_id/messages/:instagram_conversation_message_id/retry": "team",
   "POST /api/v1/app/social/instagram/conversations/:instagram_conversation_id/typing": "team",
   "GET /api/v1/app/social/instagram/conversations/:instagram_conversation_id/notes": "team",
   "POST /api/v1/app/social/instagram/conversations/:instagram_conversation_id/notes": "team",
@@ -267,5 +271,6 @@
   "GET /api/v1/app/social/instagram/accounts/:channel_account_id/health": "team",
   "GET /api/v1/app/contacts/:contact_id/trace": "team",
   "GET /api/v1/app/social/instagram/accounts/:channel_account_id/comments/:instagram_comment_id/trace": "team",
-  "GET /api/v1/app/social/instagram/accounts/:channel_account_id/diagnostics": "team"
+  "GET /api/v1/app/social/instagram/accounts/:channel_account_id/diagnostics": "team",
+  "GET /l/:tracked_link_code": "both"
 }

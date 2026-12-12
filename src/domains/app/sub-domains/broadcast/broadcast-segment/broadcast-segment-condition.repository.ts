@@ -42,6 +42,7 @@ import {
 } from '@/domains/app/sub-domains/contact/contact-property/contact-property.schema.js';
 import type { ContactPropertyType } from '@/domains/app/sub-domains/contact/contact-property/contact-property.constants.js';
 import { broadcasts } from '@/domains/app/sub-domains/broadcast/broadcast.schema.js';
+import { tracked_links } from '@/domains/app/sub-domains/tracked-link/tracked-link.schema.js';
 import { BROADCAST_CANCELLABLE_STATUSES } from '@/domains/app/sub-domains/broadcast/broadcast.constants.js';
 import {
   SEGMENT_AUTOMATION_RUN_LOOKBACK_DAYS,
@@ -58,7 +59,10 @@ import { segments } from './broadcast-segment.schema.js';
 /**
  * The automations a tree names, as internal ids by public id (`aut_…`) — the builder reads runs by
  * internal id. The caller resolves every id the tree names first ({@link segmentAutomationPublicIds});
- * building SQL from a map that misses one throws (fix-broadcast-missing-automation B-08).
+ * building SQL from a map that misses one throws (fix-broadcast-missing-automation B-08). The
+ * broadcasts a `clicked_link` condition names (`brc_…`, {@link segmentClickedLinkPublicIds}) ride
+ * in the same map (feat-notifications-links-tags-and-inbox BT2): the two prefixes never collide, so
+ * every caller that passes the map through stays as it was.
  */
 export type SegmentAutomationIds = ReadonlyMap<string, number>;
 
@@ -109,6 +113,57 @@ function automationIdOf(automationIds: SegmentAutomationIds, publicId: string): 
     throw new Error(`segment condition names automation ${publicId}, which did not resolve`);
   }
   return automationId;
+}
+
+/**
+ * The internal id of a `brc_…` a `clicked_link` condition names (BT2) — as
+ * {@link automationIdOf}, a miss is a caller's bug and throws rather than match nobody (or, under
+ * `not_clicked`, everybody).
+ */
+function broadcastIdOf(automationIds: SegmentAutomationIds, publicId: string): number {
+  const broadcastId = automationIds.get(publicId);
+  if (broadcastId === undefined) {
+    throw new Error(`segment condition names broadcast ${publicId}, which did not resolve`);
+  }
+  return broadcastId;
+}
+
+/**
+ * The `clicked_link` condition (feat-notifications-links-tags-and-inbox BT1, L-D10) over her tracked
+ * links (`app.tracked_links`, one per sent button — repeat taps and crawlers never set
+ * `first_clicked_at`): `clicked` — one of them, of the named automation or broadcast (any when
+ * neither), was first opened within the window; `not_clicked` — one was made for her within the
+ * window and none was opened within it. The window is `within_days`, else the `automation` lookback.
+ */
+function clickedLinkCondition({
+  condition,
+  automationIds,
+}: {
+  condition: Extract<SegmentCondition, { field: 'clicked_link' }>;
+  automationIds: SegmentAutomationIds;
+}): SQL {
+  const since = daysAgo(condition.within_days ?? SEGMENT_AUTOMATION_RUN_LOOKBACK_DAYS);
+  let source: SQL | undefined;
+  if (condition.automation_id !== undefined) {
+    source = eq(
+      tracked_links.automation_id,
+      automationIdOf(automationIds, condition.automation_id),
+    );
+  } else if (condition.broadcast_id !== undefined) {
+    source = eq(tracked_links.broadcast_id, broadcastIdOf(automationIds, condition.broadcast_id));
+  }
+  const sourceFilter = source === undefined ? sql`` : sql`AND ${source}`;
+  const linkOfHers = (extra: SQL): SQL => sql`EXISTS (
+    SELECT 1 FROM ${tracked_links}
+    WHERE ${tracked_links.organization_id} = ${contacts.organization_id}
+      AND ${tracked_links.contact_id} = ${contacts.id}
+      ${sourceFilter}
+      AND ${extra}
+  )`;
+  const clicked = linkOfHers(sql`${tracked_links.first_clicked_at} >= ${since}`);
+  if (condition.state === 'clicked') return clicked;
+  const sent = linkOfHers(sql`${tracked_links.created_at} >= ${since}`);
+  return sql`(${sent} AND NOT ${clicked})`;
 }
 
 /** One of her runs of this automation started in the last 90 days, with `extra` (BC12). */
@@ -630,6 +685,8 @@ function conditionBodySql({
       return followedByAccountCondition(condition.value);
     case 'property':
       return propertyCondition({ condition, properties: references.properties });
+    case 'clicked_link':
+      return clickedLinkCondition({ condition, automationIds });
     default: {
       const unknownCondition: never = condition;
       throw new Error(
@@ -875,9 +932,44 @@ export function segmentAutomationPublicIds(
     if (item.field === 'came_in' && item.via === 'first_automation' && item.value !== undefined) {
       ids.add(item.value);
     }
+    if (item.field === 'clicked_link' && item.automation_id !== undefined) {
+      ids.add(item.automation_id);
+    }
   };
   for (const item of conditions.items) visit(item);
   return [...ids];
+}
+
+/**
+ * The automation and broadcast public ids the tree's `clicked_link` conditions name
+ * (feat-notifications-links-tags-and-inbox BT2).
+ *
+ * @remarks
+ * The automation ids are also in {@link segmentAutomationPublicIds} (one resolution for both); the
+ * segment routes read them apart to answer `404 automation_not_found` for a `clicked_link` id (§ 5.9)
+ * where the `automation` field answers `400`. The broadcast ids are resolved with
+ * {@link BroadcastSegmentConditionRepository.findAccountBroadcastIds} into the same map.
+ */
+export function segmentClickedLinkPublicIds(conditions: SegmentConditions): {
+  automationPublicIds: string[];
+  broadcastPublicIds: string[];
+} {
+  const automationPublicIds = new Set<string>();
+  const broadcastPublicIds = new Set<string>();
+  const visit = (item: SegmentConditions['items'][number]): void => {
+    if (!('field' in item)) {
+      for (const inner of item.items) visit(inner);
+      return;
+    }
+    if (item.field !== 'clicked_link') return;
+    if (item.automation_id !== undefined) automationPublicIds.add(item.automation_id);
+    if (item.broadcast_id !== undefined) broadcastPublicIds.add(item.broadcast_id);
+  };
+  for (const item of conditions.items) visit(item);
+  return {
+    automationPublicIds: [...automationPublicIds],
+    broadcastPublicIds: [...broadcastPublicIds],
+  };
 }
 
 /** Every custom property public id (`cprop_…`) a tree names — the `property` field (feat-audience R7). */
@@ -944,6 +1036,34 @@ export class BroadcastSegmentConditionRepository {
           eq(automations.channel_account_id, channelAccountId),
           inArray(automations.public_id, [...automationPublicIds]),
           liveOnly ? isNull(automations.deleted_at) : undefined,
+        ),
+      );
+    return new Map(rows.map((row) => [row.public_id, row.id]));
+  }
+
+  /**
+   * The account's broadcasts among `broadcastPublicIds` (deleted ones too — their tracked links
+   * stay), as internal ids by public id (feat-notifications-links-tags-and-inbox BT2). An id of
+   * another account or organization, or of a purged broadcast, is absent.
+   */
+  async findAccountBroadcastIds({
+    organizationId,
+    channelAccountId,
+    broadcastPublicIds,
+  }: {
+    organizationId: number;
+    channelAccountId: number;
+    broadcastPublicIds: readonly string[];
+  }): Promise<Map<string, number>> {
+    if (broadcastPublicIds.length === 0) return new Map();
+    const rows = await this.db()
+      .select({ id: broadcasts.id, public_id: broadcasts.public_id })
+      .from(broadcasts)
+      .where(
+        and(
+          eq(broadcasts.organization_id, organizationId),
+          eq(broadcasts.channel_account_id, channelAccountId),
+          inArray(broadcasts.public_id, [...broadcastPublicIds]),
         ),
       );
     return new Map(rows.map((row) => [row.public_id, row.id]));

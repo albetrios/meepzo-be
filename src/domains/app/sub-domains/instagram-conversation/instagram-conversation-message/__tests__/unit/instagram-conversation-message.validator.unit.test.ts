@@ -5,6 +5,7 @@ import {
   validateEmptyInstagramTypingBody,
   validateListInstagramConversationMessagesQuery,
   validateReactToInstagramMessageBody,
+  validateRetryInstagramTeamReplyBody,
   validateSendInstagramTeamReplyBody,
 } from '@/domains/app/sub-domains/instagram-conversation/instagram-conversation-message/instagram-conversation-message.validator.js';
 
@@ -74,5 +75,17 @@ describe('instagram-conversation-message.validator', () => {
     expect(() => validateEmptyInstagramTypingBody(undefined)).not.toThrow();
     expect(() => validateEmptyInstagramTypingBody({})).not.toThrow();
     expect(() => validateEmptyInstagramTypingBody({ on: true })).toThrow(ValidationError);
+  });
+
+  it('takes the retry’s confirm_resend, false when left out or the body is empty (A4 route 7)', () => {
+    expect(validateRetryInstagramTeamReplyBody({ confirm_resend: true })).toEqual({
+      confirmResend: true,
+    });
+    expect(validateRetryInstagramTeamReplyBody({})).toEqual({ confirmResend: false });
+    expect(validateRetryInstagramTeamReplyBody(undefined)).toEqual({ confirmResend: false });
+    expect(fieldsOf(() => validateRetryInstagramTeamReplyBody({ confirm_resend: 'yes' }))).toEqual([
+      'confirm_resend',
+    ]);
+    expect(() => validateRetryInstagramTeamReplyBody({ text: 'again' })).toThrow(ValidationError);
   });
 });

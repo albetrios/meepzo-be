@@ -349,7 +349,7 @@ export const userRoutesPlugin: FastifyPluginAsync = async (app) => {
       schema: {
         summary: 'Get my notification preferences',
         description:
-          "Returns the authenticated user's notification choices as the eight kinds (automation problem, contact details left, team change, billing, weekly summary, broadcast or past comments done, team inbox new message, team inbox reply window closing), each with its types and its EMAIL, IN_APP and WEB_PUSH channels — the effective value, `is_default` while never chosen, and `is_locked` for billing email, which is always sent.",
+          "Returns the authenticated user's notification choices as the eight kinds (automation problem, contact details left, team change, billing, weekly summary, broadcast or past comments done, team inbox new message, team inbox reply window closing), each with its types and its EMAIL, IN_APP and WEB_PUSH channels — the effective value, `is_default` while never chosen, `is_locked` for billing email, which is always sent, and `is_offered`: the eight kinds are sent by email only, so IN_APP and WEB_PUSH read `is_enabled: false` with `is_offered: false`; email is on by default for every kind.",
         tags: ['Notification Preferences'],
       },
     },
@@ -368,7 +368,7 @@ export const userRoutesPlugin: FastifyPluginAsync = async (app) => {
       schema: {
         summary: 'Save notification preferences',
         description:
-          'Saves 1–24 `{ kind, channel, is_enabled }` choices (no kind × channel twice; channels EMAIL, IN_APP, WEB_PUSH) — only the items sent change, each written for every type of its kind — and returns the whole preferences object. The retired kind `direct_message_limit` is accepted and ignored until the next release. Setting billing email off is 422 with reason `notification_preference_locked`.',
+          'Saves 1–24 `{ kind, channel, is_enabled }` choices (no kind × channel twice; channels EMAIL, IN_APP, WEB_PUSH) — only the items sent change, each written for every type of its kind — and returns the whole preferences object. The retired kind `direct_message_limit` is accepted and ignored until the next release. Setting billing email off is 422 with reason `notification_preference_locked`; setting a channel the kind does not offer (IN_APP, WEB_PUSH) on is 422 with reason `notification_channel_not_offered`, while setting it off is accepted and writes nothing.',
         tags: ['Notification Preferences'],
         body: PutNotificationPreferencesDto,
       },

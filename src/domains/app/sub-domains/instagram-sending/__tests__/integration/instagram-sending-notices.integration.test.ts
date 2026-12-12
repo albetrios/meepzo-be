@@ -4,6 +4,7 @@ import { env } from '@/shared/config/env.config.js';
 import { PRINCIPAL_SCOPE } from '@/infrastructure/database/contexts/database-context.js';
 import { seedAllPermissions } from '@/domains/tenancy/__tests__/factories/permission.factory.js';
 import { operatorQuery } from '@/tests/helpers/operator-database.js';
+import { readNotificationEmails } from '@/tests/helpers/notification-email.helper.js';
 import { createTestApp } from '@/tests/helpers/test-app.js';
 import { cleanupDatabase } from '@/tests/helpers/test-database.js';
 import {
@@ -55,9 +56,15 @@ describe('Instagram sending notices (R53)', () => {
   const scope = () => PRINCIPAL_SCOPE.JOB({ organizationPublicId: team.organization.public_id });
 
   async function inboxOf(type: string) {
-    return operatorQuery<{ user_id: number; data: Record<string, unknown> }[]>`
-      SELECT user_id::int AS user_id, data FROM notify.notifications
-      WHERE organization_id = ${team.organization.id} AND type = ${type} ORDER BY id`;
+    return (await readNotificationEmails({ type })).map((email) => {
+      const parts = email.dedupeKey.split(':');
+      return {
+        user_id: email.userId,
+        percent: Number(parts.at(-2)),
+        problem: parts.at(-3),
+        channel_account_id: parts.at(-4),
+      };
+    });
   }
 
   const editorIds = () => [team.owner.id, team.editor.id];
@@ -90,11 +97,10 @@ describe('Instagram sending notices (R53)', () => {
 
     await runInstagramOwnerProblemEmailJob({ now });
     const rows = await inboxOf('automation.stopped');
-    expect(rows.every((row) => row.data.problem === 'blocked')).toBe(true);
+    expect(rows.every((row) => row.problem === 'blocked')).toBe(true);
     expect(rows.map((row) => row.user_id)).toEqual(expect.arrayContaining(editorIds()));
     expect(rows.map((row) => row.user_id)).not.toContain(team.viewer.id);
     const told = rows.length;
-    expect(rows.every((row) => (row.data.channels as string[]).includes('email'))).toBe(true);
 
     // The next minute: nothing again for the block; a second block within 6 hours adds nothing.
     await operatorQuery`
@@ -106,8 +112,8 @@ describe('Instagram sending notices (R53)', () => {
     // 31 minutes on, the too-fast stop has lasted an hour: told as a long stop.
     await runInstagramOwnerProblemEmailJob({ now: new Date(now.getTime() + 31 * MINUTE) });
     const later = await inboxOf('automation.stopped');
-    expect(later.filter((row) => row.data.problem === 'long_stop')).toHaveLength(told);
-    expect(later.filter((row) => row.data.channel_account_id === short.public_id)).toHaveLength(0);
+    expect(later.filter((row) => row.problem === 'long_stop')).toHaveLength(told);
+    expect(later.filter((row) => row.channel_account_id === short.public_id)).toHaveLength(0);
   });
 
   it('the weekly summary and the grouped note read the app through its services (UN1)', async () => {

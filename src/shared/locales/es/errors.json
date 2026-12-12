@@ -123,6 +123,8 @@
     "segmentConditionsTooMany": "Un segmento admite como máximo 20 condiciones",
     "segmentAudienceSelection": "Envía segment_id o conditions, no ambos",
     "segmentConditionsForeignId": "Una automatización de las condiciones no es de esta cuenta",
+    "segmentConditionsForeignBroadcastId": "Una difusión de las condiciones no es de esta cuenta",
+    "segmentClickedLinkOneSource": "Envía automation_id o broadcast_id con clicked_link, no ambos",
     "conditionsNotJson": "Las condiciones no son un JSON válido",
     "conditionsTooLong": "Las condiciones son demasiado largas (como máximo 4000 caracteres de JSON)",
     "conditionsForeignProperty": "Una propiedad de las condiciones no es de esta cuenta",
@@ -157,7 +159,9 @@
     "entitlementOverrideExpiresAtPast": "El final debe estar en el futuro",
     "insightRangeOrder": "Elige una fecha de inicio igual o anterior a la fecha final",
     "insightRangeTooOld": "Elige fechas de los últimos {{months}} meses",
-    "insightRangeFuture": "Elige fechas hasta hoy"
+    "insightRangeFuture": "Elige fechas hasta hoy",
+    "contactTagName": "Escribe un nombre de etiqueta de 1 a 50 caracteres",
+    "contactTagMergeSources": "Elige de 1 a 20 etiquetas distintas para combinar, sin la etiqueta de destino"
   },
   "missingSessionCookie": "Falta la cookie de sesión",
   "disposableEmail": "Este dominio de correo no está permitido.",
@@ -284,6 +288,7 @@
   "defaultOrganizationUnavailable": "Elige como organización de inicio una organización de la que seas miembro activo",
   "teamOrganizationRequired": "Elige una organización de equipo como organización de inicio",
   "notificationPreferenceLocked": "Los correos de seguridad y de facturación siempre se envían y no se pueden desactivar",
+  "notificationChannelNotOffered": "Estas notificaciones solo se envían por correo; este canal no se puede activar",
   "planNotAvailableForBillingCycle": "Este plan no está disponible para el ciclo de facturación de tu suscripción",
   "paymentProviderUnavailable": "El proveedor de pagos no está disponible temporalmente. Vuelve a intentarlo.",
   "paymentDeclined": "El método de pago fue rechazado. Use otro método de pago e inténtelo de nuevo.",
@@ -361,6 +366,9 @@
   "mfaCodeWrong": "Ese código no es correcto. Revisa tu app de autenticación e inténtalo de nuevo.",
   "mfaLocked": "Demasiados códigos incorrectos. Espera unos minutos y vuelve a intentarlo o usa un código de recuperación.",
   "contactTagLimit": "Un contacto puede tener como máximo {{max}} etiquetas.",
+  "contactTagChangeRunning": "Otro cambio de esta etiqueta sigue en curso. Inténtalo de nuevo cuando termine.",
+  "contactTagChanged": "Esta etiqueta cambió desde que se abrió. Recarga e inténtalo de nuevo.",
+  "contactTagAccountMismatch": "No se pueden combinar etiquetas de cuentas distintas.",
   "savedReplyTitleTaken": "Otra respuesta guardada ya tiene este título.",
   "savedReplyLimitReached": "Tu organización puede guardar como máximo {{max}} respuestas. Elimina una antes de añadir otra.",
   "contactPropertyKeyTaken": "Esta cuenta ya tiene una propiedad con esta clave.",
@@ -445,6 +453,9 @@
   "instagramConversationNotTaken": "Nadie tiene esta conversación.",
   "instagramConversationWindowClosed": "La ventana de 24 horas del contacto está cerrada. Podrás responder cuando vuelva a escribir.",
   "instagramConversationNoteNotAuthor": "Solo el autor de la nota, o un miembro que puede eliminar contactos, puede quitar esta nota.",
+  "instagramMessageNotRetryable": "Esta respuesta no se puede reintentar: solo se puede volver a enviar una respuesta del equipo que falló.",
+  "instagramMessageMaybeDelivered": "Es posible que esta respuesta ya haya llegado al contacto. Confirma para enviarla de nuevo.",
   "instagramAccountSendingStopped": "Esta cuenta de Instagram no puede enviar ahora. Vuelve a conectarla o revisa su acceso.",
-  "metaUsageWait": "Instagram nos pidió ir más despacio. Inténtalo de nuevo en un momento."
+  "metaUsageWait": "Instagram nos pidió ir más despacio. Inténtalo de nuevo en un momento.",
+  "trackedLinkUnavailable": "Este enlace no se puede abrir ahora. Inténtalo de nuevo en un momento."
 }

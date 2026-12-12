@@ -12,6 +12,7 @@ vi.mock(
 );
 
 import { and, eq } from 'drizzle-orm';
+import { mail_outbox } from '@/infrastructure/mail/mail-outbox.schema.js';
 import type { FastifyInstance } from 'fastify';
 import { testApiPath } from '@/tests/helpers/test-api-prefix.helper.js';
 import {
@@ -357,16 +358,24 @@ describe('An invited person signs in (launch D84)', () => {
       expect(membership?.deleted_at).not.toBeNull();
       expect(membership?.delete_reason).toBe('declined');
 
+      // The `team_change` kind is email only (feat-notifications-links-tags-and-inbox NT1, L-D60):
+      // the inviter gets the email, no inbox row.
       const notices = await getOperatorDatabase()
-        .select({ user_id: notifications.user_id, message: notifications.message })
+        .select({ user_id: notifications.user_id })
         .from(notifications)
         .where(eq(notifications.type, 'membership.invite_declined'));
-      expect(notices).toEqual([
-        {
-          user_id: clinic.admin.id,
-          message: expect.stringContaining('declined your invitation to join Skin Studio Adajan'),
-        },
-      ]);
+      expect(notices).toEqual([]);
+      const emails = await getOperatorDatabase()
+        .select({ dedupeKey: mail_outbox.dedupe_key, subject: mail_outbox.subject })
+        .from(mail_outbox)
+        .where(
+          eq(
+            mail_outbox.dedupe_key,
+            `notification:membership.invite_declined:${invitationPublicId}:${clinic.admin.public_id}`,
+          ),
+        );
+      expect(emails).toHaveLength(1);
+      expect(emails[0]!.subject).toBe('Invitation declined');
 
       const acceptAfter = await act({
         inviteeToken,

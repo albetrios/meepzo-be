@@ -235,13 +235,13 @@ describe('Flow — one account’s audience end to end (feat-audience R12)', () 
     };
   }
 
-  /** Route 22: the account's tag counts as the team reads them. */
+  /** Route 22: the account's tag counts as the team reads them (catalog fields stay on the row). */
   async function readTagCounts(): Promise<Array<{ tag: string; contact_count: number }>> {
     const body = await getAsMember<Array<{ tag: string; contact_count: number }>>({
       token: team.viewerToken,
       url: `${CONTACT_TAGS_PATH}?channel_account_id=${account.channelAccountPublicId}`,
     });
-    return body.data;
+    return body.data.map((entry) => ({ tag: entry.tag, contact_count: entry.contact_count }));
   }
 
   /**

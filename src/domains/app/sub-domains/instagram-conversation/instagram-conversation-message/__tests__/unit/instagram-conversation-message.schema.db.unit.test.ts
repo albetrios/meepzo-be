@@ -10,6 +10,10 @@ import {
 import { createTestOrganization } from '@/tests/factories/organization.factory.js';
 import { createTestUser } from '@/tests/factories/user.factory.js';
 import { getOperatorDatabase, operatorQuery } from '@/tests/helpers/operator-database.js';
+import {
+  INSTAGRAM_CONVERSATION_MESSAGE_SENT_CONTENT_MAX_BYTES,
+  INSTAGRAM_CONVERSATION_MESSAGE_TAP_PAYLOAD_MAX_LENGTH,
+} from '@/domains/app/sub-domains/instagram-conversation/instagram-conversation-message/instagram-conversation-message.constants.js';
 import { cleanupDatabase } from '@/tests/helpers/test-database.js';
 
 /** The constraint a refused statement named, or `null` when it was not refused. */
@@ -25,7 +29,9 @@ async function constraintRefusing(statement: () => Promise<unknown>): Promise<st
 /**
  * `app.instagram_conversation_messages` (feat-instagram-inbox routes-final § 2.B.3, ROUTE row R3) against
  * the database: a message lands in its month part, once per Meta message id, the sender / kind lists, a
- * send status and a member exactly for team replies, the file cap, and the conversation cascade.
+ * send status and a member exactly for team replies, the file cap, and the conversation cascade; what we
+ * sent (`sent_content`, a JSON object of at most 16 KB) and a tap's payload (`tap_payload`, at most 1000
+ * characters) — feat-notifications-links-tags-and-inbox ROUTE row R6 (IXC1).
  */
 describe('app.instagram_conversation_messages (database)', () => {
   let organizationId: number;
@@ -127,6 +133,62 @@ describe('app.instagram_conversation_messages (database)', () => {
         insertMessage({ sender_type: 'team_member', send_status: 'sent' }),
       ),
     ).toBeNull();
+  });
+
+  it('keeps what we sent and a tap payload; both read null when not given (IXC1)', async () => {
+    const [plain] = await insertMessage();
+    expect(plain?.sent_content).toBeNull();
+    expect(plain?.tap_payload).toBeNull();
+
+    const sentContent = {
+      version_number: 2,
+      buttons: [{ title: 'Shop', kind: 'url' as const, url: 'https://example.com/shop' }],
+      quick_replies: [{ title: 'Yes' }],
+      cards: [
+        { title: 'Spring', subtitle: 'New in', buttons: [{ title: 'More', kind: 'tap' as const }] },
+      ],
+    };
+    const [sent] = await insertMessage({ sender_type: 'automation', sent_content: sentContent });
+    expect(sent?.sent_content).toEqual(sentContent);
+
+    const [tap] = await insertMessage({
+      kind: 'button_tap',
+      text: 'Shop',
+      tap_payload: 'automation:abc',
+    });
+    expect(tap?.tap_payload).toBe('automation:abc');
+  });
+
+  it('refuses a sent_content that is not an object or is over 16 KB, and a tap payload over 1000 characters', async () => {
+    expect(
+      await constraintRefusing(
+        () =>
+          operatorQuery`
+          INSERT INTO app.instagram_conversation_messages
+            (public_id, organization_id, instagram_conversation_id, channel_account_id, contact_id,
+             sender_type, kind, text, sent_at, sent_content)
+          VALUES (${generatePublicId('instagramConversationMessage')}, ${organizationId}, ${conversationId},
+            ${channelAccountId}, ${contactId}, 'automation', 'text', 'Hi', now(), '[]'::jsonb)`,
+      ),
+    ).toBe('chk_instagram_conversation_messages_sent_content');
+    const tooLarge = {
+      version_number: null,
+      quick_replies: [{ title: 'x'.repeat(INSTAGRAM_CONVERSATION_MESSAGE_SENT_CONTENT_MAX_BYTES) }],
+    };
+    expect(
+      await constraintRefusing(() =>
+        insertMessage({ sender_type: 'automation', sent_content: tooLarge }),
+      ),
+    ).toBe('chk_instagram_conversation_messages_sent_content');
+    // The column's own length (no named constraint): refused all the same.
+    expect(
+      await constraintRefusing(() =>
+        insertMessage({
+          kind: 'button_tap',
+          tap_payload: 'p'.repeat(INSTAGRAM_CONVERSATION_MESSAGE_TAP_PAYLOAD_MAX_LENGTH + 1),
+        }),
+      ),
+    ).not.toBeNull();
   });
 
   it('goes with its conversation (the key cascade)', async () => {

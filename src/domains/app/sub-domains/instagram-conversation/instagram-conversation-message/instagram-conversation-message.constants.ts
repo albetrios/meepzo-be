@@ -51,6 +51,24 @@ export const INSTAGRAM_CONVERSATION_MESSAGE_ATTACHMENTS_MAX = 10;
 export const INSTAGRAM_CONVERSATION_MESSAGE_FAILURE_REASON_MAX_LENGTH = 50;
 
 /**
+ * The largest `sent_content` (what we sent: buttons, quick replies, cards), in bytes of its JSON text
+ * (feat-notifications-links-tags-and-inbox routes-final IX2: 16 KB).
+ *
+ * @remarks
+ * Rationale: the most a composed message can carry (Meta's caps on buttons, quick replies and cards, with
+ * their titles and original URLs) fits well under 16 KB; the cap keeps one inbox row small. Consequences of
+ * change: decreasing → a large card message could fail its result save; increasing → larger inbox rows.
+ * Mirrored in the `chk_instagram_conversation_messages_sent_content` check. Last reviewed: 2026-12-11.
+ */
+export const INSTAGRAM_CONVERSATION_MESSAGE_SENT_CONTENT_MAX_BYTES = 16_384;
+
+/**
+ * The longest `tap_payload` kept from a button, starter or quick-reply tap (routes-final IX5, L-D23) —
+ * Meta's own cap on a postback and a quick-reply payload (1000 characters).
+ */
+export const INSTAGRAM_CONVERSATION_MESSAGE_TAP_PAYLOAD_MAX_LENGTH = 1000;
+
+/**
  * Days a conversation message part is kept after the end of its month (2.B.3, I-D5): the upkeep drops
  * the month part after this many days.
  *

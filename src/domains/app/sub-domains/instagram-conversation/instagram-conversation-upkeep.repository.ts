@@ -166,7 +166,11 @@ export class InstagramConversationUpkeepRepository {
     );
   }
 
-  /** Team replies still `sending` from before `sendingBefore` (WC-12); recent month parts only. */
+  /**
+   * Team replies still `sending` from before `sendingBefore` (WC-12); recent month parts only. A
+   * retried reply (A4 IX3) counts from its retry — its `sent_at` moved to the retry time — so a retry
+   * in flight is never settled `worker_lost` under it.
+   */
   async listStuckTeamReplies({
     sendingBefore,
     afterId,
@@ -184,6 +188,7 @@ export class InstagramConversationUpkeepRepository {
         JOIN tenancy.organizations o ON o.id = m.organization_id
         WHERE m.send_status = 'sending'
           AND m.created_at < ${sendingBefore.toISOString()}::timestamptz
+          AND m.sent_at < ${sendingBefore.toISOString()}::timestamptz
           AND m.sent_at > ${sendingBefore.toISOString()}::timestamptz - interval '2 days'
           AND m.id > ${afterId} AND o.deleted_at IS NULL
         ORDER BY m.id

@@ -4,12 +4,14 @@ import { DOMAINS_ROOT } from './constants.js';
 
 export function loadDomainPrefixMap(routesTsContent: string): Map<string, string> {
   const pluginToFolder = new Map<string, string>();
-  const importPattern = /import\s*\{\s*(\w+)\s*\}\s*from\s*'@\/domains\/([\w-]+)\//g;
+  // One import may name several plugins of a domain (`import { appRootRoutesPlugin, appRoutesPlugin }`).
+  const importPattern = /import\s*\{([^}]*)\}\s*from\s*'@\/domains\/([\w-]+)\//g;
   for (const importMatch of routesTsContent.matchAll(importPattern)) {
-    const pluginVariable = importMatch[1];
     const domainFolder = importMatch[2];
-    if (pluginVariable && domainFolder) {
-      pluginToFolder.set(pluginVariable, domainFolder);
+    if (!domainFolder) continue;
+    for (const name of (importMatch[1] ?? '').split(',')) {
+      const pluginVariable = name.trim();
+      if (/^\w+$/.test(pluginVariable)) pluginToFolder.set(pluginVariable, domainFolder);
     }
   }
 

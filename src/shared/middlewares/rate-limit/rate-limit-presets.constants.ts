@@ -348,6 +348,23 @@ export const PUBLIC_READ_RATE_LIMIT = {
 } as const;
 
 /**
+ * The public tracked-link redirect `GET /l/{tracked_link_code}` (feat-notifications-links-tags-and-
+ * inbox TL7): 3,000 opens per minute per client address before a 429 — an abuse cap only. A
+ * broadcast opened by many people behind one carrier address must keep redirecting, so the record
+ * of a click stops much earlier (300 per minute, the service's soft limit) while the redirect goes on.
+ */
+export const TRACKED_LINK_REDIRECT_RATE_LIMIT = {
+  config: {
+    rateLimit: {
+      max: RATE_LIMIT_CAPS_RELAXED ? 5000 : 3000,
+      timeWindow: MILLISECONDS_PER_MINUTE,
+      keyGenerator: buildRateLimitKeyFromIpAddress,
+      onExceeded: recordRouteRateLimitExceeded,
+    },
+  },
+} as const;
+
+/**
  * Organization-scoped mutations (100 req / 60s), keyed by organization + authenticated
  * actor (`organization:<id>:actor:<actorId>`). Per-actor namespacing prevents cross-tenant
  * exhaustion of a victim org's shared bucket and isolates members from one another

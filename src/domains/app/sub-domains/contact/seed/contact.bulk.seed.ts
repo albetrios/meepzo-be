@@ -16,6 +16,11 @@ import { getRequestDatabase } from '@/infrastructure/database/contexts/database-
 import { channel_accounts } from '@/domains/app/sub-domains/channel-account/channel-account.schema.js';
 import { contacts } from '@/domains/app/sub-domains/contact/contact.schema.js';
 import { contact_activities } from '@/domains/app/sub-domains/contact/contact-activity.schema.js';
+import { contact_tags } from '@/domains/app/sub-domains/contact/contact-tag/contact-tag.schema.js';
+import {
+  CONTACT_TAG_COLORS,
+  CONTACT_TAG_DEFAULT_COLOR,
+} from '@/domains/app/sub-domains/contact/contact-tag/contact-tag.constants.js';
 import { generatePublicId } from '@/shared/utils/identity/public-id.util.js';
 import { MILLISECONDS_PER_DAY } from '@/shared/constants/ttl.constants.js';
 import type { SeedContext, SeededOrg } from '@/scripts/seed/seed-contract.js';
@@ -143,6 +148,25 @@ async function seedContactsForOrganization({
     GROUP BY tag
     ON CONFLICT (organization_id, channel_account_id, tag)
     DO UPDATE SET contact_count = excluded.contact_count`);
+  // One tag row per held tag (feat-notifications-links-tags-and-inbox CG2), a few coloured so the
+  // tag screen shows colours; a re-run keeps the rows it made.
+  const heldTags = [...new Set(rows.flatMap((row) => row.contact.tags))].sort((left, right) =>
+    left.localeCompare(right),
+  );
+  if (heldTags.length > 0) {
+    await database
+      .insert(contact_tags)
+      .values(
+        heldTags.map((name, index) => ({
+          public_id: generatePublicId('contactTag'),
+          organization_id: organization.id,
+          channel_account_id: account.id,
+          name,
+          color: CONTACT_TAG_COLORS[index % CONTACT_TAG_COLORS.length] ?? CONTACT_TAG_DEFAULT_COLOR,
+        })),
+      )
+      .onConflictDoNothing();
+  }
   return inserted.length;
 }
 
@@ -156,7 +180,7 @@ async function seedContactsForOrganization({
  * read its oldest live Instagram channel account (none → skip), then insert
  * `SEEDED_CONTACTS_PER_ACCOUNT` contacts with `ON CONFLICT DO NOTHING`, an activity row for each one
  * inserted, and the account's tag counts recomputed. Side effects: inserts into `app.contacts`,
- * `app.contact_activities` and `app.contact_tag_counts`. Failure modes: warns and
+ * `app.contact_activities`, `app.contact_tag_counts` and `app.contact_tags`. Failure modes: warns and
  * returns early when the registry has no organizations; otherwise propagates database errors.
  */
 export async function seedContactsBulk(context: SeedContext): Promise<void> {

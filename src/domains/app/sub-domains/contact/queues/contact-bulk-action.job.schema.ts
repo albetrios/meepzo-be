@@ -44,6 +44,8 @@ export const contactBulkActionTaskInputSchema = z
     channelAccountPublicId: publicIdSchema('channelAccount'),
     action: z.enum(CONTACT_BULK_ACTION_KINDS),
     tag: z.string().min(1).max(50).nullable(),
+    /** `rename_tag`'s new name (CG6) — optional, so a job added before it still parses. */
+    targetTag: z.string().min(1).max(50).nullable().optional(),
     contactPublicIds: z
       .array(publicIdSchema('contact'))
       .min(1)
@@ -124,6 +126,7 @@ export function toContactBulkActionPieceInput(
     channelAccountPublicId: taskInput.channelAccountPublicId,
     action: taskInput.action,
     tag: taskInput.tag,
+    targetTag: taskInput.targetTag ?? null,
     contactPublicIds: taskInput.contactPublicIds,
     filter: taskInput.filter,
     actorUserPublicId: taskInput.actorUserPublicId,

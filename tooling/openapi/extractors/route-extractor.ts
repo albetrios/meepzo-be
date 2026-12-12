@@ -1,5 +1,6 @@
 import { readdirSync, readFileSync, statSync } from 'node:fs';
-import { join } from 'node:path';
+import { join, relative } from 'node:path';
+import { ROOT_MOUNTED_ROUTE_FILES } from '@tooling/openapi/route-catalog/constants.js';
 
 export type ExtractedRoute = { method: string; path: string };
 
@@ -75,7 +76,12 @@ export function collectRoutes(): ExtractedRoute[] {
   for (const [domain, prefix] of Object.entries(DOMAIN_PREFIXES)) {
     const domainDirectory = join(ROUTES_DIRECTORY, domain);
     for (const filePath of findRouteFiles(domainDirectory)) {
-      for (const { method, path } of extractRoutesFromFile(filePath, prefix)) {
+      // A root-mounted file (the tracked-link redirect `/l/...`, A4 TL3) registers outside the
+      // domain prefix, exactly as `src/routes.ts` mounts it.
+      const isRootMounted = ROOT_MOUNTED_ROUTE_FILES.has(
+        relative(ROUTES_DIRECTORY, filePath).split('\\').join('/'),
+      );
+      for (const { method, path } of extractRoutesFromFile(filePath, isRootMounted ? '' : prefix)) {
         addRoute(method, path);
       }
     }

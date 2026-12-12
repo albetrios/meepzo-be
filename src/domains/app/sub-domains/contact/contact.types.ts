@@ -70,6 +70,8 @@ export interface ContactOutput {
   last_broadcast_at: string | null;
   /** Her last DM, story reply or tap + 24 h − 15 min is still ahead. */
   is_chat_open: boolean;
+  /** Her counts (feat-notifications-links-tags-and-inbox BT3). */
+  counts: ContactCountsOutput;
   /**
    * The automation of her newest open run (`running` or `waiting`) — `{ id: aut_…, name }` — or
    * `null` when she is in no automation (feat-audience CT8, AU-A4).
@@ -83,6 +85,15 @@ export interface ContactOutput {
   properties: Record<string, ContactPropertyValueOutput>;
   created_at: string;
   updated_at: string;
+}
+
+/**
+ * A contact's counts (feat-notifications-links-tags-and-inbox BT3, F10): `link_clicks` — how many of
+ * our tracked links she opened, one per sent button (repeat taps and link previews never count,
+ * L-D10). At the final merge B3's `messages_sent`, `comments`, `automations_triggered` join it (BT4).
+ */
+export interface ContactCountsOutput {
+  link_clicks: number;
 }
 
 /** One custom property value as the Contact shows it (feat-audience CT15). */
@@ -134,8 +145,8 @@ export interface ContactDetailOutput extends ContactOutput {
 /**
  * The Contact detail's `counts` (feat-audience CT10, AU-D13): integers, never null, read at request
  * time from the stored rows — so `messages_sent` and `automations_triggered` shrink as those rows
- * age out (messages after 12 months, runs after about 3–6). The object stays open for a later
- * `link_clicks`.
+ * age out (messages after 12 months, runs after about 3–6). `link_clicks` is how many of our
+ * tracked links she opened (feat-notifications-links-tags-and-inbox BT3).
  */
 export interface ContactDetailCountsOutput {
   /**
@@ -147,6 +158,8 @@ export interface ContactDetailCountsOutput {
   comments: number;
   /** Every stored run of hers, whatever its status; kept about 3–6 months. */
   automations_triggered: number;
+  /** How many of our tracked links she opened (feat-notifications-links-tags-and-inbox BT3). */
+  link_clicks: number;
 }
 
 /**
@@ -610,6 +623,11 @@ export interface ContactBulkActionJobInput {
   action: ContactBulkActionKind;
   /** The tag of `add_tag` / `remove_tag`; `null` for the pause actions and `delete`. */
   tag: string | null;
+  /**
+   * `rename_tag`'s new name (feat-notifications-links-tags-and-inbox CG6); absent or `null` for every
+   * other action.
+   */
+  targetTag?: string | null;
   /** Exactly one of the two selections. */
   contactPublicIds: readonly string[] | null;
   /** The list filters (route 18's, without sort and paging) as sent — the wire shape (CB1). */
@@ -651,6 +669,8 @@ export interface ContactBulkActionPieceInput {
   channelAccountPublicId: string;
   action: ContactBulkActionKind;
   tag: string | null;
+  /** `rename_tag`'s new name (CG6); absent or `null` for every other action. */
+  targetTag?: string | null;
   contactPublicIds: readonly string[] | null;
   /**
    * The stored filter as the job carries it — unchecked; the piece re-reads it strictly and a filter
@@ -804,6 +824,17 @@ export interface ContactConversationSummary {
   unread_count: number;
   last_message_at: Date;
 }
+
+/**
+ * The tracked links' batched count of the links each contact opened (routes 18, 19 — `counts.link_clicks`,
+ * feat-notifications-links-tags-and-inbox BT3): one read for a page of contacts, run inside the
+ * caller's unit; a contact who opened none is absent (read as 0). Contacts never import the
+ * tracked-link folder.
+ */
+export type ContactLinkClickCounter = (input: {
+  organizationId: number;
+  contactIds: readonly number[];
+}) => Promise<ReadonlyMap<number, number>>;
 
 /**
  * The channel inbox's reader of her conversation summary (route 19, feat-instagram-inbox R7) — run

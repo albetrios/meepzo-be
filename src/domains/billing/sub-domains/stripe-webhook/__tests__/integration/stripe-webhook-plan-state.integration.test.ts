@@ -471,11 +471,16 @@ describe('Stripe webhook — the plan-state cases (R26)', () => {
 
     await update('past_due', new Date(Date.now() - 10_000));
     expect(planStateEvents).toEqual([]);
-    // Entering the grace is a failed payment: the billing managers are told once (WC-57, P318).
-    const told = await operatorQuery<Array<{ type: string }>>`
+    // Entering the grace is a failed payment: the billing managers are told once (WC-57, P318) —
+    // by email only, no inbox row (feat-notifications-links-tags-and-inbox NT1).
+    const told = await operatorQuery<Array<{ dedupe_key: string }>>`
+      SELECT dedupe_key FROM auth.mail_outbox
+      WHERE dedupe_key LIKE 'notification:billing.payment_failed:payment-failed:%'`;
+    expect(told).toHaveLength(1);
+    const inbox = await operatorQuery<Array<{ type: string }>>`
       SELECT type FROM notify.notifications
       WHERE organization_id = ${organization.id} AND type = 'billing.payment_failed'`;
-    expect(told).toHaveLength(1);
+    expect(inbox).toHaveLength(0);
 
     await update('active', new Date());
     expect(planStateEvents).toEqual([

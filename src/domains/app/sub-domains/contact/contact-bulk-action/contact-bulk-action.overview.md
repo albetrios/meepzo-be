@@ -21,10 +21,10 @@ answer is unchanged, D29); its random `token` is the handle its jobs carry.
 - `contact-bulk-action.schema.ts` — `app.contact_bulk_actions`: the account key (`CASCADE`), the
   unique token, a delete's snapshot `selected_contact_ids` (`bigint[]`, the matched contacts' internal
   ids ascending — migration `20261209170000_app_contact_bulk_actions_selected_contact_ids.sql`), the
-  checks (action one of `CONTACT_BULK_ACTION_KINDS` — route 21's four and `delete`; tag only for the
+  checks (action one of `CONTACT_BULK_ACTION_KINDS` — route 21's four, `rename_tag` and `delete`; tag only for the
   tag actions — none for the pause actions and `delete`; a snapshot only on a `delete`, of at most
   `CONTACT_BULK_ACTION_MATCH_MAX_COUNT` (100,000) ids; status, `finished_at` exactly when not running
-  — migration `20261209084408_app_contact_bulk_actions_delete.sql` for `delete`), the running /
+  — migration `20261211150030_contact_bulk_actions_delete_and_rename_tag.sql` keeps `delete` and `rename_tag` together), the running /
   finished / account indexes and RLS
 - `contact-bulk-action.repository.ts` — `insert` (the route's commit, any kind; a delete's snapshot
   taken in the same `INSERT` from the contact repository's `ARRAY(SELECT …)`), `lockByToken` (`FOR

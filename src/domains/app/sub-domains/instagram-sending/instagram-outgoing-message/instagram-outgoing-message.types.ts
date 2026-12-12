@@ -14,6 +14,7 @@ import type {
 import type { InstagramOutgoingMessageKey } from './instagram-outgoing-message.repository.js';
 import type { InstagramSendAttemptKey } from './instagram-send-attempt.repository.js';
 import type { WorkerDatabaseHandle } from '@/infrastructure/queue/worker-runtime/worker-processor.util.js';
+import type { InstagramConversationMessageSentContent } from '@/domains/app/sub-domains/instagram-conversation/instagram-conversation-message/instagram-conversation-message.schema.js';
 
 /**
  * The run engine's save-result entry point (4.B `AutomationRunService.recordMessageResult`, AU35) —
@@ -110,9 +111,16 @@ export interface InstagramSendResultInput {
   /**
    * What a sent DM said and the file it carried (feat-instagram-inbox CVC2) — the save writes it to
    * her conversation; a sent public reply's text goes to its run's result (the comment log's copy,
-   * fix-instagram-automation-test-run AR2); absent for a refusal, a stop or a hide.
+   * fix-instagram-automation-test-run AR2); absent for a refusal, a stop or a hide. `content` — the
+   * buttons, quick replies or cards it sent (A4 IX1–IX2), the inbox message's `sent_content`.
    */
-  sent?: { text: string | null; uploadPublicId: string | null } | undefined;
+  sent?:
+    | {
+        text: string | null;
+        uploadPublicId: string | null;
+        content?: InstagramConversationMessageSentContent | null | undefined;
+      }
+    | undefined;
   errorCode: number | null;
   errorSubcode: number | null;
   /** `sent` or a group of 6.A.10. */

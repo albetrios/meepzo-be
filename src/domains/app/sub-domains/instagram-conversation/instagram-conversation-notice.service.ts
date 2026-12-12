@@ -6,6 +6,7 @@ import {
 import type { RequestScopedPostgresDatabase } from '@/infrastructure/database/contexts/database-context-runtime.js';
 import { logger } from '@/shared/utils/infrastructure/logger.util.js';
 import { notifyOrganizationKind } from '@/domains/notify/sub-domains/notification/notification-notice.service.js';
+import { buildNotificationThrottleSlotKey } from '@/shared/constants/notification.constants.js';
 import {
   contactChatWindowEndsAt,
   contactChatWindowStartedAt,
@@ -56,7 +57,7 @@ export function instagramConversationClosingWindowLookback(now: Date): Date {
  *
  * @remarks
  * - **Algorithm:** one read of the subject, then one `notifyOrganizationKind` per conversation;
- *   the new message is keyed by the message (`instagram-conversation-new-message:<igcm_…>`), the
+ *   the new message by the conversation and its 15-minute slot (`instagram-conversation-new-message:<igcv_…>:<slot>`, NT5), the
  *   window by the conversation and the start of the window that ends last
  *   (`instagram-conversation-window-closing:<igcv_…>:<start>`) — once per window.
  * - **Failure modes:** the new-message notice is caught and logged (a notice never undoes the
@@ -69,8 +70,9 @@ export class InstagramConversationNoticeService {
    * Tells the holder (else the editors) of a new DM, inside the intake's unit of work.
    *
    * @remarks
-   * Algorithm: the subject read on the intake's handle, then the notice. Failure modes: none thrown
-   * — logged with ids only. Side effects: the notice.
+   * Algorithm: the subject read on the intake's handle, then the notice, keyed by the conversation
+   * and the 15-minute slot of `now` — so a burst of DMs sends one email per slot (NT5). Failure
+   * modes: none thrown — logged with ids only. Side effects: the notice.
    */
   async tellNewMessage({
     scope,
@@ -78,12 +80,15 @@ export class InstagramConversationNoticeService {
     organizationId,
     conversationId,
     messagePublicId,
+    now = new Date(),
   }: {
     scope: OrganizationPrincipalDatabaseScope;
     databaseHandle: RequestScopedPostgresDatabase;
     organizationId: number;
     conversationId: number;
     messagePublicId: string;
+    /** The DM's arrival; picks the 15-minute slot of the notice's key (NT5). */
+    now?: Date;
   }): Promise<void> {
     try {
       // In a savepoint of the intake's transaction: a failed statement here rolls back to it and
@@ -100,7 +105,7 @@ export class InstagramConversationNoticeService {
           scope,
           type: 'instagram.conversation_new_message',
           copy: noticeCopy({ key: 'instagramConversationNewMessage', subject }),
-          dedupeKey: `instagram-conversation-new-message:${messagePublicId}`,
+          dedupeKey: `instagram-conversation-new-message:${subject.public_id}:${buildNotificationThrottleSlotKey(now)}`,
           actionPath: `${INSTAGRAM_INBOX_FRONTEND_PATH}/${subject.public_id}`,
           subjectUserId: subject.holder_user_id,
           data: { instagram_conversation_id: subject.public_id },

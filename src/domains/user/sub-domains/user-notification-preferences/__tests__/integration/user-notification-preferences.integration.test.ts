@@ -87,6 +87,45 @@ describe('User Notification Preferences Sub-Domain — Integration', () => {
       );
     });
 
+    it.each(['IN_APP', 'WEB_PUSH'] as const)(
+      'returns 422 notification_channel_not_offered for %s on (the eight kinds are email only — NT2)',
+      async (channel) => {
+        const user = await createTestUser();
+        const token = await generateTestToken({ userId: user.public_id });
+        const response = await injectAuthenticated(app, {
+          method: 'PUT',
+          url: testApiPath('/users/me/notification-preferences'),
+          token,
+          payload: {
+            kinds: [{ kind: 'instagram_conversation_new_message', channel, is_enabled: true }],
+          },
+        });
+        expect(response.statusCode, response.body).toBe(422);
+        expect((response.json() as { error: { reason: string } }).error.reason).toBe(
+          'notification_channel_not_offered',
+        );
+      },
+    );
+
+    it('accepts a not-offered channel set off and writes nothing for it (NT2)', async () => {
+      const user = await createTestUser();
+      const token = await generateTestToken({ userId: user.public_id });
+      const response = await injectAuthenticated(app, {
+        method: 'PUT',
+        url: testApiPath('/users/me/notification-preferences'),
+        token,
+        payload: { kinds: [{ kind: 'team_change', channel: 'IN_APP', is_enabled: false }] },
+      });
+      expect(response.statusCode, response.body).toBe(200);
+      expect(channelOf(response.json(), 'team_change', 'IN_APP')).toEqual({
+        channel: 'IN_APP',
+        is_enabled: false,
+        is_default: true,
+        is_locked: false,
+        is_offered: false,
+      });
+    });
+
     it('saves one kind × channel for every type of the kind and answers the whole object', async () => {
       const user = await createTestUser();
       const token = await generateTestToken({ userId: user.public_id });
@@ -95,19 +134,20 @@ describe('User Notification Preferences Sub-Domain — Integration', () => {
         url: testApiPath('/users/me/notification-preferences'),
         token,
         payload: {
-          kinds: [{ kind: 'broadcast_or_past_comments_done', channel: 'EMAIL', is_enabled: true }],
+          kinds: [{ kind: 'broadcast_or_past_comments_done', channel: 'EMAIL', is_enabled: false }],
         },
       });
       expect(response.statusCode, response.body).toBe(200);
       expect(channelOf(response.json(), 'broadcast_or_past_comments_done', 'EMAIL')).toEqual({
         channel: 'EMAIL',
-        is_enabled: true,
+        is_enabled: false,
         is_default: false,
         is_locked: false,
+        is_offered: true,
       });
       // The others keep their defaults (only the items sent change).
       expect(channelOf(response.json(), 'contact_details_left', 'EMAIL')).toMatchObject({
-        is_enabled: false,
+        is_enabled: true,
         is_default: true,
       });
     });
@@ -122,7 +162,7 @@ describe('User Notification Preferences Sub-Domain — Integration', () => {
       expect(response.statusCode).toBe(401);
     });
 
-    it('answers the eight kinds with their defaults before any choice (AC-14.5)', async () => {
+    it('answers the eight kinds with their defaults before any choice: email on, in-app and push off and not offered (NT1, NT3, NT4)', async () => {
       const user = await createTestUser();
       const token = await generateTestToken({ userId: user.public_id });
 
@@ -136,11 +176,24 @@ describe('User Notification Preferences Sub-Domain — Integration', () => {
       const body = response.json() as { data: { kinds: unknown[] } };
       expect(body.data.kinds).toHaveLength(8);
       expect(channelOf(body, 'direct_message_limit', 'EMAIL')).toBeUndefined();
-      expect(channelOf(body, 'contact_details_left', 'EMAIL')).toMatchObject({ is_enabled: false });
-      expect(channelOf(body, 'broadcast_or_past_comments_done', 'EMAIL')).toMatchObject({
-        is_enabled: false,
+      expect(channelOf(body, 'contact_details_left', 'EMAIL')).toMatchObject({
+        is_enabled: true,
+        is_offered: true,
       });
-      expect(channelOf(body, 'weekly_summary', 'IN_APP')).toMatchObject({ is_enabled: false });
+      expect(channelOf(body, 'broadcast_or_past_comments_done', 'EMAIL')).toMatchObject({
+        is_enabled: true,
+      });
+      expect(channelOf(body, 'instagram_conversation_new_message', 'EMAIL')).toMatchObject({
+        is_enabled: true,
+      });
+      expect(channelOf(body, 'automation_problem', 'IN_APP')).toMatchObject({
+        is_enabled: false,
+        is_offered: false,
+      });
+      expect(channelOf(body, 'weekly_summary', 'WEB_PUSH')).toMatchObject({
+        is_enabled: false,
+        is_offered: false,
+      });
       expect(channelOf(body, 'billing', 'EMAIL')).toMatchObject({
         is_enabled: true,
         is_locked: true,

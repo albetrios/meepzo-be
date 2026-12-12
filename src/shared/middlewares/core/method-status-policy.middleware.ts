@@ -2,14 +2,19 @@ import type { FastifyInstance } from 'fastify';
 
 /**
  * The named exceptions to the method→success-status policy: `"METHOD /full/route/pattern"` →
- * the one success status that route answers instead. Exactly one entry (P85, routes-final § 10
+ * the one success status that route answers instead. Two routes (P85, routes-final § 10
  * ATQ2): Apple's form callback, a top-level browser navigation Apple posts, answers `303` with
- * `Location` (POST-then-GET) to the app page. Read by this middleware, by the success-status gates
+ * `Location` (POST-then-GET) to the app page; the public tracked-link redirect (its `GET` and the
+ * `HEAD` Fastify adds) answers `302` to the stored URL (feat-notifications-links-tags-and-inbox TL2). Read by this middleware, by the success-status gates
  * (`validate:route-success-statuses`, `validate:route-success-coverage` through
  * `route-success-status.helper.ts`) and pinned by `method-status-policy.middleware.unit.test.ts`.
  */
 export const METHOD_STATUS_POLICY_EXCEPTIONS: ReadonlyMap<string, number> = new Map([
   ['POST /api/v1/auth/oauth/apple/callback', 303],
+  // The public tracked-link redirect (feat-notifications-links-tags-and-inbox TL2): a person's tap,
+  // a browser navigation — 302 with Location, never cached.
+  ['GET /l/:tracked_link_code', 302],
+  ['HEAD /l/:tracked_link_code', 302],
 ]);
 
 /**
@@ -23,8 +28,9 @@ export const METHOD_STATUS_POLICY_EXCEPTIONS: ReadonlyMap<string, number> = new 
  * | PATCH   | 200            |
  * | DELETE  | 204            |
  *
- * There are deliberately **no exemptions except one**: success is 200 for every method except
- * DELETE (204), and the single named exception is Apple's form callback, which answers 303
+ * There are deliberately **no exemptions except two**: success is 200 for every method except
+ * DELETE (204), and the two named exceptions are Apple's form callback, which answers 303, and the
+ * tracked-link redirect `GET /l/:tracked_link_code` (and its `HEAD`), which answers 302
  * ({@link METHOD_STATUS_POLICY_EXCEPTIONS}, P85).
  * This is the Stripe-shaped uniform model: `200 OK` is true for a create, true for an idempotent
  * replay of that create, and true for a future upsert — where `201 Created` lies on the replay

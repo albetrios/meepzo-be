@@ -55,6 +55,11 @@ const EXPECTED_PUBLIC_ROUTES: readonly string[] = [
   // emailed token (SHA-256 matched in a SECURITY DEFINER resolver; a wrong token or id is one 404),
   // 30 a minute per IP; an optional bearer only tells whether the signed-in email is the invited one.
   'POST /api/v1/tenancy/membership-invitations/:membership_invitation_id/preview',
+  // Tracked link (A4 routes-final § 1, TL1–TL8): the redirect a DM button opens, at the root path —
+  // the code (12 [a-z0-9]) is matched in a SECURITY DEFINER resolver that returns only the
+  // organization's public id; the destination is only ever the stored URL (no open redirect);
+  // 3,000 a minute per IP, clicks recorded only under 300 a minute per IP.
+  'GET /l/:tracked_link_code',
 ];
 
 describe('Security: public route allowlist', () => {

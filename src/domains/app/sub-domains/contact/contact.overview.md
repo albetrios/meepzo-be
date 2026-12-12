@@ -23,7 +23,13 @@ retries her failed messages (25–26, `…/failed-messages/summary` · `/retry`)
 sending port (`ChannelSendingPorts`, 6.B) and the run engine's reader (`ContactRunEventReader`),
 ROUTE row R19. Her erase cancels her waiting messages (`contact_deleted`) and a pause or opt-out
 skips them (`contact_excluded` · `opted_out`) in the same commit. Every tag change is an event in the nested
-[contact tag events](contact-tag-event/contact-tag-event.overview.md) (3.B, ROUTE row R11). Her custom property
+[contact tag events](contact-tag-event/contact-tag-event.overview.md) (3.B, ROUTE row R11). The list (18),
+the detail (19) and the update's answer (20) carry `counts.link_clicks` — how many of her tracked
+links she opened (feat-notifications-links-tags-and-inbox R10, BTC2) — read once per page through
+the `ContactServicePorts.linkClickCounter` port, which the app container wires to the
+[tracked-link](../tracked-link/tracked-link.overview.md) service (one `GROUP BY contact_id`), so
+`contact/` imports no other sub-domain for it.
+Her custom property
 values (`properties`) are the nested [contact properties](contact-property/contact-property.overview.md)'
 (feat-audience § 1.B, ROUTE row R7): shown on the list and the detail, set and cleared by route 20, deleted by her
 erase. An Owner or Admin exports one account's contacts as CSV through the nested
@@ -76,6 +82,9 @@ in pages through `ContactService.readExportPage` (`ContactRepository.listExportP
   channel
 - `contact-tag-event/` — nested: `app.contact_tag_events`, one row per tag change written in its
   commit, handed to intake after it; no routes
+- [`contact-tag/`](contact-tag/contact-tag.overview.md) — nested: `app.contact_tags`, the tag screen's rows and
+  routes 3–5 (rename / recolour, merge, delete) of feat-notifications-links-tags-and-inbox § 2; its jobs are this
+  folder's bulk action (`rename_tag`, `remove_tag`)
 - `contact-property/` — nested: `app.contact_properties` and `app.contact_property_values`, routes RC-1 … RC-5
   (feat-audience § 1.B, R7); the contact service reads and writes her values through
   `ContactServicePorts.propertyValues` (`ContactPropertyValuesPort`, the property service — CT15, CT16), and the
@@ -226,7 +235,7 @@ in pages through `ContactService.readExportPage` (`ContactRepository.listExportP
   lateral probe per row read. The detail's `open_run_count` keeps its own count over
   `app.automation_runs`.
 - **Engagement counts (feat-audience R6, CT10, AU-D13):** the detail and the PATCH answer — never
-  the list — carry `counts { messages_sent, comments, automations_triggered }`, integers, never
+  the list — carry `counts { messages_sent, comments, automations_triggered, link_clicks }`, integers, never
   null, read at request time from the stored rows by `readEngagementCounts` (batched over contact
   ids, so the export reuses it): `automations_triggered` = every stored run whatever its status
   (`countAutomationRunsByContact`, on `idx_automation_runs_contact` beside `open_run_count`);
@@ -234,7 +243,7 @@ in pages through `ContactService.readExportPage` (`ContactRepository.listExportP
   in the Instagram app included (AU-A13), never hers — the app-level inbox reader's count through
   the `messagesSentCounter` port; `comments` mirrors her `comment_count`, which stays on the
   Contact (AU-A23). No counter column: the counts shrink as runs (about 3–6 months) and messages
-  (12 months) age out — accepted by AU-D13. The object stays open for a later `link_clicks`.
+  (12 months) age out — accepted by AU-D13. `link_clicks` is how many of her tracked links she opened.
 - **One filter language (feat-audience R1, CT1–CT3, CT13, CT14):** `conditions` (route 18, and
   route 21's `filter.conditions`) is the segment condition tree as URL-encoded JSON text, 2–4,000
   characters, AND-ed with the flat filters; every flat filter is a twin condition of the same

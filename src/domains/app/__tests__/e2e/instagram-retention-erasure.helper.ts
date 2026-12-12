@@ -897,6 +897,30 @@ export async function writeEngageHistoryOf({
       FROM app.contacts WHERE organization_id = ${organizationId} AND id = ${contactId}`;
 }
 
+/**
+ * One contact tag per channel account, and one tracked link with one counted click per broadcast
+ * (feat-notifications-links-tags-and-inbox R1, R5) — so the organization delete is seen removing
+ * `app.contact_tags`, `app.tracked_links` and `app.tracked_link_clicks` too. Runs after
+ * `writeBroadcastHistory`, whose broadcast the link names.
+ */
+export async function writeTagAndLinkHistory(organizationId: number): Promise<void> {
+  await operatorQuery`
+    INSERT INTO app.contact_tags (public_id, organization_id, channel_account_id, name)
+    SELECT 'ctag_' || lpad(id::text, 21, '0'), organization_id, id, 'vip'
+      FROM app.channel_accounts WHERE organization_id = ${organizationId}`;
+  await operatorQuery`
+    INSERT INTO app.tracked_links (organization_id, channel_account_id, code, instagram_outgoing_message_public_id,
+      slot, contact_id, broadcast_id, target_url, first_clicked_at, counted_click_count)
+    SELECT b.organization_id, b.channel_account_id, lpad(b.id::text, 12, '0'), 'igo_' || lpad(b.id::text, 21, '0'),
+           'button_1', c.id, b.id, 'https://example.com/a', now(), 1
+      FROM app.broadcasts b
+      JOIN LATERAL (SELECT id FROM app.contacts WHERE organization_id = b.organization_id ORDER BY id LIMIT 1) c ON true
+     WHERE b.organization_id = ${organizationId}`;
+  await operatorQuery`
+    INSERT INTO app.tracked_link_clicks (organization_id, tracked_link_id, clicked_at, client, is_counted)
+    SELECT organization_id, id, now(), 'person', true FROM app.tracked_links WHERE organization_id = ${organizationId}`;
+}
+
 /** The custom property value {@link writeCustomPropertyHistory} gives a person — hers to erase. */
 export function nicknameOf(person: TestInstagramPerson): string {
   return `${person.username.split('.')[0]}-private-nickname`;

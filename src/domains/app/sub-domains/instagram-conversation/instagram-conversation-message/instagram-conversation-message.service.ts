@@ -59,15 +59,21 @@ import {
   type InstagramConversationMessageViewRow,
 } from './instagram-conversation-message.repository.js';
 import { serializeInstagramConversationMessage } from './instagram-conversation-message.serializer.js';
-import { conversationMessagePreview } from './instagram-conversation-message.util.js';
+import {
+  boundedSentContent,
+  conversationMessagePreview,
+  tapPublicIdsOf,
+} from './instagram-conversation-message.util.js';
 import { INSTAGRAM_CONVERSATION_UNCOUNTED_MESSAGE_KINDS } from './instagram-conversation-message.constants.js';
 import type {
   InstagramConversationMessageListInput,
   InstagramConversationMessageOutput,
   InstagramConversationMessagePageOutput,
   InstagramConversationMessageRecorder,
+  InstagramConversationMessageTapNames,
   InstagramMessageReactionInput,
   InstagramTeamReplyInput,
+  InstagramTeamReplyRetryInput,
   RecordInboundConversationMessageInput,
   RecordInstagramAppConversationMessageInput,
   RecordSentConversationMessageInput,
@@ -115,6 +121,16 @@ const UNAVAILABLE_GROUPS: ReadonlySet<string> = new Set([
  */
 const MAYBE_DELIVERED_GROUPS: ReadonlySet<string> = new Set(['no_answer']);
 
+/**
+ * The failure reasons a retry (A4 IX4) re-sends only with `confirm_resend`: Meta's "maybe sent"
+ * answer, and `worker_lost` — the inbox upkeep (WC-12) settled a reply left `sending`, so the call
+ * may have reached Meta before the request ended (the paced sender never resends it either).
+ */
+const RETRY_CONFIRM_REASONS: ReadonlySet<string> = new Set([
+  ...MAYBE_DELIVERED_GROUPS,
+  'worker_lost',
+]);
+
 /** A team reply whose file reached Meta but whose text did not: `sent`, with this reason. */
 const TEXT_NOT_SENT_REASON = 'text_not_sent';
 
@@ -131,6 +147,9 @@ function isCopyPending(attachment: InstagramConversationMessageAttachment): bool
 const TEAM_REPLY_SETTLE_ATTEMPTS = 2;
 
 /** What a team reply's Meta outcome saves on its row (CV5). */
+/** The kinds of file a team reply sends to Meta. */
+type TeamReplyFileKind = 'image' | 'audio' | 'file';
+
 interface TeamReplySettlement {
   sendStatus: 'sent' | 'failed';
   metaMessageId: string | null;
@@ -212,6 +231,26 @@ function messageNotFoundError(): NotFoundError {
   );
 }
 
+/**
+ * `409 instagram_message_not_retryable` (A4 routes-final § 3.9): not a failed team reply, already
+ * `sending` again, or its file no longer usable.
+ */
+function messageNotRetryableError(): ConflictError {
+  return new ConflictError('errors:instagramMessageNotRetryable').withReason(
+    'instagram_message_not_retryable',
+  );
+}
+
+/**
+ * `409 instagram_message_maybe_delivered` (A4 IX4): the reply failed with `no_answer` or
+ * `worker_lost` — Meta may have delivered it — and the body did not say `confirm_resend: true`.
+ */
+function messageMaybeDeliveredError(): ConflictError {
+  return new ConflictError('errors:instagramMessageMaybeDelivered').withReason(
+    'instagram_message_maybe_delivered',
+  );
+}
+
 /** `409 instagram_conversation_window_closed` with the window's end (2.B.9). */
 function windowClosedError(windowEndsAt: Date | null): ConflictError {
   return new ConflictError('errors:instagramConversationWindowClosed')
@@ -253,8 +292,8 @@ function windowEndOf(conversation: InstagramConversationViewRow): Date | null {
 
 /**
  * The team inbox's messages (feat-instagram-inbox routes-final § 2.B, ROUTE row R8): route 164's
- * thread, route 165's team reply sent directly, route 166's reaction, route 163's typing, route
- * 162's mark seen on open — and the one writer the webhook intake and the sender's result save call
+ * thread, route 165's team reply sent directly and the retry of a failed one (A4 route 7), route
+ * 166's reaction, route 163's typing, route 162's mark seen on open — and the one writer the webhook intake and the sender's result save call
  * (K1, {@link InstagramConversationMessageRecorder}).
  *
  * @remarks
@@ -293,8 +332,9 @@ export class InstagramConversationMessageService implements InstagramConversatio
    * One page of a conversation's messages, newest first (route 164).
    *
    * @remarks
-   * Algorithm: one unit — the read check, the conversation (404), the keyset page. Failure modes:
-   * `404 instagram_conversation_not_found`, `404 team_organization_required`. Side effects: none.
+   * Algorithm: one unit — the read check, the conversation (404), the keyset page, the names its
+   * taps show (A4 IX5). Failure modes: `404 instagram_conversation_not_found`, `404
+   * team_organization_required`. Side effects: none.
    */
   async listMessages({
     scope,
@@ -327,9 +367,15 @@ export class InstagramConversationMessageService implements InstagramConversatio
           rows: page.items,
         });
         const named = await this.nameSenders(page.items);
+        const tapNames = await this.readTapNames({ organizationId, rows: page.items });
         return {
           items: named.map((row) =>
-            serializeInstagramConversationMessage({ row, now, copy_links: copyLinks }),
+            serializeInstagramConversationMessage({
+              row,
+              now,
+              copy_links: copyLinks,
+              tap_names: tapNames,
+            }),
           ),
           limit: page.limit,
           has_more: page.has_more,
@@ -515,17 +561,29 @@ export class InstagramConversationMessageService implements InstagramConversatio
     scope,
     key,
     settlement,
+    restoreSentAt,
+    afterSettled,
   }: {
     scope: OrganizationPrincipalDatabaseScope;
     key: { organizationId: number; messageId: number; sentAt: Date };
     settlement: TeamReplySettlement;
+    /** A failed retry's original `sent_at`, put back (A4 IX3). */
+    restoreSentAt?: Date | undefined;
+    /** Run in the settlement's unit once it settled the row (a retry's newest message). */
+    afterSettled?: (() => Promise<void>) | undefined;
   }): Promise<boolean> {
     for (let attempt = 1; attempt <= TEAM_REPLY_SETTLE_ATTEMPTS; attempt += 1) {
       try {
         await withAppDatabaseContext({
           scope,
-          callback: () =>
-            new InstagramConversationMessageRepository().finishTeamReply({ ...key, ...settlement }),
+          callback: async () => {
+            const isFinished = await new InstagramConversationMessageRepository().finishTeamReply({
+              ...key,
+              ...settlement,
+              restoreSentAt,
+            });
+            if (isFinished) await afterSettled?.();
+          },
         });
         return true;
       } catch (error) {
@@ -611,6 +669,193 @@ export class InstagramConversationMessageService implements InstagramConversatio
   }
 
   /**
+   * Re-sends a failed team reply (A4 routes-final § 3 route 7, IX3, IX4): the same message, the same
+   * way — its stored text, file and the message it answers — on the same row and id.
+   *
+   * @remarks
+   * - **Algorithm:** a read unit — the write check (`422` personal organization), the conversation
+   *   and the message (`404`), a failed team reply (`409 instagram_message_not_retryable`), a
+   *   `no_answer` or `worker_lost` failure only with `confirm_resend`
+   *   (`409 instagram_message_maybe_delivered`), her
+   *   24-hour window (`409 instagram_conversation_window_closed`); the account guards and the file's
+   *   Meta id as for a reply; one guarded update takes the row (`sending`, `sent_at` = the retry
+   *   time — of two retries at once only one takes it, the other `409`); Meta's send after the
+   *   commit; the settlement as a reply's — `sent` keeps the retry time and moves the conversation's
+   *   newest message, `failed` puts `sent_at` back.
+   * - **Failure modes:** as a reply: nothing reached Meta → `503 instagram_unavailable` or the stop's
+   *   `409` (the row `failed` again, with its reason); maybe reached Meta → the `200` the key
+   *   replays (`failed` `no_answer`).
+   * - **Side effects:** the message row and the conversation's newest message; Meta calls. No second
+   *   message, no response count, no saved-reply use, no assignment — the first try did those.
+   * - **Notes:** an API key may retry (the reply keeps its member).
+   */
+  async retryTeamReply({
+    caller,
+    conversationPublicId,
+    messagePublicId,
+    input,
+  }: {
+    caller: InstagramConversationCaller;
+    conversationPublicId: string;
+    messagePublicId: string;
+    input: InstagramTeamReplyRetryInput;
+  }): Promise<InstagramConversationMessageOutput> {
+    const { scope } = caller;
+    const prepared = await withAppDatabaseContext({
+      scope,
+      callback: async () => {
+        const organizationId = await this.requireTeamOrganizationId({ scope, isWrite: true });
+        const conversation = await this.readConversation({ organizationId, conversationPublicId });
+        const message = await new InstagramConversationMessageRepository().findViewByPublicId({
+          organizationId,
+          conversationId: conversation.id,
+          messagePublicId,
+        });
+        if (message === null) throw messageNotFoundError();
+        if (message.sender_type !== 'team_member' || message.send_status !== 'failed') {
+          throw messageNotRetryableError();
+        }
+        if (
+          message.failure_reason !== null &&
+          RETRY_CONFIRM_REASONS.has(message.failure_reason) &&
+          !input.confirmResend
+        ) {
+          throw messageMaybeDeliveredError();
+        }
+        this.assertWindowOpen(conversation);
+        return { organizationId, conversation, message };
+      },
+    });
+    const { organizationId, conversation, message } = prepared;
+    const access = await this.readGuardedAccess({ scope, conversation });
+    const file = await this.resolveRetryFile({ scope, access, message });
+    const retryAt = new Date();
+    const claimed = await withAppDatabaseContext({
+      scope,
+      callback: () =>
+        new InstagramConversationMessageRepository().claimFailedTeamReply({
+          organizationId,
+          conversationId: conversation.id,
+          messageId: message.id,
+          sentAt: message.sent_at,
+          failureReason: message.failure_reason,
+          retryAt,
+        }),
+    });
+    if (claimed === null) throw messageNotRetryableError();
+    let textFailure: unknown = null;
+    const outcome = await this.callMeta({
+      scope,
+      access,
+      call: async (recordUsage) => {
+        const result = await this.sendReplyToMeta({
+          access,
+          recipientInstagramUserId: conversation.contact_instagram_user_id ?? '',
+          text: message.text,
+          file,
+          replyToMetaMessageId: message.reply_to_meta_message_id,
+          recordUsage,
+        });
+        textFailure = result.textFailure;
+        return result.metaMessageId;
+      },
+    });
+    const settlement = await this.settlementOf({ scope, access, outcome, textFailure });
+    const isSent = settlement.sendStatus === 'sent';
+    const isSettled = await this.settleTeamReply({
+      scope,
+      key: { organizationId, messageId: claimed.id, sentAt: retryAt },
+      settlement,
+      ...(isSent ? {} : { restoreSentAt: message.sent_at }),
+      ...(isSent
+        ? {
+            afterSettled: () =>
+              this.moveNewestMessageToRetry({
+                organizationId,
+                conversationPublicId,
+                text: message.text,
+                sentAt: retryAt,
+              }),
+          }
+        : {}),
+    });
+    if (
+      outcome.kind === 'failed' &&
+      outcome.error !== null &&
+      !MAYBE_DELIVERED_GROUPS.has(outcome.group)
+    ) {
+      throw outcome.error;
+    }
+    return this.readTeamReplyAnswer({
+      scope,
+      organizationId,
+      conversationId: conversation.id,
+      saved: { ...claimed, sent_at: isSent ? retryAt : message.sent_at },
+      settlement,
+      isSettled,
+    });
+  }
+
+  /**
+   * A retried reply's file (A4 IX3): its stored upload's Meta id, kept or uploaded as for a reply;
+   * `null` for a text reply. A file no longer usable is `409 instagram_message_not_retryable` — the
+   * reply can no longer be sent the same way.
+   */
+  private async resolveRetryFile({
+    scope,
+    access,
+    message,
+  }: {
+    scope: OrganizationPrincipalDatabaseScope;
+    access: InstagramSendAccess;
+    message: InstagramConversationMessageViewRow;
+  }): Promise<{ attachmentId: string; kind: TeamReplyFileKind } | null> {
+    if (message.kind === 'text') return null;
+    const uploadPublicId = message.attachments[0]?.upload_id ?? null;
+    if (uploadPublicId === null) throw messageNotRetryableError();
+    return this.resolveFile({
+      scope,
+      access,
+      uploadPublicId,
+      unusableError: messageNotRetryableError,
+    });
+  }
+
+  /**
+   * A retry that went through is the conversation's newest message at its retry time (A4 IX3 —
+   * the thread order she saw): the newest-message columns only, in the settlement's unit.
+   */
+  private async moveNewestMessageToRetry({
+    organizationId,
+    conversationPublicId,
+    text,
+    sentAt,
+  }: {
+    organizationId: number;
+    conversationPublicId: string;
+    text: string | null;
+    sentAt: Date;
+  }): Promise<void> {
+    const conversations = new InstagramConversationRepository();
+    const locked = await conversations.findViewByPublicId({
+      organizationId,
+      conversationPublicId,
+      lock: true,
+    });
+    if (locked === null) return;
+    await conversations.update({
+      organizationId,
+      conversationId: locked.id,
+      change: newestMessageChange({
+        conversation: locked,
+        sentAt,
+        senderType: 'team_member',
+        text,
+      }),
+    });
+  }
+
+  /**
    * Reacts to one of her messages, or takes the reaction back (route 166) — sent to Meta only;
    * nothing is stored.
    *
@@ -667,6 +912,14 @@ export class InstagramConversationMessageService implements InstagramConversatio
     });
     if (outcome.kind === 'failed') throw outcome.error ?? instagramUnavailableError(undefined);
     const [named] = await this.nameSenders([prepared.message]);
+    const tapNames = await withAppDatabaseContext({
+      scope,
+      callback: () =>
+        this.readTapNames({
+          organizationId: prepared.conversation.organization_id,
+          rows: [prepared.message],
+        }),
+    });
     // Without its files' links: a key on route 166 is optional, and Meta's signed link must never
     // sit in the idempotency cache (route 164 serves the links).
     const withoutLinks = {
@@ -682,6 +935,7 @@ export class InstagramConversationMessageService implements InstagramConversatio
         ? { ...named, attachments: withoutLinks.attachments }
         : { ...withoutLinks, sent_by_first_name: null, sent_by_last_name: null },
       now: new Date(),
+      tap_names: tapNames,
     });
   }
 
@@ -803,6 +1057,8 @@ export class InstagramConversationMessageService implements InstagramConversatio
       attachments: input.message.attachments,
       reply_to_meta_message_id: input.message.replyToMetaMessageId,
       reaction: input.message.reaction,
+      // A button, starter or quick-reply tap's raw payload (A4 IX5) — read back as a typed `tap`.
+      tap_payload: input.message.tapPayload ?? null,
       meta_message_id: input.message.metaMessageId,
       sent_at: input.sentAt,
     });
@@ -940,9 +1196,10 @@ export class InstagramConversationMessageService implements InstagramConversatio
    * in the save's unit — once per Meta id.
    *
    * @remarks
-   * Algorithm: the Meta-id look-up, the lock-or-create, the insert with the copies, the newest
-   * message. Failure modes: a database error rolls the result save back. Side effects: one message
-   * row and the conversation row.
+   * Algorithm: the Meta-id look-up, the lock-or-create, the insert with the copies and what it sent
+   * beyond the text (`sent_content`, A4 IX1 — dropped to `null` past the 16 KB check, so the save
+   * never fails on it), the newest message. Failure modes: a database error rolls the result save
+   * back. Side effects: one message row and the conversation row.
    */
   async recordSentMessage(input: RecordSentConversationMessageInput): Promise<void> {
     const messages = new InstagramConversationMessageRepository(input.databaseHandle);
@@ -983,6 +1240,8 @@ export class InstagramConversationMessageService implements InstagramConversatio
                 meta_url_expires_at: null,
               },
             ],
+      // What we sent beyond the text (A4 IX1): written here only, from the composer's content.
+      sent_content: boundedSentContent(input.sentContent),
       meta_message_id: input.metaMessageId,
       automation_id: input.automationId,
       automation_run_id: input.automationRunId,
@@ -1365,6 +1624,22 @@ export class InstagramConversationMessageService implements InstagramConversatio
     });
   }
 
+  /** The names the rows' taps show (A4 IX5), inside the caller's unit — none read when no tap names one. */
+  private readTapNames({
+    organizationId,
+    rows,
+  }: {
+    organizationId: number;
+    rows: readonly { tap_payload: string | null }[];
+  }): Promise<InstagramConversationMessageTapNames> {
+    const { automationPublicIds, broadcastPublicIds } = tapPublicIdsOf(rows);
+    return new InstagramConversationMessageRepository().findTapNames({
+      organizationId,
+      automationPublicIds,
+      broadcastPublicIds,
+    });
+  }
+
   /** Route 164's links to our copies, by upload id, inside the caller's unit (R11). */
   private async readCopyLinks({
     organizationId,
@@ -1419,21 +1694,26 @@ export class InstagramConversationMessageService implements InstagramConversatio
     return access;
   }
 
-  /** The file's Meta id and kind for a reply (`400` for an unusable upload). */
+  /** The file's Meta id and kind for a reply (`400` for an unusable upload, unless told otherwise). */
   private async resolveFile({
     scope,
     access,
     uploadPublicId,
+    unusableError,
   }: {
     scope: OrganizationPrincipalDatabaseScope;
     access: InstagramSendAccess;
     uploadPublicId: string;
-  }): Promise<{ attachmentId: string; kind: 'image' | 'audio' | 'file' }> {
-    const unusable = () =>
-      fieldValidationError({
-        field: 'upload_id',
-        messageKey: 'errors:validation.instagramConversationUpload',
-      });
+    /** The error for a file no longer usable; default the reply's `400` on `upload_id`. */
+    unusableError?: (() => Error) | undefined;
+  }): Promise<{ attachmentId: string; kind: TeamReplyFileKind }> {
+    const unusable =
+      unusableError ??
+      (() =>
+        fieldValidationError({
+          field: 'upload_id',
+          messageKey: 'errors:validation.instagramConversationUpload',
+        }));
     const usable = await this.dependencies.filePort.findUsableMessageFile({
       scope,
       uploadPublicId,
@@ -1469,7 +1749,7 @@ export class InstagramConversationMessageService implements InstagramConversatio
     access: InstagramSendAccess;
     recipientInstagramUserId: string;
     text: string | null;
-    file: { attachmentId: string; kind: 'image' | 'audio' | 'file' } | null;
+    file: { attachmentId: string; kind: TeamReplyFileKind } | null;
     replyToMetaMessageId: string | null;
     recordUsage: ReturnType<InstagramSendAccessService['buildUsageRecorder']>;
   }): Promise<{ metaMessageId: string | null; textFailure: unknown }> {

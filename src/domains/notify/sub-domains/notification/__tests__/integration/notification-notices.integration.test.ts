@@ -45,7 +45,7 @@ vi.setConfig({ testTimeout: 60_000, hookTimeout: 60_000 });
  * The notices of 11.D and the kinds' recipients against Postgres (feat-instagram-dm-sending UN12,
  * UN13, UN2, WC-58, WC-63, ROUTE row R53 — AC-14.8, AC-14.9, AC-8.8): the weekly summary's sweep
  * by each organization's own Monday 09:00, the summary once per member and week, the grouped
- * contact-details note in-app only by default, one pending note per account, the "past comments
+ * contact-details note by email only (feat-notifications-links-tags-and-inbox NT1, NT4), one pending note per account, the "past comments
  * done" notice to who started it plus Owner and Admin, and the team's alert email.
  */
 describe('Notification notices — weekly summary, grouped notes, kinds (R53)', () => {
@@ -114,8 +114,8 @@ describe('Notification notices — weekly summary, grouped notes, kinds (R53)', 
   }
 
   async function outboxWith(prefix: string) {
-    return operatorQuery<{ dedupe_key: string }[]>`
-      SELECT dedupe_key FROM auth.mail_outbox WHERE dedupe_key LIKE ${`${prefix}%`} ORDER BY dedupe_key`;
+    return operatorQuery<{ dedupe_key: string; subject: string }[]>`
+      SELECT dedupe_key, subject FROM auth.mail_outbox WHERE dedupe_key LIKE ${`${prefix}%`} ORDER BY dedupe_key`;
   }
 
   const busyWeek: WeeklySummary = {
@@ -193,8 +193,10 @@ describe('Notification notices — weekly summary, grouped notes, kinds (R53)', 
       expect(email.text_body ?? email.html).toContain('This month so far: 400 DMs.');
     }
 
-    // A restart runs the job again: the outbox keeps one email per member.
-    await processNotificationWeeklySummaryJob({ jobData, port });
+    // A restart runs the job again: with no inbox rows the once-check finds the key in the outbox
+    // (NT6) — nothing more is written, and the outbox keeps one email per member.
+    const second = await processNotificationWeeklySummaryJob({ jobData, port });
+    expect(second).toEqual({ outcome: 'deduplicated' });
     expect(await outboxWith(prefix)).toHaveLength(3);
     const [since, until] = [
       port.readWeeklySummary.mock.calls[0]![0]!.since,
@@ -203,7 +205,7 @@ describe('Notification notices — weekly summary, grouped notes, kinds (R53)', 
     expect(until.getTime() - since.getTime()).toBe(7 * 24 * 60 * 60 * 1000);
   });
 
-  it('three details in an hour make one in-app note of 3 for Owner and Editor, no email by default; none left makes nothing (AC-14.9)', async () => {
+  it('three details in an hour make one email note of 3 for Owner and Editor, no inbox row (NT1, NT4); none left makes nothing (AC-14.9)', async () => {
     const { organization, owner, editor } = await setupTeam();
     const jobData = {
       organizationPublicId: organization.public_id,
@@ -222,10 +224,13 @@ describe('Notification notices — weekly summary, grouped notes, kinds (R53)', 
       port: { countContactsWithDetailsLeft: async () => ({ count: 3, username: 'acme.shop' }) },
     });
     expect(sent).toMatchObject({ outcome: 'sent', count: 3 });
-    const inbox = await inboxOf(organization.id, 'contact.details_left');
-    expect(inbox.map((row) => row.user_id).sort()).toEqual([owner.id, editor.id].sort());
-    expect(inbox[0]!.message).toBe('3 new contacts left details on @acme.shop.');
-    expect(await outboxWith('notification:contact.details_left:')).toHaveLength(0);
+    expect(await inboxOf(organization.id, 'contact.details_left')).toHaveLength(0);
+    const emails = await outboxWith('notification:contact.details_left:');
+    expect(emails.map((row) => row.dedupe_key.split(':').at(-1)).sort()).toEqual(
+      [owner.public_id, editor.public_id].sort(),
+    );
+    // The body is scrubbed once sent; the subject stays.
+    expect(emails[0]!.subject).toBe('New contact details');
   });
 
   it('one pending note per account: a second detail adds nothing, a detail after the note opens a new window (UN13)', async () => {
@@ -267,7 +272,7 @@ describe('Notification notices — weekly summary, grouped notes, kinds (R53)', 
     }
   });
 
-  it('"past comments done" goes in-app to who started it and the Owner, never the Viewer, and emails no one by default (AC-8.8)', async () => {
+  it('"past comments done" emails who started it and the Owner, never the Viewer, and writes no inbox row (AC-8.8, NT1, NT4)', async () => {
     const { organization, owner, editor } = await setupTeam();
     const scope = PRINCIPAL_SCOPE.JOB({ organizationPublicId: organization.public_id });
     const notified = await withAppDatabaseContext({
@@ -285,12 +290,12 @@ describe('Notification notices — weekly summary, grouped notes, kinds (R53)', 
         }),
     });
     expect(notified.recipientCount).toBe(2);
-    const inbox = await inboxOf(organization.id, 'automation.backfill_done');
-    expect(inbox.map((row) => row.user_id).sort()).toEqual([owner.id, editor.id].sort());
-    expect(inbox[0]!.message).toBe(
-      'Price reply finished reading past comments: 40 found, 12 matched, 12 replies queued.',
+    expect(await inboxOf(organization.id, 'automation.backfill_done')).toHaveLength(0);
+    const emails = await outboxWith('notification:automation.backfill_done:');
+    expect(emails.map((row) => row.dedupe_key.split(':').at(-1)).sort()).toEqual(
+      [owner.public_id, editor.public_id].sort(),
     );
-    expect(await outboxWith('notification:automation.backfill_done:')).toHaveLength(0);
+    expect(emails[0]!.subject).toBe('Past comments done');
   });
 
   it('a team alert emails the team once per key', async () => {

@@ -954,7 +954,7 @@ const WORKER_QUEUE_REGISTRATION_DEFINITIONS: WorkerQueueRegistrationDefinition[]
     create: () => createAutomationTombstoneRetentionWorker(),
   }),
   // feat-instagram-dm-sending WC-55 (WHC13, P96, P410 — ROUTE row R49): the shared upkeep of the
-  // fourteen time-split app tables — parts made 14 days ahead (60, one part per commit, with
+  // sixteen time-split app tables — parts made 14 days ahead (60, one part per commit, with
   // SCALED_SWEEPS_ENABLED — fix-dm-engine-hardening AW1, AW2) daily and at worker start, expired parts
   // dropped hourly (webhook events and keys, send attempts, messages, broadcast recipients with the
   // flag on, comment logs, conversation messages, run events, runs: WC-48–WC-52, WC-18; the engage

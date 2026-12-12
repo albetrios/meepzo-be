@@ -5,12 +5,14 @@ import {
   emptyInstagramTypingBodyDto,
   listInstagramConversationMessagesQueryDto,
   reactToInstagramMessageBodyDto,
+  retryInstagramTeamReplyBodyDto,
   sendInstagramTeamReplyBodyDto,
 } from './instagram-conversation-message.dto.js';
 import type {
   InstagramConversationMessageListInput,
   InstagramMessageReactionInput,
   InstagramTeamReplyInput,
+  InstagramTeamReplyRetryInput,
 } from './instagram-conversation-message.types.js';
 
 /**
@@ -71,6 +73,18 @@ export function validateSendInstagramTeamReplyBody(data: unknown): InstagramTeam
 export function validateReactToInstagramMessageBody(data: unknown): InstagramMessageReactionInput {
   const parsed = parseWithSchema({ schema: reactToInstagramMessageBodyDto, data });
   return { reaction: parsed.emoji ?? null };
+}
+
+/**
+ * Parses route 7's body (A4 routes-final § 3.8): `confirm_resend`, `false` when left out or when
+ * the body is empty.
+ *
+ * @remarks
+ * Failure modes: `ValidationError` (`400`) on a non-boolean `confirm_resend` or an unknown field.
+ */
+export function validateRetryInstagramTeamReplyBody(data: unknown): InstagramTeamReplyRetryInput {
+  const parsed = parseWithSchema({ schema: retryInstagramTeamReplyBodyDto, data });
+  return { confirmResend: parsed?.confirm_resend ?? false };
 }
 
 /**

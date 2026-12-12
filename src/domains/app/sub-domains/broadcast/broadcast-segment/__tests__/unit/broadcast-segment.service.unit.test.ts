@@ -28,6 +28,7 @@ vi.mock('@/infrastructure/database/contexts/database-context.js', async (importO
 const conditionLookup = vi.hoisted(() => ({
   findAccountAutomationIds: vi.fn(async () => new Map<string, number>()),
   findAccountProperties: vi.fn(async () => new Map()),
+  findAccountBroadcastIds: vi.fn(async () => new Map<string, number>()),
 }));
 vi.mock(
   '@/domains/app/sub-domains/broadcast/broadcast-segment/broadcast-segment-condition.repository.js',
@@ -38,6 +39,7 @@ vi.mock(
       BroadcastSegmentConditionRepository: class {
         findAccountAutomationIds = conditionLookup.findAccountAutomationIds;
         findAccountProperties = conditionLookup.findAccountProperties;
+        findAccountBroadcastIds = conditionLookup.findAccountBroadcastIds;
       },
     };
   },

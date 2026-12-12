@@ -48,20 +48,26 @@ export const CONTACT_BULK_ACTION_MATCH_MAX_COUNT = 100_000;
 export const CONTACT_BULK_ACTION_PIECE_SIZE = 500;
 
 /** The bulk actions route 21 takes (CT7). */
-export const CONTACT_BULK_ACTIONS = [
+export const CONTACT_ROUTE_BULK_ACTIONS = [
   'add_tag',
   'remove_tag',
   'pause_automations',
   'resume_automations',
 ] as const;
 
+/**
+ * Every bulk action a row and its jobs may carry: route 21's, plus `rename_tag` — started only by
+ * the tag routes (rename, merge), never offered on route 21 (A4 CG6).
+ */
+export const CONTACT_BULK_ACTIONS = [...CONTACT_ROUTE_BULK_ACTIONS, 'rename_tag'] as const;
+
 /** One of {@link CONTACT_BULK_ACTIONS}. */
 export type ContactBulkAction = (typeof CONTACT_BULK_ACTIONS)[number];
 
 /**
- * Every kind a bulk action row stores (feat-audience CB3, CB7, CBC4): route 21's four actions and
- * `delete` — the bulk erase of `POST /app/contacts/bulk-deletions`, which route 21 never accepts.
- * Mirrors `chk_contact_bulk_actions_action`.
+ * Every kind a bulk action row stores (feat-audience CB3, CB7, CBC4): route 21's four actions,
+ * `rename_tag`, and `delete` — the bulk erase of `POST /app/contacts/bulk-deletions`, which route 21
+ * never accepts. Mirrors `chk_contact_bulk_actions_action`.
  */
 export const CONTACT_BULK_ACTION_KINDS = [...CONTACT_BULK_ACTIONS, 'delete'] as const;
 

@@ -15,6 +15,7 @@ import { INSTAGRAM_MENTION_KEEP_DAYS } from '@/domains/app/sub-domains/instagram
 import { INSTAGRAM_CONVERSATION_MESSAGE_KEEP_DAYS } from '@/domains/app/sub-domains/instagram-conversation/instagram-conversation-message/instagram-conversation-message.constants.js';
 import { INSTAGRAM_COMMENT_KEEP_DAYS } from '@/domains/app/sub-domains/instagram-account/instagram-comment/instagram-comment.constants.js';
 import { INSTAGRAM_INSIGHT_KEEP_DAYS } from '@/domains/app/sub-domains/instagram-account/instagram-insight/instagram-insight.constants.js';
+import { TRACKED_LINK_CLICK_KEEP_DAYS } from '@/domains/app/sub-domains/tracked-link/tracked-link-click/tracked-link-click.constants.js';
 import { INSTAGRAM_STORY_INSIGHT_KEEP_DAYS } from '@/domains/app/sub-domains/instagram-account/instagram-insight/instagram-story-insight/instagram-story-insight.constants.js';
 
 /**
@@ -65,7 +66,7 @@ export const APP_PARTITION_OVERDUE_ALERT_SECONDS = 24 * 60 * 60;
 
 /** One time-split table the upkeep keeps: its parent and how many days after a part ends it goes. */
 export type AppPartitionUpkeepSpec = {
-  /** The `app` parent, schema-qualified — one of the fourteen the database function accepts. */
+  /** The `app` parent, schema-qualified — one of the sixteen the database function accepts. */
   readonly table: string;
   /** Days after the end of a part's range that the part is dropped. */
   readonly keepDays: number;
@@ -77,10 +78,10 @@ export type AppPartitionUpkeepSpec = {
 };
 
 /**
- * The fourteen time-split tables (P33, P96; `app.broadcast_recipients` since fix-dm-engine-hardening
+ * The sixteen time-split tables (P33, P96; `app.broadcast_recipients` since fix-dm-engine-hardening
  * BC3 / AW4; the conversation messages since feat-instagram-inbox R3, the comments and mentions since
  * feat-instagram-engage R1–R2, the analytics day counts, insight snapshots and story insights since
- * feat-instagram-insights R1–R3) in the order the upkeep visits them. The order matters
+ * feat-instagram-insights R1–R3, the tracked link clicks since feat-notifications-links-tags-and-inbox R1) in the order the upkeep visits them. The order matters
  * for the drops: the rows that point into a runs part (messages, run events) are gone before it is
  * detached, so their foreign keys never block a drop (AU36 (5): "the messages' parts always go
  * first").
@@ -94,7 +95,7 @@ export type AppPartitionUpkeepSpec = {
  * comments and mentions 90 days after their month (E-D3), the analytics day counts, insight snapshots
  * and story insights 396 days after their month (13 months, feat-instagram-insights K3),
  * run events and runs 98 days after their month — 90 days after the last run in it can have ended
- * (WC-51, AU36). The part unit (day, week, month) is the table's own, fixed in the function.
+ * (WC-51, AU36), tracked link clicks 396 days after their month (13 months, TL9). The part unit (day, week, month) is the table's own, fixed in the function.
  */
 export const APP_PARTITION_UPKEEP_SPECS: readonly AppPartitionUpkeepSpec[] = [
   { table: 'app.instagram_webhook_events', keepDays: INSTAGRAM_WEBHOOK_EVENT_KEEP_DAYS },
@@ -119,4 +120,5 @@ export const APP_PARTITION_UPKEEP_SPECS: readonly AppPartitionUpkeepSpec[] = [
   { table: 'app.automation_outcome_day_counts', keepDays: INSTAGRAM_INSIGHTS_KEEP_DAYS },
   { table: 'app.automation_run_events', keepDays: AUTOMATION_RUN_PART_DROP_AFTER_DAYS },
   { table: 'app.automation_runs', keepDays: AUTOMATION_RUN_PART_DROP_AFTER_DAYS },
+  { table: 'app.tracked_link_clicks', keepDays: TRACKED_LINK_CLICK_KEEP_DAYS },
 ];

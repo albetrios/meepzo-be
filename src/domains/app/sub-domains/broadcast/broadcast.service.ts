@@ -911,7 +911,10 @@ export class BroadcastService {
     return { start_automation_id: automationId };
   }
 
-  /** Every automation the conditions name is the account's, else `400` on `conditions` (BC12). */
+  /**
+   * Every automation — and every `clicked_link` broadcast (BT2) — the conditions name is the
+   * account's, else `400` on `conditions` (BC12).
+   */
   private async assertConditionAutomationsOwned({
     organizationId,
     channelAccountId,
@@ -946,7 +949,7 @@ export class BroadcastService {
     channelAccountId: number;
     conditions: SegmentConditions;
   }): Promise<'automation_deleted' | 'conditions_invalid' | null> {
-    const { missingAutomationPublicIds, missingPropertyPublicIds } =
+    const { missingAutomationPublicIds, missingPropertyPublicIds, missingBroadcastPublicIds } =
       await this.conditionService.resolveConditionReferences({
         organizationId,
         channelAccountId,
@@ -955,6 +958,7 @@ export class BroadcastService {
         liveOnly: true,
       });
     if (missingAutomationPublicIds.length > 0) return 'automation_deleted';
+    if (missingBroadcastPublicIds.length > 0) return 'conditions_invalid';
     return missingPropertyPublicIds.length > 0 ? 'conditions_invalid' : null;
   }
 

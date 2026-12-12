@@ -134,10 +134,24 @@ describe('Subscription plan-state check (R52, WC-59)', () => {
     });
   }
 
+  /**
+   * The notices sent, read from the email outbox: the billing kind is email only, with no inbox
+   * row (feat-notifications-links-tags-and-inbox NT1). The outbox key is
+   * `notification:<type>:<dedupe key>:<user public id>`.
+   */
   async function notices() {
-    return operatorQuery<Array<{ user_id: string; type: string; data: { dedupe_key?: string } }>>`
-      SELECT user_id, type, data FROM notify.notifications
-      WHERE organization_id = ${team.organization.id} ORDER BY id`;
+    const rows = await operatorQuery<Array<{ user_id: string; dedupe_key: string }>>`
+      SELECT users.id AS user_id, outbox.dedupe_key FROM auth.mail_outbox AS outbox
+      JOIN auth.users AS users ON outbox.dedupe_key LIKE '%:' || users.public_id
+      WHERE outbox.dedupe_key LIKE 'notification:%' ORDER BY outbox.id`;
+    return rows.map((row) => {
+      const [, type = '', ...rest] = row.dedupe_key.split(':');
+      return {
+        user_id: row.user_id,
+        type,
+        data: { dedupe_key: rest.slice(0, -1).join(':') },
+      };
+    });
   }
 
   async function sweep() {

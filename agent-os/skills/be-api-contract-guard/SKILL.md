@@ -40,7 +40,7 @@ indexNote: route params / public-ids / method→status policy / header matrix �
 | --- | ---- | --------- | ------ |
 | 200 | 200  | 200       | 204    |
 
-Protocol-owned routes that keep the uniform 200: `POST /billing/webhook`, `POST /api/v1/mcp`. The one status exception is the Apple form callback, `POST /auth/oauth/apple/callback` → **303** — the single entry of `METHOD_STATUS_POLICY_EXCEPTIONS`.
+Protocol-owned routes that keep the uniform 200: `POST /billing/webhook`, `POST /api/v1/mcp`. The status exceptions are the entries of `METHOD_STATUS_POLICY_EXCEPTIONS`: the Apple form callback, `POST /auth/oauth/apple/callback` → **303**, and the tracked-link redirect, `GET /l/:tracked_link_code` (and its `HEAD`) → **302** — a root path outside `/api/v1` (A4 TL2–TL3).
 The policy is enforced centrally in `method-status-policy.middleware.ts`; declared statuses live in `tooling/openapi/route-catalog/route-success-statuses.json` and are runtime-verified by `pnpm validate:route-success-coverage` (drift fails CI).
 
 ## Error status — when to set which (full guide: docs/reference/api/response-codes.md)

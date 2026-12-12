@@ -14,6 +14,7 @@ import { channelConnectionMetaCallbackRoutes } from './sub-domains/channel-conne
 import { contactPropertyRoutes } from './sub-domains/contact/contact-property/contact-property.routes.js';
 import { contactExportRoutes } from './sub-domains/contact/contact-export/contact-export.routes.js';
 import { contactRoutes } from './sub-domains/contact/contact.routes.js';
+import { contactTagRoutes } from './sub-domains/contact/contact-tag/contact-tag.routes.js';
 import { instagramWebhookRoutes } from './sub-domains/instagram-webhook/instagram-webhook.routes.js';
 import { automationRoutes } from './sub-domains/automation/automation.routes.js';
 import { broadcastRoutes } from './sub-domains/broadcast/broadcast.routes.js';
@@ -22,6 +23,7 @@ import { instagramConversationRoutes } from './sub-domains/instagram-conversatio
 import { instagramConversationMessageRoutes } from './sub-domains/instagram-conversation/instagram-conversation-message/instagram-conversation-message.routes.js';
 import { instagramConversationNoteRoutes } from './sub-domains/instagram-conversation/instagram-conversation-note/instagram-conversation-note.routes.js';
 import { savedReplyRoutes } from './sub-domains/saved-reply/saved-reply.routes.js';
+import { trackedLinkRoutes } from './sub-domains/tracked-link/tracked-link.routes.js';
 import { automationBackfillRoutes } from './sub-domains/automation/automation-backfill/automation-backfill.routes.js';
 import { instagramSendingRoutes } from './sub-domains/instagram-sending/instagram-sending.routes.js';
 import { instagramAccountRoutes } from '@/domains/app/sub-domains/instagram-account/instagram-account.routes.js';
@@ -72,6 +74,7 @@ export const appRoutesPlugin: FastifyPluginAsync = async (app) => {
   await app.register(instagramStoryInsightRoutes(appDomain.instagramStoryInsightService));
   await app.register(instagramSendingRoutes(appDomain.instagramSendingService));
   await app.register(contactRoutes(appDomain.contactService));
+  await app.register(contactTagRoutes(appDomain.contactTagService));
   await app.register(contactPropertyRoutes(appDomain.contactPropertyService));
   await app.register(contactExportRoutes(appDomain.contactExportService));
   await app.register(
@@ -95,4 +98,16 @@ export const appRoutesPlugin: FastifyPluginAsync = async (app) => {
       instagramWebhookEventService: appDomain.instagramWebhookEventService,
     }),
   );
+};
+
+/**
+ * Registers the app domain's one route outside `/api/v1`: the public tracked-link redirect
+ * `GET /l/{tracked_link_code}` (feat-notifications-links-tags-and-inbox TL3), mounted at the server
+ * root by `src/routes.ts` so a sent link stays short.
+ *
+ * @remarks
+ * Public — the code is the capability; see {@link trackedLinkRoutes}.
+ */
+export const appRootRoutesPlugin: FastifyPluginAsync = async (app) => {
+  await app.register(trackedLinkRoutes(app.appDomain.trackedLinkService));
 };

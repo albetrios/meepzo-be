@@ -373,13 +373,13 @@ the per-environment migration role: local Compose superuser / hosted `meepzo_be_
 provisioning any new hosted environment.
 
 **Maintenance-only definer** (feat-instagram-dm-sending P410): `app.fn_manage_time_partitions`
-makes and drops the parts of the fourteen time-split `app` tables (`app.broadcast_recipients` joined at
+makes and drops the parts of the sixteen time-split `app` tables (`app.broadcast_recipients` joined at
 fix-dm-engine-hardening R16, `app.instagram_conversation_messages` at feat-instagram-inbox R3, the
 comments and mentions at feat-instagram-engage R1–R2, the analytics day counts, insight snapshots and
 story insights at feat-instagram-insights R1–R3; with `SCALED_SWEEPS_ENABLED` one part per call, AW2). Partition DDL needs the parent's
 owner and the maintenance login is no owner member, so the function runs as its (migration-role)
 owner — but its EXECUTE is granted to `meepzo_be_maintenance` alone (`MAINTENANCE_SCOPE.APP_PARTITION_UPKEEP`),
-never to `meepzo_be_app`; it accepts the fourteen tables only and returns counts and part names. It
+never to `meepzo_be_app`; it accepts the sixteen tables only and returns counts and part names. It
 reads the parts directly (a part carries no policy), so it does not depend on the owner's RLS posture.
 
 End-state (operator-gated): after every hosted environment provisions the maintenance

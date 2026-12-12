@@ -203,6 +203,7 @@ src/
     │   │   │   │   └── unit/
     │   │   │   │   │   ├── broadcast-audience-resume.db.unit.test.ts
     │   │   │   │   │   ├── broadcast-channel-seam.policy.unit.test.ts
+    │   │   │   │   │   ├── broadcast-clicked-link-check.db.unit.test.ts
     │   │   │   │   │   ├── broadcast-duties.db.unit.test.ts
     │   │   │   │   │   ├── broadcast.repository.db.unit.test.ts
     │   │   │   │   │   ├── broadcast.serializer.unit.test.ts
@@ -232,10 +233,14 @@ src/
     │   │   │   ├── broadcast-segment/
     │   │   │   │   ├── __tests__/
     │   │   │   │   │   ├── integration/
+    │   │   │   │   │   │   ├── broadcast-segment-clicked-link.integration.test.ts
     │   │   │   │   │   │   ├── broadcast-segment-count-cache.integration.test.ts
     │   │   │   │   │   │   ├── broadcast-segment-count-once.integration.test.ts
     │   │   │   │   │   │   └── broadcast-segment.integration.test.ts
     │   │   │   │   │   └── unit/
+    │   │   │   │   │   │   ├── broadcast-segment-clicked-link.repository.db.unit.test.ts
+    │   │   │   │   │   │   ├── broadcast-segment-clicked-link.service.unit.test.ts
+    │   │   │   │   │   │   ├── broadcast-segment-clicked-link.validator.unit.test.ts
     │   │   │   │   │   │   ├── broadcast-segment-condition.dto.unit.test.ts
     │   │   │   │   │   │   ├── broadcast-segment-condition.repository.db.unit.test.ts
     │   │   │   │   │   │   ├── broadcast-segment-condition.service.unit.test.ts
@@ -408,6 +413,7 @@ src/
     │   │   │   │   ├── factories/
     │   │   │   │   │   └── contact.factory.ts
     │   │   │   │   ├── integration/
+    │   │   │   │   │   ├── contact-link-clicks.integration.test.ts
     │   │   │   │   │   └── contact.integration.test.ts
     │   │   │   │   └── unit/
     │   │   │   │   │   ├── contact-bulk-action.processor.db.unit.test.ts
@@ -475,6 +481,25 @@ src/
     │   │   │   │   ├── contact-property.service.ts
     │   │   │   │   ├── contact-property.types.ts
     │   │   │   │   └── contact-property.validator.ts
+    │   │   │   ├── contact-tag/
+    │   │   │   │   ├── __tests__/
+    │   │   │   │   │   ├── integration/
+    │   │   │   │   │   │   └── contact-tag.integration.test.ts
+    │   │   │   │   │   └── unit/
+    │   │   │   │   │   │   ├── contact-tag.repository.db.unit.test.ts
+    │   │   │   │   │   │   ├── contact-tag.service.unit.test.ts
+    │   │   │   │   │   │   └── contact-tag.validator.unit.test.ts
+    │   │   │   │   ├── contact-tag.constants.ts
+    │   │   │   │   ├── contact-tag.controller.ts
+    │   │   │   │   ├── contact-tag.dto.ts
+    │   │   │   │   ├── contact-tag.overview.md
+    │   │   │   │   ├── contact-tag.repository.ts
+    │   │   │   │   ├── contact-tag.routes.ts
+    │   │   │   │   ├── contact-tag.schema.ts
+    │   │   │   │   ├── contact-tag.serializer.ts
+    │   │   │   │   ├── contact-tag.service.ts
+    │   │   │   │   ├── contact-tag.types.ts
+    │   │   │   │   └── contact-tag.validator.ts
     │   │   │   ├── contact-tag-event/
     │   │   │   │   ├── __tests__/
     │   │   │   │   │   └── unit/
@@ -804,6 +829,7 @@ src/
     │   │   │   │   │   └── unit/
     │   │   │   │   │   │   ├── instagram-conversation-message-change.db.unit.test.ts
     │   │   │   │   │   │   ├── instagram-conversation-message-file-copy.db.unit.test.ts
+    │   │   │   │   │   │   ├── instagram-conversation-message-sent-content.db.unit.test.ts
     │   │   │   │   │   │   ├── instagram-conversation-message.schema.db.unit.test.ts
     │   │   │   │   │   │   ├── instagram-conversation-message.serializer.unit.test.ts
     │   │   │   │   │   │   ├── instagram-conversation-message.service.unit.test.ts
@@ -898,6 +924,7 @@ src/
     │   │   │   │   │   ├── instagram-send-access.service.unit.test.ts
     │   │   │   │   │   ├── instagram-send-compose.broadcast-no-reply.db.unit.test.ts
     │   │   │   │   │   ├── instagram-send-compose.no-reply.db.unit.test.ts
+    │   │   │   │   │   ├── instagram-send-compose.tracked-links.db.unit.test.ts
     │   │   │   │   │   ├── instagram-send-core.service.db.unit.test.ts
     │   │   │   │   │   ├── instagram-send-error.util.unit.test.ts
     │   │   │   │   │   ├── instagram-send-estimate.util.unit.test.ts
@@ -948,6 +975,8 @@ src/
     │   │   │   │   │   ├── integration/
     │   │   │   │   │   │   └── instagram-outgoing-message.integration.test.ts
     │   │   │   │   │   └── unit/
+    │   │   │   │   │   │   ├── instagram-outgoing-message-compose-content.util.unit.test.ts
+    │   │   │   │   │   │   ├── instagram-outgoing-message-compose-links.util.unit.test.ts
     │   │   │   │   │   │   ├── instagram-outgoing-message-compose.util.unit.test.ts
     │   │   │   │   │   │   ├── instagram-outgoing-message.port-contract.db.unit.test.ts
     │   │   │   │   │   │   ├── instagram-outgoing-message.proved-sent.db.unit.test.ts
@@ -1137,21 +1166,21 @@ src/
     │   │   │   ├── instagram-webhook.routes.ts
     │   │   │   ├── instagram-webhook.service.ts
     │   │   │   └── instagram-webhook.types.ts
-    │   │   └── saved-reply/
+    │   │   ├── saved-reply/
     │   │   │   ├── __tests__/
-    │   │   │       ├── factories/
-    │   │   │       │   └── saved-reply.factory.ts
-    │   │   │       ├── integration/
-    │   │   │       │   └── saved-reply.integration.test.ts
-    │   │   │       └── unit/
-    │   │   │       │   ├── saved-reply-placeholder.util.unit.test.ts
-    │   │   │       │   ├── saved-reply.schema.db.unit.test.ts
-    │   │   │       │   ├── saved-reply.serializer.unit.test.ts
-    │   │   │       │   ├── saved-reply.service.unit.test.ts
-    │   │   │       │   └── saved-reply.validator.unit.test.ts
+    │   │   │   │   ├── factories/
+    │   │   │   │   │   └── saved-reply.factory.ts
+    │   │   │   │   ├── integration/
+    │   │   │   │   │   └── saved-reply.integration.test.ts
+    │   │   │   │   └── unit/
+    │   │   │   │   │   ├── saved-reply-placeholder.util.unit.test.ts
+    │   │   │   │   │   ├── saved-reply.schema.db.unit.test.ts
+    │   │   │   │   │   ├── saved-reply.serializer.unit.test.ts
+    │   │   │   │   │   ├── saved-reply.service.unit.test.ts
+    │   │   │   │   │   └── saved-reply.validator.unit.test.ts
     │   │   │   ├── seed/
-    │   │   │       ├── index.ts
-    │   │   │       └── saved-reply.bulk.seed.ts
+    │   │   │   │   ├── index.ts
+    │   │   │   │   └── saved-reply.bulk.seed.ts
     │   │   │   ├── saved-reply-placeholder.util.ts
     │   │   │   ├── saved-reply.constants.ts
     │   │   │   ├── saved-reply.controller.ts
@@ -1164,6 +1193,28 @@ src/
     │   │   │   ├── saved-reply.service.ts
     │   │   │   ├── saved-reply.types.ts
     │   │   │   └── saved-reply.validator.ts
+    │   │   └── tracked-link/
+    │   │   │   ├── __tests__/
+    │   │   │       ├── factories/
+    │   │   │       │   └── tracked-link.factory.ts
+    │   │   │       ├── integration/
+    │   │   │       │   └── tracked-link.integration.test.ts
+    │   │   │       └── unit/
+    │   │   │       │   ├── tracked-link.repository.db.unit.test.ts
+    │   │   │       │   └── tracked-link.service.unit.test.ts
+    │   │   │   ├── tracked-link-click/
+    │   │   │       ├── tracked-link-click-record-limiter.ts
+    │   │   │       ├── tracked-link-click.constants.ts
+    │   │   │       └── tracked-link-click.schema.ts
+    │   │   │   ├── tracked-link.constants.ts
+    │   │   │   ├── tracked-link.controller.ts
+    │   │   │   ├── tracked-link.dto.ts
+    │   │   │   ├── tracked-link.overview.md
+    │   │   │   ├── tracked-link.repository.ts
+    │   │   │   ├── tracked-link.routes.ts
+    │   │   │   ├── tracked-link.schema.ts
+    │   │   │   ├── tracked-link.service.ts
+    │   │   │   └── tracked-link.types.ts
     │   ├── workers/
     │   │   ├── app-partition-upkeep.constants.ts
     │   │   ├── app-partition-upkeep.processor.ts
@@ -1759,6 +1810,8 @@ src/
     │   │   │   │   │   ├── notification-dispatch.service.unit.test.ts
     │   │   │   │   │   ├── notification-email-content.unit.test.ts
     │   │   │   │   │   ├── notification-email-idempotency.unit.test.ts
+    │   │   │   │   │   ├── notification-kind-channels.unit.test.ts
+    │   │   │   │   │   ├── notification-kind-copy.unit.test.ts
     │   │   │   │   │   ├── notification-notice-routing.unit.test.ts
     │   │   │   │   │   ├── notification-recipients.unit.test.ts
     │   │   │   │   │   ├── notification-retention.processor.db.unit.test.ts
@@ -3332,6 +3385,7 @@ src/
     │   ├── json-query.helper.ts
     │   ├── local-test-database.ts
     │   ├── membership-invite.helper.ts
+    │   ├── notification-email.helper.ts
     │   ├── object-storage-mock.helper.ts
     │   ├── operator-database.ts
     │   ├── organization-filter-audit.allowlist.ts

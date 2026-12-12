@@ -6,6 +6,7 @@ import type { ChannelConnectionKey } from '@/domains/app/sub-domains/channel-con
 import type { z } from 'zod';
 import type { MetaGraphUsageRecorder } from '@/domains/app/sub-domains/channel-connection/channel-connection-meta/meta-graph.client.js';
 import type { MetaUsagePace } from '@/domains/app/sub-domains/channel-connection/channel-connection-meta/meta-graph-usage.util.js';
+import type { InstagramConversationMessageSentContent } from '@/domains/app/sub-domains/instagram-conversation/instagram-conversation-message/instagram-conversation-message.schema.js';
 import type { InstagramOutgoingMessageReason } from './instagram-outgoing-message/instagram-outgoing-message.constants.js';
 import type { InstagramOutgoingMessageRow } from './instagram-outgoing-message/instagram-outgoing-message.repository.js';
 import type { InstagramSendLaneRow } from './instagram-send-lane.repository.js';
@@ -347,6 +348,13 @@ export type InstagramSendComposition =
        * absent for a send Meta never echoes (a public reply, a hide, a follow check).
        */
       payloadFingerprint?: string | null | undefined;
+      /**
+       * What the message sends beyond its text (A4 IX1–IX2): the buttons, quick replies or cards with
+       * the drawn version and the owner's original URLs — the result save writes it to the inbox
+       * message's `sent_content`. `null` or absent for a text, file or post, and for a send that is
+       * no direct message.
+       */
+      content?: InstagramConversationMessageSentContent | null | undefined;
     };
 
 /**

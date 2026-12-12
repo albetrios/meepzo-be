@@ -12,7 +12,11 @@ import { PAGINATION } from '@/shared/constants/pagination.constants.js';
 import { omitUndefined } from '@/shared/utils/validation/omit-undefined.util.js';
 import type { NotificationRepository } from './notification.repository.js';
 import type { UserService } from '@/domains/user/user.service.js';
-import { createAndDispatchNotification } from './notification-dispatch.service.js';
+import { hasRecordedOutboxEmail } from '@/infrastructure/mail/queues/mail.queue.js';
+import {
+  buildNotificationEmailDedupeKey,
+  createAndDispatchNotification,
+} from './notification-dispatch.service.js';
 import {
   getCachedUnreadNotificationCount,
   invalidateCachedUnreadNotificationCount,
@@ -240,6 +244,29 @@ export class NotificationService {
   }
 
   /**
+   * Whether the email outbox already holds the email of this notification key for any of the
+   * recipients (feat-notifications-links-tags-and-inbox NT6) — the once-check of a notification
+   * that left no in-app row. Runs in the caller's unit, after the key's lock.
+   */
+  private async isOrganizationNotificationEmailRecorded({
+    recipientUserIds,
+    type,
+    dedupeKey,
+  }: {
+    recipientUserIds: readonly number[];
+    type: NotificationType;
+    dedupeKey: string;
+  }): Promise<boolean> {
+    const recipientPublicIds =
+      await this.repository.resolveUserPublicIdsByInternalIds(recipientUserIds);
+    return hasRecordedOutboxEmail(
+      recipientPublicIds.map((userPublicId) =>
+        buildNotificationEmailDedupeKey({ type, dedupeKey, userPublicId }),
+      ),
+    );
+  }
+
+  /**
    * Sends one notification to each of the organization's recipients — once per `dedupeKey` — and
    * queues each for dispatch (in-app, email) after the commit. The cross-domain SERVICE entry point
    * other domains' background work uses to notify an organization's members (the app domain's
@@ -248,7 +275,9 @@ export class NotificationService {
    * @remarks
    * - **Algorithm:** one unit of work in the caller's organization scope (joining the caller's open
    *   unit for the same organization): resolve the organization; when a notification of this type
-   *   already carries `dedupeKey` in the organization, stop; else one `createAndDispatchNotification`
+   *   already carries `dedupeKey` in the organization, or the email outbox already holds a
+   *   recipient's email of this key (`notification:<type>:<dedupeKey>:<user>` — the eight kinds
+   *   write no in-app row, NT6), stop; else one `createAndDispatchNotification`
    *   for all the recipients — the check before send (UN11) reads their choices in one query, then
    *   writes the inbox row where in-app is on and records the email alone where only email is on,
    *   both keyed by `dedupeKey`. The cached unread counts of the recipients that got a row are
@@ -295,6 +324,17 @@ export class NotificationService {
           dedupe_key: dedupeKey,
         });
         if (alreadySent) return { createdUserIds: [], failedCount: 0, deduplicated: true };
+        // The eight kinds write no in-app row (feat-notifications-links-tags-and-inbox NT1), so the
+        // once-check also looks for the key in the email outbox (NT6).
+        if (
+          await this.isOrganizationNotificationEmailRecorded({
+            recipientUserIds,
+            type: notification.type,
+            dedupeKey,
+          })
+        ) {
+          return { createdUserIds: [], failedCount: 0, deduplicated: true };
+        }
 
         const dispatched = await createAndDispatchNotification({
           input: {

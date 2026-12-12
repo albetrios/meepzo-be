@@ -5,7 +5,7 @@
       "source": "local",
       "sourceType": "local",
       "skillPath": "agent-os/skills/be-api-contract-guard/SKILL.md",
-      "computedHash": "82620f8b085267bb3a0e561a9406d6cd0f52991092ad42620488269a51e4b8e8"
+      "computedHash": "3e78721e855c4017ee893b478f36894a2ab6a32a9d2265f2769c19e02450a578"
     },
     "be-auto-implement": {
       "source": "local",

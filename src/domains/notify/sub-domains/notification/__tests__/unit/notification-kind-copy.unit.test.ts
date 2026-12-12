@@ -9,7 +9,7 @@ import {
 } from '@/shared/constants/notification.constants.js';
 
 /**
- * The copy keys each type of the nine kinds is sent with, as its emitters name them
+ * The copy keys each type of the eight kinds is sent with, as its emitters name them
  * (`common:notifications.<key>Title` / `…Message`). A new emitter of a kind's type adds its key
  * here, so the email it sends has copy in every language (feat-notifications-links-tags-and-inbox
  * NT7).
@@ -62,7 +62,7 @@ const COPY_KEYS_BY_TYPE: Readonly<Partial<Record<NotificationType, readonly stri
 };
 
 /**
- * Types of the nine kinds with no copy of their own to check: no emitter sends them
+ * Types of the eight kinds with no copy of their own to check: no emitter sends them
  * (`billing.payment_succeeded`), or B1 deletes them (`direct_message_limit`'s
  * `billing.usage_threshold`, `billing.trial_ending` — routes-final § 4 NT7).
  */
@@ -86,10 +86,10 @@ function hasCopy(notifications: Record<string, string>, key: string): boolean {
   );
 }
 
-describe('the nine kinds’ copy (feat-notifications-links-tags-and-inbox NT7)', () => {
+describe('the eight kinds’ copy (feat-notifications-links-tags-and-inbox NT7)', () => {
   const kindTypes = NOTIFICATION_KINDS.flatMap((definition) => [...definition.types]);
 
-  it('every type of the nine kinds is either mapped to its copy keys or listed as having none', () => {
+  it('every type of the eight kinds is either mapped to its copy keys or listed as having none', () => {
     const unaccounted = kindTypes.filter(
       (type) => COPY_KEYS_BY_TYPE[type] === undefined && !TYPES_WITHOUT_COPY.has(type),
     );

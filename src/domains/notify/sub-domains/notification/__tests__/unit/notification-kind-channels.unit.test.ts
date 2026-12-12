@@ -8,13 +8,13 @@ import {
 } from '@/shared/constants/notification.constants.js';
 
 /**
- * The kinds' channels (feat-notifications-links-tags-and-inbox NT1, NT4, NT5): the nine kinds are
+ * The kinds' channels (feat-notifications-links-tags-and-inbox NT1, NT4, NT5): the eight kinds are
  * email only and email on by default, a not-offered channel reads off whatever is stored, and the
  * inbox notice's 15-minute slot.
  */
 describe('notification kinds — offered channels and defaults (NT1, NT4)', () => {
-  it('the nine kinds offer email only, with email on by default', () => {
-    expect(NOTIFICATION_KINDS).toHaveLength(9);
+  it('the eight kinds offer email only, with email on by default', () => {
+    expect(NOTIFICATION_KINDS).toHaveLength(8);
     for (const definition of NOTIFICATION_KINDS) {
       expect(definition.offeredChannels).toEqual(['EMAIL']);
       expect(definition.defaults.EMAIL).toBe(true);

@@ -276,7 +276,7 @@ export class NotificationService {
    * - **Algorithm:** one unit of work in the caller's organization scope (joining the caller's open
    *   unit for the same organization): resolve the organization; when a notification of this type
    *   already carries `dedupeKey` in the organization, or the email outbox already holds a
-   *   recipient's email of this key (`notification:<type>:<dedupeKey>:<user>` — the nine kinds
+   *   recipient's email of this key (`notification:<type>:<dedupeKey>:<user>` — the eight kinds
    *   write no in-app row, NT6), stop; else one `createAndDispatchNotification`
    *   for all the recipients — the check before send (UN11) reads their choices in one query, then
    *   writes the inbox row where in-app is on and records the email alone where only email is on,
@@ -324,7 +324,7 @@ export class NotificationService {
           dedupe_key: dedupeKey,
         });
         if (alreadySent) return { createdUserIds: [], failedCount: 0, deduplicated: true };
-        // The nine kinds write no in-app row (feat-notifications-links-tags-and-inbox NT1), so the
+        // The eight kinds write no in-app row (feat-notifications-links-tags-and-inbox NT1), so the
         // once-check also looks for the key in the email outbox (NT6).
         if (
           await this.isOrganizationNotificationEmailRecorded({

@@ -22,10 +22,10 @@ reads the same rows before each send (`notification-dispatch.service.ts`, UN11).
 - **Stored per type, spoken per kind**: one `auth.user_notification_preferences` row per
   `(user, notification_type, channel)` (unique natural key, the upsert target); a save writes the row
   of every type of the kind in one transaction. Only the items sent change.
-- **A missing row is the kind's default** (D54; NT4): email on for all nine kinds. A person who had
+- **A missing row is the kind's default** (D54; NT4): email on for all eight kinds. A person who had
   switched a kind's email off keeps it off — the stored row wins (no migration, L-D17).
 - **Offered channels** (`offeredChannels`, NT1): a channel the kind does not offer (`IN_APP`,
-  `WEB_PUSH` for the nine kinds) is always off, whatever a stored row says, and the dispatch writes no
+  `WEB_PUSH` for the eight kinds) is always off, whatever a stored row says, and the dispatch writes no
   in-app row for it.
 - **One rule for read and send**: `resolveNotificationKindChannel` — a not-offered channel is off; a
   locked channel is on; else the kind's stored rows (all must be on); else the default.

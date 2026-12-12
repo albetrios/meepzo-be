@@ -104,7 +104,7 @@ export type NotificationRecipientsRule =
   (typeof NOTIFICATION_RECIPIENTS_RULE)[keyof typeof NOTIFICATION_RECIPIENTS_RULE];
 
 /**
- * The channels the nine kinds offer (feat-notifications-links-tags-and-inbox NT1, L-D24, L-D28):
+ * The channels the eight kinds offer (feat-notifications-links-tags-and-inbox NT1, L-D24, L-D28):
  * email only — no in-app row, no push.
  */
 const EMAIL_ONLY_CHANNELS = ['EMAIL'] as const satisfies readonly NotificationPreferenceChannel[];

@@ -82,14 +82,8 @@ Access (feat-audience routes-final § 2.B BS1, AU-D14): `contact:read` lists, op
   `conditions.items.<i>….<key>` (feat-audience R7); a save takes `FOR SHARE` on the properties it
   names, so a property's delete or option removal sees the saved segment and answers `409
   contact_property_in_use` (`findPropertyUsage`, which also reads the broadcasts that are not done
-  or cancelled). Instagram media ids are kept as
-
-  `details`, `story_activity`, `no_broadcast`, `clicked_link`; snake_case keys; strict (an unknown key
-- `clicked_link` (feat-notifications-links-tags-and-inbox R10, BTC1): `state` `clicked` · `not_clicked`,
-  `segmentClickedLinkOneSource` — and `within_days` 1–90 (the run lookback default). It reads
-  `not_clicked` = a link sent in the window and none opened in it.
-  the account's — deleted ones included — else `400` on `conditions`; a `clicked_link` automation or
-  given: they are matched only against the account's own contacts' comment logs (P309).
+  or cancelled). Instagram media ids are kept as given: they are matched only against the account's
+  own contacts' comment logs (P309).
 - Always left out of an audience: opted out, paused (`automations_off_at`), deleted, and anyone who
   got a broadcast in the last 24 hours. "Can receive now" adds her open chat — her last direct
   message within 24 hours less 15 minutes. `skipped_in_automation` (feat-audience R4, BS5) is the

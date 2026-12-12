@@ -28,7 +28,7 @@ export const NOTIFICATION_PREFERENCE_LOCKED_REASON = 'notification_preference_lo
 
 /**
  * The `reason` of a save that turns on a channel the kind does not offer (feat-notifications-links-tags-and-inbox
- * NT2 — the nine kinds are email only).
+ * NT2 — the eight kinds are email only).
  *
  * @remarks
  * Answered with `422` by route 136, as the locked rule; documented in

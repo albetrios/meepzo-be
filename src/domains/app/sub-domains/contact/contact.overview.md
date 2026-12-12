@@ -29,7 +29,7 @@ links she opened (feat-notifications-links-tags-and-inbox R10, BTC2) — read on
 the `ContactServicePorts.linkClickCounter` port, which the app container wires to the
 [tracked-link](../tracked-link/tracked-link.overview.md) service (one `GROUP BY contact_id`), so
 `contact/` imports no other sub-domain for it.
-[contact tag events](contact-tag-event/contact-tag-event.overview.md) (3.B, ROUTE row R11). Her custom property
+Her custom property
 values (`properties`) are the nested [contact properties](contact-property/contact-property.overview.md)'
 (feat-audience § 1.B, ROUTE row R7): shown on the list and the detail, set and cleared by route 20, deleted by her
 erase. An Owner or Admin exports one account's contacts as CSV through the nested

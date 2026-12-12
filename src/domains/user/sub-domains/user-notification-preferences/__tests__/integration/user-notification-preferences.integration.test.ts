@@ -88,7 +88,7 @@ describe('User Notification Preferences Sub-Domain — Integration', () => {
     });
 
     it.each(['IN_APP', 'WEB_PUSH'] as const)(
-      'returns 422 notification_channel_not_offered for %s on (the nine kinds are email only — NT2)',
+      'returns 422 notification_channel_not_offered for %s on (the eight kinds are email only — NT2)',
       async (channel) => {
         const user = await createTestUser();
         const token = await generateTestToken({ userId: user.public_id });

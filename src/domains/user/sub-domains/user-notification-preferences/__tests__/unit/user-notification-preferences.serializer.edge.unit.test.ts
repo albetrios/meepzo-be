@@ -33,7 +33,7 @@ describe('serializeNotificationPreferences (route 135, UN9, UN10)', () => {
     }
   });
 
-  it('with no rows answers the defaults: email on for all nine kinds (NT4), billing email locked, in-app and push off and not offered (NT1, NT3)', () => {
+  it('with no rows answers the defaults: email on for all eight kinds (NT4), billing email locked, in-app and push off and not offered (NT1, NT3)', () => {
     const output = serializeNotificationPreferences([]);
     expect(channelOf(output, 'contact_details_left', 'EMAIL')).toEqual({
       channel: 'EMAIL',

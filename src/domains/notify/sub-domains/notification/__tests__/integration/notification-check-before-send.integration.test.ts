@@ -105,7 +105,7 @@ describe('Notification dispatch — the check before send (UN11)', () => {
 
   it('an app kind is email only: no inbox row for anyone, one email each keyed by the caller’s dedupe key; a replay sends nothing twice (NT1)', async () => {
     const { owner, member, organization } = await setup();
-    // A stored in-app choice is no longer honoured for the nine kinds.
+    // A stored in-app choice is no longer honoured for the eight kinds.
     await choose({
       userId: member.id,
       types: ['automation.stopped', 'instagram.reconnect_required'],

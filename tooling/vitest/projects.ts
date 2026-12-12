@@ -171,6 +171,11 @@ export const vitestProjects = [
       globalSetup: ['./src/tests/global/ensure-openapi-spec.global-setup.ts'],
       // Must match `unit.maxWorkers` — CI runs `--project unit --project global` together.
       maxWorkers: '50%',
+      // Policy scans walk every TypeScript file, and a few suites boot the test app.
+      // Those finish correctly, but they exceed Vitest's 5 s test / 10 s hook defaults
+      // when the machine is busy. Match the unit budget so contention does not fail them.
+      testTimeout: 30_000,
+      hookTimeout: 60_000,
     },
   },
 

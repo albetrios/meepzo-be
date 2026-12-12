@@ -99,6 +99,7 @@ import {
   writeInsightsHistory,
   writeEngageHistoryOf,
   writeSavedReplyHistory,
+  writeTagAndLinkHistory,
   writeInstagramCommentHistory,
   writeSendingHistory,
 } from './instagram-retention-erasure.helper.js';
@@ -808,6 +809,7 @@ describe('Instagram retention and erasure flow (e2e)', () => {
         await writeBroadcastHistory(team.organization.id);
         await writeConversationHistory(team.organization.id);
         await writeSavedReplyHistory(team.organization.id);
+        await writeTagAndLinkHistory(team.organization.id);
         await writeInstagramCommentHistory(team.organization.id);
         await writeMentionHistory(team.organization.id);
         await writeInsightsHistory(team.organization.id);

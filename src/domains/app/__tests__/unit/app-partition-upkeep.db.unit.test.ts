@@ -221,6 +221,7 @@ describe('app.fn_manage_time_partitions — the shared partition upkeep (WC-55)'
       'automation_outcome_day_counts',
       'automation_run_events',
       'automation_runs',
+      'tracked_link_clicks',
     ]);
     for (const report of reports) {
       expect(report.ready_days, report.table).toBeGreaterThanOrEqual(61);
@@ -507,6 +508,8 @@ describe('app.fn_manage_time_partitions — the shared partition upkeep (WC-55)'
       'app.instagram_story_insights',
       // The automation outcome counts keep 13 months too (feat-automation-health R1).
       'app.automation_outcome_day_counts',
+      // The tracked link clicks keep 13 months (feat-notifications-links-tags-and-inbox TL9).
+      'app.tracked_link_clicks',
     ]) {
       await operatorQuery`SELECT app.fn_create_monthly_partitions(${table}::regclass, ${oldInsightsMonthDay}::date, ${oldInsightsMonthDay}::date)`;
     }
@@ -530,6 +533,7 @@ describe('app.fn_manage_time_partitions — the shared partition upkeep (WC-55)'
       monthPart('automation_outcome_day_counts', oldInsightsMonth),
       monthPart('automation_run_events', oldMonth),
       monthPart('automation_runs', oldMonth),
+      monthPart('tracked_link_clicks', oldInsightsMonth),
     ];
     for (const part of oldParts) expect(await partExists(part), part).toBe(true);
 
@@ -711,7 +715,7 @@ describe('app.fn_manage_time_partitions — the shared partition upkeep (WC-55)'
     expect(await partExists(monthPart('automation_runs', farMonth))).toBe(false);
   });
 
-  it('runs for the maintenance role only, on the fourteen tables only, with the S17 floors', async () => {
+  it('runs for the maintenance role only, on the sixteen tables only, with the S17 floors', async () => {
     await withOperatorTransaction(async (transaction) => {
       await transaction`SET LOCAL ROLE meepzo_be_app`;
       await expect(

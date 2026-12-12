@@ -1,3 +1,5 @@
+import { MILLISECONDS_PER_MINUTE } from '@/shared/constants/ttl.constants.js';
+
 /**
  * Canonical notification delivery channels.
  *
@@ -101,7 +103,16 @@ export const NOTIFICATION_RECIPIENTS_RULE = {
 export type NotificationRecipientsRule =
   (typeof NOTIFICATION_RECIPIENTS_RULE)[keyof typeof NOTIFICATION_RECIPIENTS_RULE];
 
-/** One kind of {@link NOTIFICATION_KINDS}: its types, recipients, defaults and locked channels. */
+/**
+ * The channels the eight kinds offer (feat-notifications-links-tags-and-inbox NT1, L-D24, L-D28):
+ * email only — no in-app row, no push.
+ */
+const EMAIL_ONLY_CHANNELS = ['EMAIL'] as const satisfies readonly NotificationPreferenceChannel[];
+
+/**
+ * One kind of {@link NOTIFICATION_KINDS}: its types, recipients, defaults, locked and offered
+ * channels.
+ */
 export interface NotificationKindDefinition {
   kind: string;
   types: readonly NotificationType[];
@@ -110,12 +121,19 @@ export interface NotificationKindDefinition {
   defaults: Readonly<Record<NotificationPreferenceChannel, boolean>>;
   /** Channels always on: sent whatever a stored row says, and refused when set off (`422`). */
   lockedChannels: readonly NotificationPreferenceChannel[];
+  /**
+   * Channels the kind is sent on and a person may switch on (NT1). A channel not offered reads
+   * off whatever a stored row says, writes no in-app row, and is refused when set on (`422`).
+   */
+  offeredChannels: readonly NotificationPreferenceChannel[];
 }
 
 /**
  * The eight notification kinds a person switches per channel, in the settings screen's order
  * (feat-instagram-dm-sending UN9, D54, P87; the inbox's two last, feat-instagram-inbox CV10). Each type belongs to at most one kind; a type in no
  * kind (`system.*`, `security.alert`, `webhook.delivery_failed`) is not in the grid and always sent.
+ * The eight kinds are email only, email on by default (feat-notifications-links-tags-and-inbox NT1,
+ * NT4): no in-app row is written for their types; a stored choice still wins over the default.
  * Preferences are stored one row per type of the kind (`auth.user_notification_preferences`). The
  * kind `direct_message_limit` left with the month limit (change-flowdm-no-limits NT1): its type
  * `billing.usage_threshold` stays in {@link NOTIFICATION_TYPES} in no kind, nothing sends it, and its
@@ -139,15 +157,17 @@ export const NOTIFICATION_KINDS = [
       'broadcast.stopped',
     ],
     recipientsRule: NOTIFICATION_RECIPIENTS_RULE.AUTOMATION_EDITORS,
-    defaults: { EMAIL: true, IN_APP: true, WEB_PUSH: false },
+    defaults: { EMAIL: true, IN_APP: false, WEB_PUSH: false },
     lockedChannels: [],
+    offeredChannels: EMAIL_ONLY_CHANNELS,
   },
   {
     kind: 'contact_details_left',
     types: ['contact.details_left'],
     recipientsRule: NOTIFICATION_RECIPIENTS_RULE.AUTOMATION_EDITORS,
-    defaults: { EMAIL: false, IN_APP: true, WEB_PUSH: false },
+    defaults: { EMAIL: true, IN_APP: false, WEB_PUSH: false },
     lockedChannels: [],
+    offeredChannels: EMAIL_ONLY_CHANNELS,
   },
   {
     kind: 'team_change',
@@ -158,8 +178,9 @@ export const NOTIFICATION_KINDS = [
       'membership.removed',
     ],
     recipientsRule: NOTIFICATION_RECIPIENTS_RULE.MEMBERSHIP_MANAGERS_AND_MEMBER,
-    defaults: { EMAIL: true, IN_APP: true, WEB_PUSH: false },
+    defaults: { EMAIL: true, IN_APP: false, WEB_PUSH: false },
     lockedChannels: [],
+    offeredChannels: EMAIL_ONLY_CHANNELS,
   },
   {
     kind: 'billing',
@@ -171,8 +192,9 @@ export const NOTIFICATION_KINDS = [
       'billing.plan_choice_required',
     ],
     recipientsRule: NOTIFICATION_RECIPIENTS_RULE.BILLING_MANAGERS,
-    defaults: { EMAIL: true, IN_APP: true, WEB_PUSH: false },
+    defaults: { EMAIL: true, IN_APP: false, WEB_PUSH: false },
     lockedChannels: ['EMAIL'],
+    offeredChannels: EMAIL_ONLY_CHANNELS,
   },
   {
     kind: 'weekly_summary',
@@ -180,29 +202,34 @@ export const NOTIFICATION_KINDS = [
     recipientsRule: NOTIFICATION_RECIPIENTS_RULE.EVERY_MEMBER,
     defaults: { EMAIL: true, IN_APP: false, WEB_PUSH: false },
     lockedChannels: [],
+    offeredChannels: EMAIL_ONLY_CHANNELS,
   },
   {
     kind: 'broadcast_or_past_comments_done',
     types: ['broadcast.done', 'automation.backfill_done'],
     recipientsRule: NOTIFICATION_RECIPIENTS_RULE.STARTER_AND_BILLING_MANAGERS,
-    defaults: { EMAIL: false, IN_APP: true, WEB_PUSH: false },
+    defaults: { EMAIL: true, IN_APP: false, WEB_PUSH: false },
     lockedChannels: [],
+    offeredChannels: EMAIL_ONLY_CHANNELS,
   },
   {
-    // A new DM in the team inbox (feat-instagram-inbox CV10): in the app by default, not by email.
+    // A new DM in the team inbox (feat-instagram-inbox CV10): by email, at most one per conversation
+    // per 15-minute slot (feat-notifications-links-tags-and-inbox NT4, NT5).
     kind: 'instagram_conversation_new_message',
     types: ['instagram.conversation_new_message'],
     recipientsRule: NOTIFICATION_RECIPIENTS_RULE.CONVERSATION_HOLDER_OR_CONTACT_EDITORS,
-    defaults: { EMAIL: false, IN_APP: true, WEB_PUSH: false },
+    defaults: { EMAIL: true, IN_APP: false, WEB_PUSH: false },
     lockedChannels: [],
+    offeredChannels: EMAIL_ONLY_CHANNELS,
   },
   {
     // A conversation waiting on the team with under 2 hours of Meta's window left (CV10).
     kind: 'instagram_conversation_window_closing',
     types: ['instagram.conversation_window_closing'],
     recipientsRule: NOTIFICATION_RECIPIENTS_RULE.CONVERSATION_HOLDER_OR_CONTACT_EDITORS,
-    defaults: { EMAIL: true, IN_APP: true, WEB_PUSH: false },
+    defaults: { EMAIL: true, IN_APP: false, WEB_PUSH: false },
     lockedChannels: [],
+    offeredChannels: EMAIL_ONLY_CHANNELS,
   },
 ] as const satisfies readonly NotificationKindDefinition[];
 
@@ -233,13 +260,15 @@ export function findNotificationKindForType(type: string): NotificationKindDefin
 }
 
 /**
- * The effective value of one kind × channel for one person (feat-instagram-dm-sending UN10, UN11).
+ * The effective value of one kind × channel for one person (feat-instagram-dm-sending UN10, UN11;
+ * feat-notifications-links-tags-and-inbox NT1).
  *
  * @remarks
- * A locked channel is always on. Otherwise the person's stored rows for the kind's types decide —
- * all of them must be on (they are written together; a stray `false` from an older per-type write
- * keeps the channel off) — and with no stored row the kind's default applies. Both the
- * preferences read and the check before each send use this one rule.
+ * A channel the kind does not offer (`offeredChannels`) is always off, whatever a stored row says
+ * (`isOffered: false`). A locked channel is always on. Otherwise the person's stored rows for the
+ * kind's types decide — all of them must be on (they are written together; a stray `false` from an
+ * older per-type write keeps the channel off) — and with no stored row the kind's default applies.
+ * Both the preferences read and the check before each send use this one rule.
  */
 export function resolveNotificationKindChannel({
   definition,
@@ -249,14 +278,55 @@ export function resolveNotificationKindChannel({
   definition: NotificationKindDefinition;
   channel: NotificationPreferenceChannel;
   storedValues: readonly boolean[];
-}): { isEnabled: boolean; isDefault: boolean; isLocked: boolean } {
+}): { isEnabled: boolean; isDefault: boolean; isLocked: boolean; isOffered: boolean } {
+  if (!definition.offeredChannels.includes(channel)) {
+    return {
+      isEnabled: false,
+      isDefault: storedValues.length === 0,
+      isLocked: false,
+      isOffered: false,
+    };
+  }
   if (definition.lockedChannels.includes(channel)) {
-    return { isEnabled: true, isDefault: storedValues.length === 0, isLocked: true };
+    return {
+      isEnabled: true,
+      isDefault: storedValues.length === 0,
+      isLocked: true,
+      isOffered: true,
+    };
   }
   if (storedValues.length === 0) {
-    return { isEnabled: definition.defaults[channel], isDefault: true, isLocked: false };
+    return {
+      isEnabled: definition.defaults[channel],
+      isDefault: true,
+      isLocked: false,
+      isOffered: true,
+    };
   }
-  return { isEnabled: storedValues.every(Boolean), isDefault: false, isLocked: false };
+  return {
+    isEnabled: storedValues.every(Boolean),
+    isDefault: false,
+    isLocked: false,
+    isOffered: true,
+  };
+}
+
+/** Minutes in one slot of {@link buildNotificationThrottleSlotKey} (NT5). */
+export const NOTIFICATION_THROTTLE_SLOT_MINUTES = 15;
+
+/**
+ * The 15-minute slot a time falls in, as a dedupe-key part (feat-notifications-links-tags-and-inbox
+ * NT5): the time floored to {@link NOTIFICATION_THROTTLE_SLOT_MINUTES}, as an ISO string.
+ *
+ * @remarks
+ * An emitter that adds this slot to its dedupe key (the inbox's new-message notice:
+ * `instagram-conversation-new-message:<conversation>:<slot>`) sends at most one notice per key per
+ * slot — the key lock and the outbox key keep it once, with no new state. Two notices can still go
+ * a few seconds apart across a slot edge.
+ */
+export function buildNotificationThrottleSlotKey(at: Date): string {
+  const slotMilliseconds = NOTIFICATION_THROTTLE_SLOT_MINUTES * MILLISECONDS_PER_MINUTE;
+  return new Date(Math.floor(at.getTime() / slotMilliseconds) * slotMilliseconds).toISOString();
 }
 
 /**

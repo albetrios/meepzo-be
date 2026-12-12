@@ -62,10 +62,12 @@ export const contact_bulk_actions = appSchema
       channel_account_id: bigint('channel_account_id', { mode: 'number' }).notNull(),
       /** The random handle the action's jobs carry (`contact-bulk-<token>-…` job ids). */
       token: varchar('token', { length: 32 }).notNull(),
-      /** One of {@link CONTACT_BULK_ACTION_KINDS} — route 21's four actions or `delete`. */
+      /** One of {@link CONTACT_BULK_ACTION_KINDS} — route 21's actions, `delete`, or `rename_tag`. */
       action: varchar('action', { length: 20 }).$type<ContactBulkActionKind>().notNull(),
-      /** The tag of `add_tag` / `remove_tag`; `null` for the pause actions and `delete`. */
+      /** The tag of `add_tag` / `remove_tag`, the old name of `rename_tag`; `null` for the pause actions and `delete`. */
       tag: varchar('tag', { length: CONTACT_TAG_MAX_LENGTH }),
+      /** The new name of `rename_tag` (A4 CG6); `null` for every other action. */
+      target_tag: varchar('target_tag', { length: CONTACT_TAG_MAX_LENGTH }),
       /** The ids or the filter, as the job carries them; a delete's also its click time. */
       selection: jsonb('selection').$type<ContactBulkActionSelection>().notNull(),
       /**
@@ -120,6 +122,11 @@ export const contact_bulk_actions = appSchema
         'chk_contact_bulk_actions_tag',
         sql`(${table.tag} IS NULL) = (${table.action} IN ('pause_automations', 'resume_automations', 'delete'))
           AND (${table.tag} IS NULL OR char_length(${table.tag}) BETWEEN 1 AND 50)`,
+      ),
+      check(
+        'chk_contact_bulk_actions_target_tag',
+        sql`(${table.target_tag} IS NULL) = (${table.action} <> 'rename_tag')
+          AND (${table.target_tag} IS NULL OR char_length(${table.target_tag}) BETWEEN 1 AND 50)`,
       ),
       check('chk_contact_bulk_actions_selection', sql`jsonb_typeof(${table.selection}) = 'object'`),
       // Only a delete keeps a snapshot, of at most the bulk cap's ids (feat-audience AU-D34).

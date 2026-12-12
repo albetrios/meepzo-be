@@ -42,6 +42,8 @@ import { contact_activities } from '@/domains/app/sub-domains/contact/contact-ac
 import { instagram_conversations } from '@/domains/app/sub-domains/instagram-conversation/instagram-conversation.schema.js';
 import { instagram_conversation_messages } from '@/domains/app/sub-domains/instagram-conversation/instagram-conversation-message/instagram-conversation-message.schema.js';
 import { instagram_mentions } from '@/domains/app/sub-domains/instagram-account/instagram-mention/instagram-mention.schema.js';
+import { tracked_links } from '@/domains/app/sub-domains/tracked-link/tracked-link.schema.js';
+import { tracked_link_clicks } from '@/domains/app/sub-domains/tracked-link/tracked-link-click/tracked-link-click.schema.js';
 import { instagram_insight_snapshots } from '@/domains/app/sub-domains/instagram-account/instagram-insight/instagram-insight.schema.js';
 import { health_problems } from '@/domains/app/sub-domains/health-problem/health-problem.schema.js';
 import { instagram_story_insights } from '@/domains/app/sub-domains/instagram-account/instagram-insight/instagram-story-insight/instagram-story-insight.schema.js';
@@ -49,6 +51,7 @@ import { instagram_conversation_notes } from '@/domains/app/sub-domains/instagra
 import { instagram_comments } from '@/domains/app/sub-domains/instagram-account/instagram-comment/instagram-comment.schema.js';
 import { saved_replies } from '@/domains/app/sub-domains/saved-reply/saved-reply.schema.js';
 import { contact_tag_counts } from '@/domains/app/sub-domains/contact/contact-tag-count.schema.js';
+import { contact_tags } from '@/domains/app/sub-domains/contact/contact-tag/contact-tag.schema.js';
 import { contact_tag_count_deltas } from '@/domains/app/sub-domains/contact/contact-tag-count-delta.schema.js';
 import { contact_bulk_actions } from '@/domains/app/sub-domains/contact/contact-bulk-action/contact-bulk-action.schema.js';
 import { instagram_unmatched_echoes } from '@/domains/app/sub-domains/instagram-sending/instagram-outgoing-message/instagram-unmatched-echo.schema.js';
@@ -863,6 +866,7 @@ export async function seedRlsMatrixFixtures(): Promise<RlsTenantFixture> {
   const contactIds = { organizationA: 0, organizationB: 0 };
   const contactActivityIds = { organizationA: 0, organizationB: 0 };
   const contactTagCountIds = { organizationA: 0, organizationB: 0 };
+  const contactTagIds = { organizationA: 0, organizationB: 0 };
   const contactTagEventIds = { organizationA: 0, organizationB: 0 };
   const contactTagCountDeltaIds = { organizationA: 0, organizationB: 0 };
   const unmatchedEchoIds = { organizationA: 0, organizationB: 0 };
@@ -904,6 +908,16 @@ export async function seedRlsMatrixFixtures(): Promise<RlsTenantFixture> {
       })
       .returning();
     contactTagCountIds[side] = tagCount!.id;
+    const [contactTag] = await database
+      .insert(contact_tags)
+      .values({
+        public_id: generatePublicId('contactTag'),
+        organization_id: organization.id,
+        channel_account_id: channelAccountIds[side],
+        name: 'vip',
+      })
+      .returning();
+    contactTagIds[side] = contactTag!.id;
     const [tagEvent] = await database
       .insert(contact_tag_events)
       .values({
@@ -973,6 +987,7 @@ export async function seedRlsMatrixFixtures(): Promise<RlsTenantFixture> {
     tableKey({ schemaName: 'app', tableName: 'contact_tag_counts' }),
     contactTagCountIds,
   );
+  rowIdsByTable.set(tableKey({ schemaName: 'app', tableName: 'contact_tags' }), contactTagIds);
   rowIdsByTable.set(
     tableKey({ schemaName: 'app', tableName: 'contact_tag_events' }),
     contactTagEventIds,
@@ -1484,6 +1499,49 @@ export async function seedRlsMatrixFixtures(): Promise<RlsTenantFixture> {
   rowIdsByTable.set(
     tableKey({ schemaName: 'app', tableName: 'automation_comment_logs' }),
     commentLogIds,
+  );
+
+  // Tracked links and their clicks (feat-notifications-links-tags-and-inbox R1): one link of each
+  // organization's automation, opened once.
+  const trackedLinkIds = { organizationA: 0, organizationB: 0 };
+  const trackedLinkClickIds = { organizationA: 0, organizationB: 0 };
+  for (const [side, organization] of [
+    ['organizationA', organizationA],
+    ['organizationB', organizationB],
+  ] as const) {
+    const [trackedLink] = await database
+      .insert(tracked_links)
+      .values({
+        organization_id: organization.id,
+        channel_account_id: channelAccountIds[side],
+        code: side === 'organizationA' ? 'rlsmatrixaaa' : 'rlsmatrixbbb',
+        instagram_outgoing_message_public_id: generatePublicId('instagramMessage'),
+        slot: 'button_1',
+        contact_id: contactIds[side],
+        automation_id: automationIds[side],
+        automation_run_public_id: generatePublicId('automationRun'),
+        target_url: 'https://example.com/rls-matrix',
+        first_clicked_at: new Date(),
+        counted_click_count: 1,
+      })
+      .returning();
+    trackedLinkIds[side] = trackedLink!.id;
+    const [click] = await database
+      .insert(tracked_link_clicks)
+      .values({
+        organization_id: organization.id,
+        tracked_link_id: trackedLink!.id,
+        clicked_at: new Date(),
+        is_counted: true,
+        client: 'person',
+      })
+      .returning();
+    trackedLinkClickIds[side] = click!.id;
+  }
+  rowIdsByTable.set(tableKey({ schemaName: 'app', tableName: 'tracked_links' }), trackedLinkIds);
+  rowIdsByTable.set(
+    tableKey({ schemaName: 'app', tableName: 'tracked_link_clicks' }),
+    trackedLinkClickIds,
   );
 
   return {

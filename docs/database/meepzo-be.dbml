@@ -32,6 +32,7 @@ TableGroup app {
   app.contact_tag_count_deltas
   app.contact_tag_counts
   app.contact_tag_events
+  app.contact_tags
   app.contacts
   app.health_problems
   app.instagram_account_settings
@@ -61,6 +62,8 @@ TableGroup app {
   app.saved_replies
   app.segments
   app.sending_states
+  app.tracked_link_clicks
+  app.tracked_links
 }
 
 TableGroup audit {
@@ -587,6 +590,7 @@ Table app.contact_bulk_actions {
   started_at timestamptz [not null]
   status varchar(10) [not null]
   tag varchar(50)
+  target_tag varchar(50)
   token varchar(32) [not null, unique]
 }
 
@@ -711,6 +715,21 @@ Table app.contact_tag_events {
 
 Note app.contact_tag_events {
   'RLS: enabled\nPolicies: contact_tag_events_tenant_isolation\nFORCE ROW LEVEL SECURITY'
+}
+
+Table app.contact_tags {
+  channel_account_id bigint [not null]
+  color varchar(8) [not null]
+  created_at timestamptz [not null]
+  id bigint [pk, increment]
+  name varchar(50) [not null]
+  organization_id bigint [not null]
+  public_id varchar(28) [not null]
+  updated_at timestamptz [not null]
+}
+
+Note app.contact_tags {
+  'RLS: enabled\nPolicies: contact_tags_tenant_isolation\nFORCE ROW LEVEL SECURITY'
 }
 
 Table app.contacts {
@@ -938,6 +957,8 @@ Table app.instagram_conversation_messages {
   sender_type varchar(20) [not null]
   sent_at timestamptz [not null]
   sent_by_membership_id bigint
+  sent_content jsonb
+  tap_payload varchar(1000)
   text varchar(2200)
   indexes {
     (id, sent_at) [pk]
@@ -1407,6 +1428,44 @@ Table app.sending_states {
 
 Note app.sending_states {
   'RLS: enabled\nPolicies: sending_states_maintenance_access\nFORCE ROW LEVEL SECURITY'
+}
+
+Table app.tracked_link_clicks {
+  clicked_at timestamptz [not null]
+  client varchar(8) [not null]
+  id bigint [increment, not null]
+  is_counted boolean [not null]
+  organization_id bigint [not null]
+  tracked_link_id bigint [not null]
+  indexes {
+    (id, clicked_at) [pk]
+  }
+}
+
+Note app.tracked_link_clicks {
+  'RLS: enabled\nPolicies: tracked_link_clicks_tenant_isolation\nFORCE ROW LEVEL SECURITY'
+}
+
+Table app.tracked_links {
+  AND 
+  automation_id bigint
+  automation_run_public_id varchar(28)
+  broadcast_id bigint
+  channel_account_id bigint [not null]
+  code varchar(12) [not null]
+  contact_id bigint [not null]
+  counted_click_count int [not null]
+  created_at timestamptz [not null]
+  first_clicked_at timestamptz
+  id bigint [pk, increment]
+  instagram_outgoing_message_public_id varchar(28) [not null]
+  organization_id bigint [not null]
+  slot varchar(24) [not null]
+  target_url varchar(2048) [not null]
+}
+
+Note app.tracked_links {
+  'Partitioned BY RANGE (clicked_at)\nRLS: enabled\nPolicies: tracked_links_tenant_isolation\nFORCE ROW LEVEL SECURITY'
 }
 
 Table audit.dead_letter_jobs {

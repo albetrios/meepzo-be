@@ -85,6 +85,11 @@ const CONTACT_ACTIVITY_JOIN = and(
   eq(contact_activities.contact_id, contacts.id),
 );
 
+export {
+  segmentAutomationPublicIds,
+  segmentClickedLinkPublicIds,
+} from './broadcast-segment-condition.repository.js';
+
 /**
  * Drizzle access to `app.segments` (feat-instagram-dm-sending routes-final § 7.B — routes 77–82)
  * and the audience count over the account's contacts (BC13) — its `WHERE` built by the condition

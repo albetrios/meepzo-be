@@ -9,6 +9,7 @@ import { seedAllPermissions } from '@/domains/tenancy/__tests__/factories/permis
 import { createTestApp } from '@/tests/helpers/test-app.js';
 import { cleanupDatabase } from '@/tests/helpers/test-database.js';
 import { operatorQuery } from '@/tests/helpers/operator-database.js';
+import { readNotificationEmails } from '@/tests/helpers/notification-email.helper.js';
 import { injectAuthenticated } from '@/tests/helpers/test-http-inject.helper.js';
 import { createDomainContainers, type DomainContainers } from '@/worker-containers.js';
 import {
@@ -151,10 +152,9 @@ describe('missing messaging webhooks: detect, tell once, reconnect with the Page
     });
   }
 
+  /** The reconnect notice is email only (feat-notifications-links-tags-and-inbox NT1). */
   async function readNotices() {
-    return operatorQuery<Array<{ user_id: string; type: string; title: string; data: unknown }>>`
-      SELECT user_id, type, title, data FROM notify.notifications
-      WHERE organization_id = ${team.organization.id} ORDER BY id`;
+    return readNotificationEmails({ type: 'instagram.reconnect_required' });
   }
 
   async function readAccount() {
@@ -182,12 +182,10 @@ describe('missing messaging webhooks: detect, tell once, reconnect with the Page
     });
     expect(await readAccount()).toMatchObject({ is_messages_webhook_missing: true });
     const notices = await readNotices();
-    // The Owner and the Admin (channel-account:manage), in the app and by email.
+    // The Owner and the Admin (channel-account:manage), by email.
     expect(notices).toHaveLength(2);
     for (const notice of notices) {
-      expect(notice.type).toBe('instagram.reconnect_required');
-      expect(notice.title).toBe('Reconnect Instagram with its Facebook Page');
-      expect(notice.data).toMatchObject({ channels: ['in_app', 'email'] });
+      expect(notice.subject).toBe('Reconnect Instagram with its Facebook Page');
     }
 
     // The next hour: already flagged — no conversations read, no second notice.

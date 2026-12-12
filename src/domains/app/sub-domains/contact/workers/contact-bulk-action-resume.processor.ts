@@ -99,6 +99,7 @@ async function settleStalledRow({
     channelAccountPublicId: row.channel_account_public_id,
     action: row.action as ContactBulkActionKind,
     tag: row.tag,
+    targetTag: row.target_tag,
     contactPublicIds: row.selection.contactPublicIds,
     filter: row.selection.filter,
     ...(row.selection.selectedAt === undefined ? {} : { selectedAt: row.selection.selectedAt }),

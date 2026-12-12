@@ -171,7 +171,7 @@ describe('Instagram conversation notices (R12)', () => {
     );
   });
 
-  it('tells a new message to the holder, keyed by the message, naming the username only', async () => {
+  it('tells a new message to the holder, keyed by the conversation and its 15-minute slot, naming the username only', async () => {
     findSubjectMock.mockResolvedValue({
       public_id: 'igcv_aaaaaaaaaaaaaaaaaaaaa',
       holder_user_id: 7,
@@ -183,19 +183,52 @@ describe('Instagram conversation notices (R12)', () => {
       organizationId: 1,
       conversationId: 2,
       messagePublicId: 'igcm_aaaaaaaaaaaaaaaaaaaaa',
+      now: new Date('2026-12-11T10:07:30.000Z'),
     });
     expect(notifyMock).toHaveBeenCalledWith(
       expect.objectContaining({
         scope,
         type: 'instagram.conversation_new_message',
         copy: { key: 'instagramConversationNewMessage', values: { username: 'mia' } },
-        dedupeKey: 'instagram-conversation-new-message:igcm_aaaaaaaaaaaaaaaaaaaaa',
+        dedupeKey:
+          'instagram-conversation-new-message:igcv_aaaaaaaaaaaaaaaaaaaaa:2026-12-11T10:00:00.000Z',
         actionPath: '/inbox/igcv_aaaaaaaaaaaaaaaaaaaaa',
         subjectUserId: 7,
       }),
     );
     // Inside a savepoint: a failed statement there never aborts the inbound write around it.
     expect(savepointMock).toHaveBeenCalledTimes(1);
+  });
+
+  it('gives two DMs in one 15-minute slot one key, and the next slot a new one (NT5)', async () => {
+    findSubjectMock.mockResolvedValue({
+      public_id: 'igcv_aaaaaaaaaaaaaaaaaaaaa',
+      holder_user_id: 7,
+      contact_username: null,
+    });
+    const service = new InstagramConversationNoticeService();
+    for (const [messagePublicId, at] of [
+      ['igcm_aaaaaaaaaaaaaaaaaaaaa', '2026-12-11T10:00:00.000Z'],
+      ['igcm_bbbbbbbbbbbbbbbbbbbbb', '2026-12-11T10:14:59.999Z'],
+      ['igcm_ccccccccccccccccccccc', '2026-12-11T10:15:00.000Z'],
+    ] as const) {
+      await service.tellNewMessage({
+        scope,
+        databaseHandle: {} as RequestScopedPostgresDatabase,
+        organizationId: 1,
+        conversationId: 2,
+        messagePublicId,
+        now: new Date(at),
+      });
+    }
+    const keys = notifyMock.mock.calls.map(
+      ([options]) => (options as { dedupeKey: string }).dedupeKey,
+    );
+    expect(keys).toEqual([
+      'instagram-conversation-new-message:igcv_aaaaaaaaaaaaaaaaaaaaa:2026-12-11T10:00:00.000Z',
+      'instagram-conversation-new-message:igcv_aaaaaaaaaaaaaaaaaaaaa:2026-12-11T10:00:00.000Z',
+      'instagram-conversation-new-message:igcv_aaaaaaaaaaaaaaaaaaaaa:2026-12-11T10:15:00.000Z',
+    ]);
   });
 
   it('uses the unnamed copy without a username, and never throws when the notice fails', async () => {

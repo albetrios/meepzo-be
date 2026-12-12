@@ -10,6 +10,15 @@ import {
   AUTOMATION_MESSAGE_TEXT_MAX_BYTES,
 } from '@/domains/app/sub-domains/automation/automation.constants.js';
 import type { InstagramOutgoingMessage } from '@/domains/app/sub-domains/channel-connection/channel-connection-meta/meta-graph.client.js';
+import {
+  TRACKED_LINK_TARGET_URL_MAX_LENGTH,
+  TRACKED_LINK_TARGET_URL_PATTERN,
+} from '@/domains/app/sub-domains/tracked-link/tracked-link.constants.js';
+import type {
+  InstagramConversationMessageSentButton,
+  InstagramConversationMessageSentCard,
+  InstagramConversationMessageSentContent,
+} from '@/domains/app/sub-domains/instagram-conversation/instagram-conversation-message/instagram-conversation-message.schema.js';
 import type { InstagramOutgoingMessageRow } from './instagram-outgoing-message.repository.js';
 
 /**
@@ -77,11 +86,80 @@ export interface InstagramComposeInput {
    * `image_upload_id` is missing here goes without its picture; none given — no card has one.
    */
   cardImageUrls?: ReadonlyMap<string, string> | undefined;
+  /**
+   * The URL sent for an owner-typed link (A4 TL5): given its slot (`button_<n>`, `card_<n>`, 1-based)
+   * and the owner's URL, the URL to put in the message — the tracked link `<base>/l/<code>`, or the
+   * URL itself. Absent — every URL goes as the owner typed it. Never called for the follow ask's
+   * profile button (our own link).
+   */
+  linkFor?: ((link: InstagramComposedLink) => string) | undefined;
+}
+
+/** An owner-typed URL of a composed message and its slot (A4 TL5). */
+export interface InstagramComposedLink {
+  slot: string;
+  url: string;
+}
+
+const TRACKABLE_URL_REGULAR_EXPRESSION = new RegExp(TRACKED_LINK_TARGET_URL_PATTERN, 'i');
+
+/** The URL to send for an owner link: through `linkFor` when given, else unchanged. */
+function ownerLink({
+  input,
+  slot,
+  url,
+}: {
+  input: InstagramComposeInput;
+  slot: string;
+  url: string;
+}): string {
+  return input.linkFor === undefined ? url : input.linkFor({ slot, url });
+}
+
+/**
+ * The redirect target stored for an owner-typed URL, or `null` when it is not tracked: it must parse
+ * as an `http(s)` URL, and the stored form is the parsed `href` — percent-encoded ASCII, so the
+ * redirect's `Location` header always accepts it (a raw non-ASCII or CR/LF URL would make every
+ * open fail) — at most 2,048 characters and matching the table's CHECK.
+ */
+function trackableTargetUrl(url: string): string | null {
+  if (!URL.canParse(url)) return null;
+  const parsed = new URL(url);
+  if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return null;
+  const targetUrl = parsed.href;
+  return targetUrl.length <= TRACKED_LINK_TARGET_URL_MAX_LENGTH &&
+    TRACKABLE_URL_REGULAR_EXPRESSION.test(targetUrl)
+    ? targetUrl
+    : null;
+}
+
+/**
+ * The owner-typed URLs a message would send that can be tracked (A4 TL5): `http(s)` URLs that parse,
+ * stored in their encoded form, at most 2,048 characters — text buttons, the hello's link buttons,
+ * the cards' links — by slot.
+ *
+ * @remarks
+ * Pure: composes the message once with a recording `linkFor` (the URLs unchanged). A skipped message
+ * or one with no such URL → `[]`. Any other URL (`mailto:`, `tel:`, an Instagram deep link, one
+ * that does not parse) is left out, so it is sent untouched.
+ */
+export function listTrackableInstagramLinks(input: InstagramComposeInput): InstagramComposedLink[] {
+  const found: InstagramComposedLink[] = [];
+  composeInstagramMessage({
+    ...input,
+    linkFor: (link) => {
+      const targetUrl = trackableTargetUrl(link.url);
+      if (targetUrl !== null) found.push({ ...link, url: targetUrl });
+      return link.url;
+    },
+  });
+  return found;
 }
 
 /**
  * A composed message: `skip` (its step is gone from the automation — the reason), or the call's
- * `message` built for the file's Meta id when it has one (`uploadPublicId`).
+ * `message` built for the file's Meta id when it has one (`uploadPublicId`), and what it sends beyond
+ * the text (`content`, A4 IX1–IX2 — the inbox's `sent_content`).
  */
 export type InstagramComposedMessage =
   | { kind: 'skip'; reason: 'cancelled_by_owner' }
@@ -89,6 +167,11 @@ export type InstagramComposedMessage =
       kind: 'send';
       uploadPublicId: string | null;
       build: (attachmentId: string | null) => InstagramOutgoingMessage;
+      /**
+       * The buttons, quick replies or cards sent, with the version drawn and the owner's original
+       * URLs (never `/l/…`); `null` for a text-only, question, file or post message.
+       */
+      content: InstagramConversationMessageSentContent | null;
     };
 
 /**
@@ -193,9 +276,29 @@ function textWithButtons({
   };
 }
 
-/** A fixed message (no file). */
-function fixed(message: InstagramOutgoingMessage): InstagramComposedMessage {
-  return { kind: 'send', uploadPublicId: null, build: () => message };
+/** A fixed message (no file), with what it sends beyond the text (`null` — nothing). */
+function fixed({
+  message,
+  content = null,
+}: {
+  message: InstagramOutgoingMessage;
+  content?: InstagramConversationMessageSentContent | null;
+}): InstagramComposedMessage {
+  return { kind: 'send', uploadPublicId: null, build: () => message, content };
+}
+
+/**
+ * The `sent_content` of a message with buttons (A4 IX2): the drawn version and the buttons, each
+ * with its title and, for a link, the owner's URL; `null` when there are none.
+ */
+function buttonsContent({
+  versionNumber,
+  buttons,
+}: {
+  versionNumber: number | null;
+  buttons: InstagramConversationMessageSentButton[];
+}): InstagramConversationMessageSentContent | null {
+  return buttons.length === 0 ? null : { version_number: versionNumber, buttons };
 }
 
 /**
@@ -204,7 +307,7 @@ function fixed(message: InstagramOutgoingMessage): InstagramComposedMessage {
  * question goes without a button and her typed answer is read as before.
  */
 function question(text: string): InstagramComposedMessage {
-  return fixed({ text });
+  return fixed({ message: { text } });
 }
 
 /** The version a message was saved with (1-based; none → the first). */
@@ -241,33 +344,49 @@ export function composeInstagramMessage(input: InstagramComposeInput): Instagram
     case 'nudge': {
       const version = steps.hello?.versions[indexOf(message.version_number)];
       if (version === undefined) return { kind: 'skip', reason: 'cancelled_by_owner' };
-      return fixed(
-        textWithButtons({
+      return fixed({
+        message: textWithButtons({
           text: fill({ text: version.text, limit: BUTTON_TEXT_LIMIT }),
-          buttons: version.buttons.map((button) =>
+          buttons: version.buttons.map((button, index) =>
             button.action === 'link'
-              ? { type: 'web_url', title: button.title, url: button.url ?? '' }
+              ? {
+                  type: 'web_url',
+                  title: button.title,
+                  url: ownerLink({ input, slot: `button_${index + 1}`, url: button.url ?? '' }),
+                }
               : nextButton(button.title),
           ),
         }),
-      );
+        content: buttonsContent({
+          versionNumber: message.version_number,
+          buttons: version.buttons.map((button) =>
+            button.action === 'link'
+              ? { title: button.title, kind: 'url', url: button.url ?? '' }
+              : { title: button.title, kind: 'tap' },
+          ),
+        }),
+      });
     }
     case 'follow_request': {
       const version = steps.follow?.versions[indexOf(message.version_number)];
       if (version === undefined) return { kind: 'skip', reason: 'cancelled_by_owner' };
-      return fixed(
-        textWithButtons({
+      const profileUrl = `${INSTAGRAM_PROFILE_URL}${input.accountUsername ?? ''}`;
+      return fixed({
+        message: textWithButtons({
           text: fill({ text: version.text, limit: BUTTON_TEXT_LIMIT }),
           buttons: [
-            {
-              type: 'web_url',
-              title: version.profile_button_title,
-              url: `${INSTAGRAM_PROFILE_URL}${input.accountUsername ?? ''}`,
-            },
+            { type: 'web_url', title: version.profile_button_title, url: profileUrl },
             nextButton(version.following_button_title),
           ],
         }),
-      );
+        content: buttonsContent({
+          versionNumber: message.version_number,
+          buttons: [
+            { title: version.profile_button_title, kind: 'url', url: profileUrl },
+            { title: version.following_button_title, kind: 'tap' },
+          ],
+        }),
+      });
     }
     case 'email_question':
     case 'phone_question': {
@@ -319,6 +438,75 @@ function composeQuestionMessage({
   return question(input.translate(defaultKey));
 }
 
+/**
+ * A cards message (Meta's generic template — each picture by its passed link, AS5; a card's link as
+ * its one button), and what it sent (IX2): the titles and lines as filled, the owner's own links.
+ */
+function composeCardsMessage({
+  input,
+  cards,
+  fill,
+}: {
+  input: InstagramComposeInput;
+  cards: Extract<AutomationMessageVersion, { kind: 'cards' }>['cards'];
+  fill: FillText;
+}): InstagramComposedMessage {
+  const buttonTitle = (title: string | undefined) =>
+    title ?? input.translate(AUTOMATION_MESSAGE_KEYS.linkButtonTitle);
+  const sentCards: InstagramConversationMessageSentCard[] = cards.map((card) => ({
+    title: fill({ text: card.title, limit: CARD_TEXT_LIMIT }),
+    ...(card.subtitle === undefined
+      ? {}
+      : { subtitle: fill({ text: card.subtitle, limit: CARD_TEXT_LIMIT }) }),
+    ...(card.image_upload_id === undefined ? {} : { image_upload_id: card.image_upload_id }),
+    ...(card.url === undefined
+      ? {}
+      : {
+          url: card.url,
+          buttons: [{ title: buttonTitle(card.button_title), kind: 'url', url: card.url }],
+        }),
+  }));
+  return fixed({
+    message: {
+      attachment: {
+        type: 'template',
+        payload: {
+          template_type: 'generic',
+          elements: cards.map((card, cardIndex) => {
+            // The picture by its link (Meta's generic template takes `image_url` only, AS5).
+            const imageUrl =
+              card.image_upload_id === undefined
+                ? undefined
+                : input.cardImageUrls?.get(card.image_upload_id);
+            return {
+              title: fill({ text: card.title, limit: CARD_TEXT_LIMIT }),
+              ...(imageUrl === undefined ? {} : { image_url: imageUrl }),
+              ...(card.subtitle === undefined
+                ? {}
+                : { subtitle: fill({ text: card.subtitle, limit: CARD_TEXT_LIMIT }) }),
+              ...(card.url === undefined
+                ? {}
+                : {
+                    buttons: [
+                      {
+                        type: 'web_url',
+                        title: buttonTitle(card.button_title),
+                        url: ownerLink({ input, slot: `card_${cardIndex + 1}`, url: card.url }),
+                      },
+                    ],
+                  }),
+            };
+          }),
+        },
+      },
+    },
+    content:
+      sentCards.length === 0
+        ? null
+        : { version_number: input.message.version_number, cards: sentCards },
+  });
+}
+
 /** One version of a list message by its row's kind (plan §18.5; a text's picture is its `image` row). */
 function composeListMessage({
   input,
@@ -345,72 +533,60 @@ function composeListMessage({
           build: (attachmentId: string | null) => ({
             attachment: { type, payload: { attachment_id: attachmentId ?? '' } },
           }),
+          content: null,
         } as const);
+  const versionNumber = input.message.version_number;
+  const linkButtonTitle = (title: string | undefined) =>
+    title !== undefined && title.length > 0
+      ? title
+      : input.translate(AUTOMATION_MESSAGE_KEYS.linkButtonTitle);
   switch (listMessage.kind) {
-    case 'text':
+    case 'text': {
       if (kind === 'image')
         return file({ type: 'image', uploadPublicId: listMessage.image_upload_id });
-      return fixed(
-        textWithButtons({
+      const buttons = listMessage.buttons ?? [];
+      return fixed({
+        message: textWithButtons({
           text: fill({
             text: listMessage.text,
-            limit: (listMessage.buttons ?? []).length > 0 ? BUTTON_TEXT_LIMIT : PLAIN_TEXT_LIMIT,
+            limit: buttons.length > 0 ? BUTTON_TEXT_LIMIT : PLAIN_TEXT_LIMIT,
           }),
-          buttons: (listMessage.buttons ?? []).map((button) => ({
+          buttons: buttons.map((button, index) => ({
             type: 'web_url',
-            title:
-              button.title.length > 0
-                ? button.title
-                : input.translate(AUTOMATION_MESSAGE_KEYS.linkButtonTitle),
+            title: linkButtonTitle(button.title),
+            url: ownerLink({ input, slot: `button_${index + 1}`, url: button.url }),
+          })),
+        }),
+        content: buttonsContent({
+          versionNumber,
+          buttons: buttons.map((button) => ({
+            title: linkButtonTitle(button.title),
+            kind: 'url',
             url: button.url,
           })),
         }),
-      );
+      });
+    }
     case 'quick_replies':
       return fixed({
-        text: fill({ text: listMessage.text }),
-        quick_replies: listMessage.replies.map((title) => ({
-          content_type: 'text',
-          title,
-          payload: input.buttonPayload,
-        })),
+        message: {
+          text: fill({ text: listMessage.text }),
+          quick_replies: listMessage.replies.map((title) => ({
+            content_type: 'text',
+            title,
+            payload: input.buttonPayload,
+          })),
+        },
+        content:
+          listMessage.replies.length === 0
+            ? null
+            : {
+                version_number: versionNumber,
+                quick_replies: listMessage.replies.map((title) => ({ title })),
+              },
       });
     case 'cards':
-      return fixed({
-        attachment: {
-          type: 'template',
-          payload: {
-            template_type: 'generic',
-            elements: listMessage.cards.map((card) => {
-              // The picture by its link (Meta's generic template takes `image_url` only, AS5).
-              const imageUrl =
-                card.image_upload_id === undefined
-                  ? undefined
-                  : input.cardImageUrls?.get(card.image_upload_id);
-              return {
-                title: fill({ text: card.title, limit: CARD_TEXT_LIMIT }),
-                ...(imageUrl === undefined ? {} : { image_url: imageUrl }),
-                ...(card.subtitle === undefined
-                  ? {}
-                  : { subtitle: fill({ text: card.subtitle, limit: CARD_TEXT_LIMIT }) }),
-                ...(card.url === undefined
-                  ? {}
-                  : {
-                      buttons: [
-                        {
-                          type: 'web_url',
-                          title:
-                            card.button_title ??
-                            input.translate(AUTOMATION_MESSAGE_KEYS.linkButtonTitle),
-                          url: card.url,
-                        },
-                      ],
-                    }),
-              };
-            }),
-          },
-        },
-      });
+      return composeCardsMessage({ input, cards: listMessage.cards, fill });
     case 'image':
     case 'audio':
     case 'file':
@@ -419,7 +595,7 @@ function composeListMessage({
       const mediaId =
         listMessage.media_id === 'newest' ? input.newestMediaId : listMessage.media_id;
       if (mediaId === null) return { kind: 'skip', reason: 'cancelled_by_owner' };
-      return fixed({ attachment: { type: 'MEDIA_SHARE', payload: { id: mediaId } } });
+      return fixed({ message: { attachment: { type: 'MEDIA_SHARE', payload: { id: mediaId } } } });
     }
     default:
       return { kind: 'skip', reason: 'cancelled_by_owner' };

@@ -116,9 +116,10 @@ async function onMembershipInvitationAcceptedEvent(event: DomainEvent): Promise<
 }
 
 /**
- * A `membership.invite_declined` notification, in the app only (launch D84 (3)), to the inviter —
- * or the `membership:create` holders when the inviter is gone — as the tenancy decline path
- * resolved them.
+ * A `membership.invite_declined` notification to the inviter — or the `membership:create` holders
+ * when the inviter is gone — as the tenancy decline path resolved them. Offered in the app and by
+ * email: its kind (`team_change`) is email only (feat-notifications-links-tags-and-inbox NT1,
+ * L-D60), so an in-app-only offer (launch D84 (3)) would reach no one.
  */
 async function onMembershipInvitationDeclinedEvent(event: DomainEvent): Promise<void> {
   const payload = event.payload as MembershipInvitationDeclinedPayload;
@@ -135,7 +136,8 @@ async function onMembershipInvitationDeclinedEvent(event: DomainEvent): Promise<
         payload,
       }),
       locale: payload.locale,
-      channels: ['in_app'],
+      // The kind is email only (NT1): the in-app offer alone would send nothing (L-D60).
+      channels: ['in_app', 'email'],
     },
   });
 }

@@ -11,7 +11,9 @@ import {
   SEGMENT_AUTOMATION_STATES,
   SEGMENT_CAME_IN_REF_MAX_LENGTH,
   SEGMENT_CAME_IN_VIAS,
+  SEGMENT_AUTOMATION_RUN_LOOKBACK_DAYS,
   SEGMENT_CAME_IN_VIA_VALUES,
+  SEGMENT_CLICKED_LINK_STATES,
   SEGMENT_COMMENT_AT_LEAST_MAX,
   SEGMENT_COMMENT_KEYWORD_MAX_LENGTH,
   SEGMENT_CONDITIONS_MAX_COUNT,
@@ -213,6 +215,31 @@ const followersConditionSchema = z
  * property's type is known only after the reference lookup, so the condition service checks that
  * the operator and the keys fit it (a `400`).
  */
+/** A well-formed `brc_…` id — checked to be the account's in the condition service (BT2). */
+const broadcastIdSchema = z
+  .string()
+  .regex(publicIdPatternFor('broadcast'), 'errors:validation.invalidPublicId');
+
+/**
+ * `clicked_link` (feat-notifications-links-tags-and-inbox BT1, L-D10): she opened (`clicked`) — or
+ * was sent and opened none of (`not_clicked`) — our tracked links of one automation, one broadcast,
+ * or any (neither id), within `within_days` (1–90; 90 when absent — the `automation` lookback). At
+ * most one of `automation_id` and `broadcast_id`.
+ */
+const clickedLinkConditionSchema = z
+  .object({
+    field: z.literal('clicked_link'),
+    state: z.enum(SEGMENT_CLICKED_LINK_STATES),
+    automation_id: automationIdSchema.optional(),
+    broadcast_id: broadcastIdSchema.optional(),
+    within_days: z.number().int().min(1).max(SEGMENT_AUTOMATION_RUN_LOOKBACK_DAYS).optional(),
+  })
+  .strict()
+  .refine((value) => value.automation_id === undefined || value.broadcast_id === undefined, {
+    path: ['broadcast_id'],
+    message: 'errors:validation.segmentClickedLinkOneSource',
+  });
+
 const propertyConditionSchema = z
   .object({
     field: z.literal('property'),
@@ -266,6 +293,7 @@ export const segmentConditionSchema = z.discriminatedUnion('field', [
   // (feat-audience § 2.B.3 row 20, R8).
   flagConditionSchema('followed_by_account'),
   propertyConditionSchema,
+  clickedLinkConditionSchema,
 ]);
 
 /** A second-level group: conditions only — a group inside it would be a third level (BC12). */

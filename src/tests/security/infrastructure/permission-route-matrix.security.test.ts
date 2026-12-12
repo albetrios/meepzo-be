@@ -73,6 +73,8 @@ function placeholderForParamName(paramName: string): string {
   if (paramName === 'payment_method_id') return 'pm_placeholder';
   // `{instagram_media_id}` is Meta's media id (digits), a non-entity param (feat-instagram-insights N-D12).
   if (paramName === 'instagram_media_id') return '17900000000000001';
+  // `{tracked_link_code}` is the public redirect's 12-character code, a non-entity param (A4 TL3).
+  if (paramName === 'tracked_link_code') return 'abcdefghijkl';
   const entity = PARAM_NAME_TO_ENTITY[paramName as keyof typeof PARAM_NAME_TO_ENTITY];
   return entity ? publicIdPlaceholderFor(entity) : 'placeholder';
 }
@@ -169,12 +171,22 @@ const APP_WRITE_PAYLOADS: Readonly<Record<string, Record<string, unknown>>> = {
   // The saved-reply writes (feat-instagram-inbox R10, routes 171, 173).
   'POST /saved-replies': { title: 'Matrix saved reply', text: 'Thanks {first_name}!' },
   'PATCH /saved-replies/:saved_reply_id': { title: 'Matrix saved reply renamed' },
+  // The tag screen's writes (feat-notifications-links-tags-and-inbox routes 3, 4).
+  'PATCH /contact-tags/:contact_tag_id': { color: 'teal' },
+  'POST /contact-tags/merge': {
+    // A source other than the target, so the body validates and the permission gate answers.
+    source_tag_ids: [publicIdPlaceholderFor('contactTag').replace(/0$/, '1')],
+    target_tag_id: publicIdPlaceholderFor('contactTag'),
+  },
   // The inbox's reply and reaction (feat-instagram-inbox routes 165, 166).
   'POST /social/instagram/conversations/:instagram_conversation_id/messages': {
     text: 'Matrix reply',
   },
   'POST /social/instagram/conversations/:instagram_conversation_id/messages/:instagram_conversation_message_id/reactions':
     { emoji: 'love' },
+  // The inbox's failed-reply retry (feat-notifications-links-tags-and-inbox route 7).
+  'POST /social/instagram/conversations/:instagram_conversation_id/messages/:instagram_conversation_message_id/retry':
+    { confirm_resend: false },
   // The inbox's note (feat-instagram-inbox route 168).
   'POST /social/instagram/conversations/:instagram_conversation_id/notes': { text: 'Matrix note' },
   // The comment inbox's reply (feat-instagram-engage route 176).

@@ -754,6 +754,12 @@ const contactProperties = {
   last_story_activity_at: { type: 'string', format: 'date-time', nullable: true },
   last_broadcast_at: { type: 'string', format: 'date-time', nullable: true },
   is_chat_open: { type: 'boolean' },
+  // feat-notifications-links-tags-and-inbox BT3: how many of our tracked links she opened (one per
+  // sent button; repeat taps and link previews never count).
+  counts: {
+    type: 'object',
+    properties: { link_clicks: { type: 'integer', minimum: 0 } },
+  },
   // The automation of her newest open run (running or waiting), null in none (feat-audience CT8).
   current_automation: {
     type: 'object',
@@ -811,6 +817,7 @@ export const contactExample = {
   last_story_activity_at: null,
   last_broadcast_at: null,
   is_chat_open: true,
+  counts: { link_clicks: 1 },
   current_automation: { id: 'aut_m4q8x2k9p7r3n1v5a1b2c', name: 'Price reply' },
   properties: { shoe_size: 42, vip: true, plan: 'gold', birthday: '1994-05-17' },
   created_at: '2026-11-21T09:00:00.000Z',
@@ -855,8 +862,14 @@ export const contactDetailSchema = {
           description:
             'Every stored automation run of hers, whatever its status. Counts the runs kept (about 3–6 months).',
         },
+        link_clicks: {
+          type: 'integer',
+          minimum: 0,
+          description:
+            'How many of our tracked links she opened (one per sent button; repeat taps and link previews never count).',
+        },
       },
-      required: ['messages_sent', 'comments', 'automations_triggered'],
+      required: ['messages_sent', 'comments', 'automations_triggered', 'link_clicks'],
     },
     instagram_conversation: {
       type: 'object',
@@ -879,7 +892,7 @@ export const contactDetailExample = {
   last_opening_message_at: '2026-11-21T09:01:00.000Z',
   first_automation: { id: 'aut_m4q8x2k9p7r3n1v5a1b2c', name: 'Price reply' },
   open_run_count: 1,
-  counts: { messages_sent: 6, comments: 1, automations_triggered: 2 },
+  counts: { messages_sent: 6, comments: 1, automations_triggered: 2, link_clicks: 1 },
   instagram_conversation: {
     id: 'igcv_q2w8e4r6t1y3u5i7o9p0a',
     state: 'waiting_on_us',

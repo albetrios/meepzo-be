@@ -3,7 +3,8 @@
  * broadcasts (`app.broadcasts`, routes-final § 7.A, BCC5): a draft on its first saved segment, a
  * done one with its copy of the conditions, its recipients (`app.broadcast_recipients`, § 7.C —
  * up to 40 of the account's live contacts, mostly `sent`, some `skipped` and `failed`) and the
- * numbers they make, and a cancelled one.
+ * numbers they make, its tracked links (`app.tracked_links`, a few opened — feat-notifications-links-tags-and-inbox
+ * R11), and a cancelled one.
  *
  * Idempotency: each broadcast's public id is derived from the organization id and its index (zeros
  * and digits, never a generated id), so a re-run hits the unique public id and every insert is
@@ -16,6 +17,8 @@ import { segments } from '@/domains/app/sub-domains/broadcast/broadcast-segment/
 import { broadcasts } from '@/domains/app/sub-domains/broadcast/broadcast.schema.js';
 import { broadcast_recipients } from '@/domains/app/sub-domains/broadcast/broadcast-recipient/broadcast-recipient.schema.js';
 import { contacts } from '@/domains/app/sub-domains/contact/contact.schema.js';
+import { tracked_links } from '@/domains/app/sub-domains/tracked-link/tracked-link.schema.js';
+import { tracked_link_clicks } from '@/domains/app/sub-domains/tracked-link/tracked-link-click/tracked-link-click.schema.js';
 import { PUBLIC_ID_LENGTH, PUBLIC_ID_PREFIXES } from '@/shared/utils/identity/public-id.util.js';
 import { MILLISECONDS_PER_DAY } from '@/shared/constants/ttl.constants.js';
 import type { SeedContext, SeededOrg } from '@/scripts/seed/seed-contract.js';
@@ -27,6 +30,12 @@ const SEEDED_MESSAGES = [
 
 /** The most recipients the done broadcast gets. */
 const SEEDED_RECIPIENT_LIMIT = 40;
+
+/** How many of the done broadcast's sent recipients opened its link — its `taps`. */
+const SEEDED_LINK_CLICK_LIMIT = 4;
+
+/** Where the seeded broadcast's one link points. */
+const SEEDED_LINK_TARGET_URL = 'https://example.com/winter-drop';
 
 /** A seeded recipient's status and reason by its place: every 10th skipped, every 13th failed. */
 function seededRecipientResult(index: number): {
@@ -190,7 +199,85 @@ async function seedBroadcastsForOrganization(organization: SeededOrg): Promise<n
       )
       .onConflictDoNothing();
   }
+  await seedBroadcastLinks({
+    organizationId: organization.id,
+    channelAccountId: account.id,
+    recipientRows,
+  });
   return inserted.length;
+}
+
+/**
+ * The done broadcast's tracked links (feat-notifications-links-tags-and-inbox R1, R11): one per sent
+ * recipient, the first {@link SEEDED_LINK_CLICK_LIMIT} opened once — so `counts.link_clicks` and a
+ * `clicked_link` audience show on demo data. Codes and message ids derive from the broadcast id and
+ * the place, so a re-run hits the unique code and changes nothing.
+ */
+async function seedBroadcastLinks({
+  organizationId,
+  channelAccountId,
+  recipientRows,
+}: {
+  organizationId: number;
+  channelAccountId: number;
+  recipientRows: readonly { contact_id: number; status: string; sent_at: Date | null }[];
+}): Promise<void> {
+  const database = getRequestDatabase();
+  const sentRows = recipientRows.filter((row) => row.status === 'sent' && row.sent_at !== null);
+  if (sentRows.length === 0) return;
+  // Keyed on the done broadcast's fixed public id, so an earlier seed's broadcast gets them too.
+  const [doneBroadcast] = await database
+    .select({ id: broadcasts.id })
+    .from(broadcasts)
+    .where(
+      and(
+        eq(broadcasts.organization_id, organizationId),
+        eq(broadcasts.public_id, seededBroadcastPublicId({ organizationId, index: 1 })),
+      ),
+    )
+    .limit(1);
+  if (doneBroadcast === undefined) return;
+  const broadcastId = doneBroadcast.id;
+  const links = await database
+    .insert(tracked_links)
+    .values(
+      sentRows.map((row, index) => {
+        const place = broadcastId * 1_000 + index;
+        const clickedAt =
+          index < SEEDED_LINK_CLICK_LIMIT && row.sent_at !== null
+            ? new Date(row.sent_at.getTime() + 300_000)
+            : null;
+        return {
+          organization_id: organizationId,
+          channel_account_id: channelAccountId,
+          code: place.toString(36).padStart(12, '0'),
+          instagram_outgoing_message_public_id: `${PUBLIC_ID_PREFIXES.instagramMessage}_${String(place).padStart(PUBLIC_ID_LENGTH, '0')}`,
+          slot: 'button_1',
+          contact_id: row.contact_id,
+          broadcast_id: broadcastId,
+          target_url: SEEDED_LINK_TARGET_URL,
+          first_clicked_at: clickedAt,
+          counted_click_count: clickedAt === null ? 0 : 1,
+          created_at: row.sent_at ?? new Date(),
+        };
+      }),
+    )
+    .onConflictDoNothing()
+    .returning({
+      id: tracked_links.id,
+      first_clicked_at: tracked_links.first_clicked_at,
+    });
+  const opened = links.filter((link) => link.first_clicked_at !== null);
+  if (opened.length === 0) return;
+  await database.insert(tracked_link_clicks).values(
+    opened.map((link) => ({
+      organization_id: organizationId,
+      tracked_link_id: link.id,
+      clicked_at: link.first_clicked_at ?? new Date(),
+      client: 'person' as const,
+      is_counted: true,
+    })),
+  );
 }
 
 /**
@@ -201,7 +288,8 @@ async function seedBroadcastsForOrganization(organization: SeededOrg): Promise<n
  * its first live `app.segments` row (the segment seeder wrote it before) and up to 40 of its live
  * contacts (the contact seeder wrote them before). Algorithm: per organization, the account (none → skip), its segment (none → one-off conditions), then the three
  * broadcasts with `ON CONFLICT DO NOTHING`, then — only when the done one was new — its recipients.
- * Side effects: inserts into `app.broadcasts` and `app.broadcast_recipients`. Failure
+ * Side effects: inserts into `app.broadcasts`, `app.broadcast_recipients`, `app.tracked_links` and
+ * `app.tracked_link_clicks` (the done broadcast's links, a few opened). Failure
  * modes: warns and returns early when the registry has no organizations; otherwise propagates
  * database errors.
  */

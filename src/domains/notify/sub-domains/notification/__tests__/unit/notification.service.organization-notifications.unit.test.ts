@@ -2,14 +2,24 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { PRINCIPAL_SCOPE } from '@/infrastructure/database/contexts/database-context.js';
 import { NotFoundError } from '@/shared/errors/index.js';
 
-const { createAndDispatchNotification, invalidateCounts, loggerError, loggerWarn } = vi.hoisted(
-  () => ({
-    createAndDispatchNotification: vi.fn(),
-    invalidateCounts: vi.fn(),
-    loggerError: vi.fn(),
-    loggerWarn: vi.fn(),
-  }),
-);
+const {
+  createAndDispatchNotification,
+  hasRecordedOutboxEmail,
+  invalidateCounts,
+  loggerError,
+  loggerWarn,
+} = vi.hoisted(() => ({
+  createAndDispatchNotification: vi.fn(),
+  hasRecordedOutboxEmail: vi.fn(),
+  invalidateCounts: vi.fn(),
+  loggerError: vi.fn(),
+  loggerWarn: vi.fn(),
+}));
+
+vi.mock('@/infrastructure/mail/queues/mail.queue.js', async (importOriginal) => {
+  const actual = await importOriginal<Record<string, unknown>>();
+  return { ...actual, hasRecordedOutboxEmail };
+});
 
 vi.mock('@/infrastructure/database/contexts/database-context.js', async (importOriginal) => {
   const actual = await importOriginal<Record<string, unknown>>();
@@ -106,6 +116,7 @@ function setup({
 describe('NotificationService.createOrganizationNotifications', () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    hasRecordedOutboxEmail.mockResolvedValue(false);
     createAndDispatchNotification.mockResolvedValue({
       inAppUserIds: [1, 2],
       inAppUserPublicIds: ['usr_recipient_1', 'usr_recipient_2'],
@@ -144,6 +155,29 @@ describe('NotificationService.createOrganizationNotifications', () => {
 
     expect(result).toEqual({ createdCount: 0, failedCount: 0, deduplicated: true });
     expect(createAndDispatchNotification).not.toHaveBeenCalled();
+  });
+
+  it('sends nothing when a recipient already has the email of the key in the outbox (no in-app rows — NT6)', async () => {
+    const { send, repository } = setup();
+    hasRecordedOutboxEmail.mockResolvedValueOnce(true);
+
+    const result = await send([1, 2]);
+
+    expect(result).toEqual({ createdCount: 0, failedCount: 0, deduplicated: true });
+    expect(repository.resolveUserPublicIdsByInternalIds).toHaveBeenCalledWith([1, 2]);
+    expect(hasRecordedOutboxEmail).toHaveBeenCalledExactlyOnceWith([
+      `notification:instagram.reconnect_required:${DEDUPE_KEY}:usr_recipient_1`,
+      `notification:instagram.reconnect_required:${DEDUPE_KEY}:usr_recipient_2`,
+    ]);
+    expect(createAndDispatchNotification).not.toHaveBeenCalled();
+  });
+
+  it('checks the outbox only after the in-app rows found nothing', async () => {
+    const { send } = setup({ alreadySent: true });
+
+    await send([1]);
+
+    expect(hasRecordedOutboxEmail).not.toHaveBeenCalled();
   });
 
   it('refuses an organization that does not resolve', async () => {

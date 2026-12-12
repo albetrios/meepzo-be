@@ -73,6 +73,7 @@ describe('app domain wiring', () => {
       'contactPropertyService',
       'contactService',
       'contactTagEventService',
+      'contactTagService',
       'healthProblemService',
       'instagramAccountDiagnosticsService',
       'instagramAccountErasureService',
@@ -103,6 +104,7 @@ describe('app domain wiring', () => {
       'messageMonthCountService',
       'savedReplyService',
       'sendingStateService',
+      'trackedLinkService',
     ]);
     expect(application.appDomain.instagramAccountService).toBeInstanceOf(InstagramAccountService);
     expect(application.appDomain.contactService).toBeInstanceOf(ContactService);
@@ -186,6 +188,7 @@ describe('app domain wiring', () => {
       `DELETE ${APP_PREFIX}/automations/:automation_id`,
       `DELETE ${APP_PREFIX}/broadcasts/:broadcast_id`,
       `DELETE ${APP_PREFIX}/contact-properties/:contact_property_id`,
+      `DELETE ${APP_PREFIX}/contact-tags/:contact_tag_id`,
       `DELETE ${APP_PREFIX}/contacts/:contact_id`,
       `DELETE ${APP_PREFIX}/saved-replies/:saved_reply_id`,
       `DELETE ${APP_PREFIX}/segments/:segment_id`,
@@ -253,6 +256,7 @@ describe('app domain wiring', () => {
       `PATCH ${APP_PREFIX}/automations/:automation_id`,
       `PATCH ${APP_PREFIX}/broadcasts/:broadcast_id`,
       `PATCH ${APP_PREFIX}/contact-properties/:contact_property_id`,
+      `PATCH ${APP_PREFIX}/contact-tags/:contact_tag_id`,
       `PATCH ${APP_PREFIX}/contacts/:contact_id`,
       `PATCH ${APP_PREFIX}/saved-replies/:saved_reply_id`,
       `PATCH ${APP_PREFIX}/segments/:segment_id`,
@@ -272,6 +276,7 @@ describe('app domain wiring', () => {
       `POST ${APP_PREFIX}/broadcasts/:broadcast_id/send`,
       `POST ${APP_PREFIX}/contact-exports`,
       `POST ${APP_PREFIX}/contact-properties`,
+      `POST ${APP_PREFIX}/contact-tags/merge`,
       `POST ${APP_PREFIX}/contacts/:contact_id/failed-messages/retry`,
       `POST ${APP_PREFIX}/contacts/bulk-actions`,
       `POST ${APP_PREFIX}/contacts/bulk-deletions`,
@@ -293,6 +298,7 @@ describe('app domain wiring', () => {
       `POST ${APP_PREFIX}/social/instagram/accounts/:channel_account_id/message-access-checks`,
       `POST ${APP_PREFIX}/social/instagram/conversations/:instagram_conversation_id/messages`,
       `POST ${APP_PREFIX}/social/instagram/conversations/:instagram_conversation_id/messages/:instagram_conversation_message_id/reactions`,
+      `POST ${APP_PREFIX}/social/instagram/conversations/:instagram_conversation_id/messages/:instagram_conversation_message_id/retry`,
       `POST ${APP_PREFIX}/social/instagram/conversations/:instagram_conversation_id/notes`,
       `POST ${APP_PREFIX}/social/instagram/conversations/:instagram_conversation_id/read`,
       `POST ${APP_PREFIX}/social/instagram/conversations/:instagram_conversation_id/release`,

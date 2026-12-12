@@ -78,6 +78,7 @@ export class ContactBulkActionRepository {
     token,
     action,
     tag,
+    targetTag = null,
     selection,
     selectedContactIds,
     actorUserPublicId,
@@ -87,6 +88,8 @@ export class ContactBulkActionRepository {
     token: string;
     action: ContactBulkActionKind;
     tag: string | null;
+    /** `rename_tag`'s new name (CG6); `null` (the default) for every other action. */
+    targetTag?: string | null;
     selection: ContactBulkActionSelection;
     /** A delete's snapshot expression; `null` for the tag and pause actions. */
     selectedContactIds: SQL | null;
@@ -100,6 +103,7 @@ export class ContactBulkActionRepository {
         token,
         action,
         tag,
+        target_tag: targetTag,
         selection,
         selected_contact_ids: selectedContactIds,
         actor_user_public_id: actorUserPublicId,
@@ -298,7 +302,7 @@ export class ContactBulkActionRepository {
       await this.db().execute(sql`
         SELECT b.id, b.organization_id, o.public_id AS organization_public_id,
           ${ORGANIZATION_ACTIVE_CONDITION} AS organization_is_active,
-          a.public_id AS channel_account_public_id, b.token, b.action, b.tag, b.selection,
+          a.public_id AS channel_account_public_id, b.token, b.action, b.tag, b.target_tag, b.selection,
           b.actor_user_public_id, b.cursor,
           (b.action = 'delete' AND b.cursor IS NULL AND b.done_count = 0
             AND b.started_at < now() - make_interval(secs => ${deleteStartDeadlineSeconds}))

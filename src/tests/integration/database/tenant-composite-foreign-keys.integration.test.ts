@@ -1,3 +1,4 @@
+import { generatePublicId } from '@/shared/utils/identity/public-id.util.js';
 import { beforeAll, describe, expect, it } from 'vitest';
 import { cleanupDatabase } from '@/tests/helpers/test-database.js';
 import { createTestUser } from '@/tests/factories/user.factory.js';
@@ -102,6 +103,14 @@ const CONVERSIONS: readonly Conversion[] = [
     'app.channel_accounts',
     'restrict',
     'contact_tag_counts_channel_account_fk',
+  ),
+  // A4 R4 (routes-final § 2.A.3): a tag's row names its account, CASCADE.
+  link(
+    'app.contact_tags',
+    'channel_account_id',
+    'app.channel_accounts',
+    'cascade',
+    'contact_tags_channel_account_fk',
   ),
   // feat-instagram-dm-sending R21 (7.3): a segment names its account, CASCADE.
   link(
@@ -329,6 +338,15 @@ const CONVERSIONS: readonly Conversion[] = [
     'restrict',
     'instagram_mentions_contact_fk',
   ),
+  // feat-notifications-links-tags-and-inbox R1 (§ 1.A.3): a tracked link names its account and contact.
+  link(
+    'app.tracked_links',
+    'channel_account_id',
+    'app.channel_accounts',
+    'restrict',
+    'tracked_links_channel_account_fk',
+  ),
+  link('app.tracked_links', 'contact_id', 'app.contacts', 'restrict', 'tracked_links_contact_fk'),
   link(
     'app.instagram_analytics_day_counts',
     'channel_account_id',
@@ -570,6 +588,11 @@ async function seedOrganizationWithLinks(): Promise<{ id: number }> {
      VALUES ($1, $2, 'vip', 1)`,
     [organization.id, Number(channelAccount?.id)],
   );
+  await operatorQuery.unsafe(
+    `INSERT INTO app.contact_tags (public_id, organization_id, channel_account_id, name)
+     VALUES ($1, $2, $3, 'vip')`,
+    [generatePublicId('contactTag'), organization.id, Number(channelAccount?.id)],
+  );
   // One custom property of the account, the contact's value of it, and one pending contact export of
   // the account (feat-audience R7, R11).
   const [contactProperty] = rowsOf<{ id: string }>(
@@ -709,6 +732,20 @@ async function seedOrganizationWithLinks(): Promise<{ id: number }> {
       organization.id,
       Number(channelAccount?.id),
       Number(contact?.id),
+    ],
+  );
+  // One tracked link of the automation, sent to the contact (feat-notifications-links-tags-and-inbox R1).
+  await operatorQuery.unsafe(
+    `INSERT INTO app.tracked_links (organization_id, channel_account_id, code, instagram_outgoing_message_public_id, slot, contact_id, automation_id, automation_run_public_id, target_url)
+     VALUES ($1, $2, $3, $4, 'button_1', $5, $6, $7, 'https://example.com/composite')`,
+    [
+      organization.id,
+      Number(channelAccount?.id),
+      `ck${String(organization.id).padStart(10, '0')}`,
+      `igm_${String(organization.id).padStart(21, '0')}`,
+      Number(contact?.id),
+      Number(automation?.id),
+      `run_${String(organization.id).padStart(21, '0')}`,
     ],
   );
   // One day-count row of the account (feat-instagram-insights R1).

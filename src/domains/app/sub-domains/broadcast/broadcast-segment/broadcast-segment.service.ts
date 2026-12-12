@@ -266,6 +266,7 @@ export class BroadcastSegmentService {
           channelAccountId: account.id,
           conditions: input.conditions,
           field: 'conditions',
+          clickedLinkMissing: 'not_found',
         });
         const createdByUserId = await this.resolveUserInternalId(caller.userPublicId);
         const row = await this.segmentRepository.insert({
@@ -340,6 +341,7 @@ export class BroadcastSegmentService {
             channelAccountId: locked.channel_account_id,
             conditions: input.conditions,
             field: 'conditions',
+            clickedLinkMissing: 'not_found',
           });
           values.conditions = input.conditions;
           changedFields.push('conditions');
@@ -487,6 +489,7 @@ export class BroadcastSegmentService {
             channelAccountId: account.id,
             conditions,
             field: 'conditions',
+            clickedLinkMissing: 'not_found',
           });
           return this.segmentRepository.countAudience({
             where: this.conditionService.buildAudienceSql({
@@ -579,15 +582,23 @@ export class BroadcastSegmentService {
       count = await withAppDatabaseContext({
         scope,
         callback: async () => {
-          const { references, missingAutomationPublicIds, missingPropertyPublicIds } =
-            await this.conditionService.resolveConditionReferences({
-              organizationId,
-              channelAccountId: account.id,
-              conditions,
-              field: null,
-            });
-          // An automation or custom property it names is gone: nothing counted (AU-D30).
-          if (missingAutomationPublicIds.length > 0 || missingPropertyPublicIds.length > 0) {
+          const {
+            references,
+            missingAutomationPublicIds,
+            missingPropertyPublicIds,
+            missingBroadcastPublicIds,
+          } = await this.conditionService.resolveConditionReferences({
+            organizationId,
+            channelAccountId: account.id,
+            conditions,
+            field: null,
+          });
+          // An automation, custom property or clicked_link broadcast it names is gone: nothing counted (AU-D30).
+          if (
+            missingAutomationPublicIds.length > 0 ||
+            missingPropertyPublicIds.length > 0 ||
+            missingBroadcastPublicIds.length > 0
+          ) {
             return null;
           }
           return this.segmentRepository.countAudience({

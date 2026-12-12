@@ -81,6 +81,7 @@ function isoOrNull(value: Date | null): string | null {
  * - **Algorithm:** names every key (no row spread): `id` from `public_id`, `channel_account_id` the
  *   account's `cha_…`, `first_automation_id` the automation's `aut_…`; the two pauses as a flag and
  *   a time; `is_chat_open` when her last DM, story reply or tap plus 24 h − 15 min is after `now`;
+ *   `counts.link_clicks` the caller's batched count (BT3);
  *   `current_automation` the `{ id, name }` of her newest open run's automation, `null` without one
  *   (feat-audience CT8); `properties` her set custom property values by key, as read by the caller
  *   (feat-audience CT15 — `{}` when none is set or none is passed).
@@ -93,11 +94,14 @@ function isoOrNull(value: Date | null): string | null {
 export function serializeContact({
   contact,
   now,
+  link_clicks = 0,
   properties = {},
 }: {
   contact: ContactSerializableRow;
   /** The time `is_chat_open` is judged at. */
   now: Date;
+  /** How many of our links she opened (BT3) — the page's batched count; 0 when none. */
+  link_clicks?: number;
   /** Her set custom property values by key (feat-audience CT15); none = `{}`. */
   properties?: Readonly<Record<string, ContactPropertyValueOutput>> | undefined;
 }): ContactOutput {
@@ -136,6 +140,7 @@ export function serializeContact({
     last_story_activity_at: isoOrNull(contact.last_story_activity_at),
     last_broadcast_at: isoOrNull(contact.last_broadcast_at),
     is_chat_open: (contactRowChatWindowEndsAt(contact)?.getTime() ?? 0) > now.getTime(),
+    counts: { link_clicks },
     current_automation:
       contact.current_automation_public_id === null || contact.current_automation_name === null
         ? null
@@ -162,17 +167,20 @@ export function serializeContactDetail({
   contact,
   automations_paused_by_user_public_id,
   now,
+  link_clicks = 0,
   properties = {},
 }: {
   contact: ContactDetailSerializableRow;
   /** `usr_…` of who paused her, or `null`. */
   automations_paused_by_user_public_id: string | null;
   now: Date;
+  /** How many of our links she opened (BT3); 0 when none. */
+  link_clicks?: number;
   /** Her set custom property values by key (feat-audience CT15); none = `{}`. */
   properties?: Readonly<Record<string, ContactPropertyValueOutput>> | undefined;
 }): ContactDetailOutput {
   return {
-    ...serializeContact({ contact, now, properties }),
+    ...serializeContact({ contact, now, link_clicks, properties }),
     note: contact.note,
     automations_paused_by_user_id: automations_paused_by_user_public_id,
     last_opening_message_at: isoOrNull(contact.last_opening_message_at),
@@ -185,6 +193,7 @@ export function serializeContactDetail({
       messages_sent: contact.messages_sent,
       comments: contact.comment_count,
       automations_triggered: contact.automations_triggered,
+      link_clicks,
     },
     instagram_conversation:
       contact.instagram_conversation_public_id === null

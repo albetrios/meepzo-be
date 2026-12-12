@@ -1,6 +1,6 @@
 ================================================================================
   ROUTE CATALOG — Meepzo Backend
-  Total routes: 268
+  Total routes: 273
 ================================================================================
 
 Legend:
@@ -13,7 +13,7 @@ Legend:
 
 ================================================================================
   DOMAIN: APP (/api/v1/app)
-  Routes: 115
+  Routes: 119
 ================================================================================
 
   — Sub Domains —
@@ -51,6 +51,9 @@ Legend:
   PATCH  /api/v1/app/contact-properties/:contact_property_id      200  -    team  PERM: contact:update
   DELETE /api/v1/app/contact-properties/:contact_property_id      204  -    team  PERM: contact:update
   GET    /api/v1/app/contact-tags                                 200  -    team  PERM: contact:read
+  PATCH  /api/v1/app/contact-tags/:contact_tag_id                 200  -    team  PERM: contact:update
+  DELETE /api/v1/app/contact-tags/:contact_tag_id                 204  -    team  PERM: contact:update
+  POST   /api/v1/app/contact-tags/merge                           200  req  team  PERM: contact:update
   GET    /api/v1/app/contacts                                     200  -    team  PERM: contact:read
   GET    /api/v1/app/contacts/:contact_id                         200  -    team  PERM: contact:read
   PATCH  /api/v1/app/contacts/:contact_id                         200  -    team  PERM: contact:update
@@ -121,6 +124,7 @@ Legend:
   GET    /api/v1/app/social/instagram/conversations/:instagram_conversation_id/messages  200  -    team  PERM: contact:read
   POST   /api/v1/app/social/instagram/conversations/:instagram_conversation_id/messages  200  req  team  PERM: contact:update
   POST   /api/v1/app/social/instagram/conversations/:instagram_conversation_id/messages/:instagram_conversation_message_id/reactions  200  -    team  PERM: contact:update
+  POST   /api/v1/app/social/instagram/conversations/:instagram_conversation_id/messages/:instagram_conversation_message_id/retry  200  req  team  PERM: contact:update
   GET    /api/v1/app/social/instagram/conversations/:instagram_conversation_id/notes  200  -    team  PERM: contact:read
   POST   /api/v1/app/social/instagram/conversations/:instagram_conversation_id/notes  200  req  team  PERM: contact:update
   DELETE /api/v1/app/social/instagram/conversations/:instagram_conversation_id/notes/:instagram_conversation_note_id  204  -    team  PERM: contact:update
@@ -341,6 +345,14 @@ Legend:
   POST   /internal/ops/circuit-breakers/:circuit_name/reset       200  -    both  TOKEN: ops-admin
 
 ================================================================================
+  DOMAIN: TRACKED LINK (/l)
+  Routes: 1
+================================================================================
+
+  — Sub Domains —
+  GET    /l/:tracked_link_code                                    302  -    both  PUBLIC
+
+================================================================================
   DOMAIN: HEALTH (/livez)
   Routes: 2
 ================================================================================
@@ -359,16 +371,16 @@ Legend:
   SUMMARY
 ================================================================================
 
-  Total routes    : 268
-  Public          : 20
+  Total routes    : 273
+  Public          : 21
   Authenticated   : 63
   Role-guarded    : 12
-  Perm-guarded    : 168
+  Perm-guarded    : 172
   Token-guarded   : 5
-  Team-only (O)   : 124
+  Team-only (O)   : 128
 
 ================================================================================
-  IDEMPOTENCY-REQUIRED WRITES (40) — X-Idempotency-Key required
+  IDEMPOTENCY-REQUIRED WRITES (42) — X-Idempotency-Key required
 ================================================================================
 
   Routes flagged I = req reject a missing or reused key (422); every other write
@@ -384,6 +396,7 @@ Legend:
     POST /api/v1/app/broadcasts/:broadcast_id/send
     POST /api/v1/app/contact-exports
     POST /api/v1/app/contact-properties
+    POST /api/v1/app/contact-tags/merge
     POST /api/v1/app/contacts/:contact_id/failed-messages/retry
     POST /api/v1/app/contacts/bulk-actions
     POST /api/v1/app/contacts/bulk-deletions
@@ -394,6 +407,7 @@ Legend:
     POST /api/v1/app/social/channel-connections/:provider/callback
     POST /api/v1/app/social/instagram/accounts/:channel_account_id/comments/:instagram_comment_id/replies
     POST /api/v1/app/social/instagram/conversations/:instagram_conversation_id/messages
+    POST /api/v1/app/social/instagram/conversations/:instagram_conversation_id/messages/:instagram_conversation_message_id/retry
     POST /api/v1/app/social/instagram/conversations/:instagram_conversation_id/notes
     POST /api/v1/billing/payment-methods/:payment_method_id/default
     POST /api/v1/billing/payment-methods/setup

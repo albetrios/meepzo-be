@@ -1788,7 +1788,7 @@ export class InstagramSendCoreService implements InstagramLaneTurnWork, Instagra
       outcome,
       instagramMessageId,
       durationMilliseconds,
-      sent: { text: sentText, uploadPublicId },
+      sent: { text: sentText, uploadPublicId, content: composition.content ?? null },
     });
     const automationId = message.automation_id;
     await this.applyStops({ target, access, outcome, reading, callError, context, automationId });

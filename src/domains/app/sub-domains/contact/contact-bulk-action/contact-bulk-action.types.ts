@@ -37,6 +37,8 @@ export interface ContactBulkActionStalledRow {
   token: string;
   action: string;
   tag: string | null;
+  /** `rename_tag`'s new name (CG6); `null` for every other action. */
+  target_tag: string | null;
   selection: ContactBulkActionSelection;
   actor_user_public_id: string | null;
   cursor: string | null;

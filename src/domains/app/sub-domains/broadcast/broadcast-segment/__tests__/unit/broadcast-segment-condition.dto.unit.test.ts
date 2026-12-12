@@ -77,6 +77,8 @@ const EVERY_FIELD = [
     to: '2026-12-31',
   },
   { field: 'property', property_id: PROPERTY_ID, operator: 'within_last_days', days: 30 },
+  { field: 'clicked_link', state: 'clicked' },
+  { field: 'clicked_link', state: 'not_clicked', within_days: 7 },
   { field: 'tags', match: 'all', values: ['vip', 'giveaway'] },
   { field: 'tags', match: 'none', values: ['vip'] },
 ] as const;
@@ -132,8 +134,8 @@ function treeWithJsonLength(length: number): unknown {
  * its fit to the property's type is the condition service's check).
  */
 describe('broadcast-segment condition schema', () => {
-  it('names the twenty-one fields R1, R2, R3, R5, R8 and R7 build', () => {
-    expect(SEGMENT_CONDITION_FIELDS).toHaveLength(21);
+  it('names the twenty-two fields R1, R2, R3, R5, R8, R7 and clicked_link build', () => {
+    expect(SEGMENT_CONDITION_FIELDS).toHaveLength(22);
     expect(new Set(EVERY_FIELD.map((condition) => condition.field))).toEqual(
       new Set(SEGMENT_CONDITION_FIELDS),
     );

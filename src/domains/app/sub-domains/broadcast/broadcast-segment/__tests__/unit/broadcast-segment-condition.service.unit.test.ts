@@ -29,6 +29,7 @@ vi.mock(
       ...actual,
       BroadcastSegmentConditionRepository: class {
         findAccountAutomationIds = conditionLookup.findAccountAutomationIds;
+        findAccountBroadcastIds = async () => new Map<string, number>();
         findAccountProperties = conditionLookup.findAccountProperties;
         findConditionsNamingProperty = conditionLookup.findConditionsNamingProperty;
       },

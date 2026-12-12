@@ -28,9 +28,9 @@ import {
   type NotificationJobData,
   closeNotificationQueue,
 } from '@/domains/notify/sub-domains/notification/queues/notification.queue.js';
-import { processNotificationJob } from '@/domains/notify/sub-domains/notification/workers/notification.worker.js';
 import { createTestUser } from '@/tests/factories/user.factory.js';
 import { operatorQuery } from '@/tests/helpers/operator-database.js';
+import { readNotificationEmails } from '@/tests/helpers/notification-email.helper.js';
 import { cleanupDatabase } from '@/tests/helpers/test-database.js';
 import { createDomainContainers, type DomainContainers } from '@/worker-containers.js';
 import { APP_PERMISSIONS } from '@/domains/app/app.permissions.js';
@@ -151,19 +151,9 @@ describe('Instagram reconnect notice (IA9)', () => {
     });
   }
 
+  /** The reconnect notice is email only (feat-notifications-links-tags-and-inbox NT1). */
   async function readNotices() {
-    return operatorQuery<
-      Array<{
-        user_id: string;
-        type: string;
-        title: string;
-        message: string;
-        action_url: string | null;
-        data: { channels?: string[]; locale?: string; dedupe_key?: string };
-      }>
-    >`
-      SELECT user_id, type, title, message, action_url, data FROM notify.notifications
-      WHERE organization_id = ${team.organization.id} ORDER BY id`;
+    return readNotificationEmails({ type: 'instagram.reconnect_required' });
   }
 
   it('enqueues one notice per break: only the guarded change that wins does (AC-11.8)', async () => {
@@ -205,7 +195,7 @@ describe('Instagram reconnect notice (IA9)', () => {
     expect(row?.connection_status).toBe('connected');
   });
 
-  it('tells every active holder of channel-account:manage, in the app and by email, once (AC-11.7, AC-11.9)', async () => {
+  it('tells every active holder of channel-account:manage by email, once (AC-11.7, AC-11.9; email only since NT1)', async () => {
     // A custom role holding the code is told; a suspended holder is not.
     const customRole = await createRoleWithPermissions({
       organizationId: team.organization.id,
@@ -233,18 +223,14 @@ describe('Instagram reconnect notice (IA9)', () => {
     await expect(runNotice(job.data)).resolves.toEqual({ outcome: 'sent', recipientCount: 3 });
 
     const notices = await readNotices();
-    const recipients = notices.map((notice) => Number(notice.user_id));
+    const recipients = notices.map((notice) => notice.userId);
     expect(recipients).toHaveLength(3);
     expect(recipients).toContain(team.owner.id);
     expect(recipients).toContain(customHolder.id);
     expect(recipients).not.toContain(team.editor.id);
     expect(recipients).not.toContain(suspendedHolder.id);
     for (const notice of notices) {
-      expect(notice.type).toBe('instagram.reconnect_required');
-      expect(notice.title).toBe('Reconnect Instagram');
-      expect(notice.action_url).toMatch(/\/instagram$/);
-      expect(notice.data.channels).toEqual(['in_app', 'email']);
-      expect(notice.data.locale).toBe('en');
+      expect(notice.subject).toBe('Reconnect Instagram');
     }
 
     // The same job run again (a stalled job after its commit) sends nothing more.
@@ -252,7 +238,7 @@ describe('Instagram reconnect notice (IA9)', () => {
     expect(await readNotices()).toHaveLength(3);
   });
 
-  it('enqueues one dispatch job per recipient, and each sends that recipient one email (AC-11.7)', async () => {
+  it('writes each recipient one email at once — no inbox row, no dispatch job (AC-11.7; email only since NT1)', async () => {
     const { key } = await connectAccount();
     await breakConnection(key);
     const [job] = await noticeJobs();
@@ -260,16 +246,24 @@ describe('Instagram reconnect notice (IA9)', () => {
 
     await runNotice(job.data);
 
-    // Owner and Admin: one notification each …
-    const notices = await operatorQuery<
-      Array<{ public_id: string; user_public_id: string; email: string }>
-    >`
-      SELECT notifications.public_id, users.public_id AS user_public_id, users.email
-      FROM notify.notifications AS notifications
-      JOIN auth.users AS users ON users.id = notifications.user_id
-      WHERE notifications.organization_id = ${team.organization.id} ORDER BY notifications.id`;
-    expect(notices).toHaveLength(2);
-    // … one dispatch job each, named by its notification and carrying public ids only …
+    // Owner and Admin: one outbox email each, addressed to them …
+    const emails = await operatorQuery<Array<{ to_addresses: string[]; subject: string }>>`
+      SELECT to_addresses, subject FROM auth.mail_outbox
+      WHERE dedupe_key LIKE 'notification:instagram.reconnect_required:%'`;
+    expect(emails.map((email) => email.subject)).toEqual([
+      'Reconnect Instagram',
+      'Reconnect Instagram',
+    ]);
+    const [owner] = await operatorQuery<Array<{ email: string }>>`
+      SELECT email FROM auth.users WHERE id = ${team.owner.id}`;
+    const addresses = emails.flatMap((email) => email.to_addresses);
+    expect(new Set(addresses).size).toBe(2);
+    expect(addresses).toContain(owner?.email);
+    // … and no inbox row, so no per-notification dispatch job.
+    const [inbox] = await operatorQuery<Array<{ count: number }>>`
+      SELECT count(*)::int AS count FROM notify.notifications
+      WHERE organization_id = ${team.organization.id}`;
+    expect(inbox?.count).toBe(0);
     const dispatchJobs = await notificationQueue.getJobs([
       'waiting',
       'delayed',
@@ -277,33 +271,7 @@ describe('Instagram reconnect notice (IA9)', () => {
       'prioritized',
       'completed',
     ]);
-    expect(dispatchJobs.map((dispatchJob) => dispatchJob.id).sort()).toEqual(
-      notices.map((notice) => notice.public_id).sort(),
-    );
-    for (const notice of notices) {
-      const dispatchJob = dispatchJobs.find(({ id }) => id === notice.public_id);
-      expect(dispatchJob?.data).toMatchObject({
-        notificationPublicId: notice.public_id,
-        organizationPublicId: team.organization.public_id,
-        userPublicId: notice.user_public_id,
-      });
-    }
-    // … and each job puts one email to its recipient in the mail outbox.
-    for (const dispatchJob of dispatchJobs) {
-      await expect(processNotificationJob({ jobData: dispatchJob.data })).resolves.toEqual({
-        outcome: 'dispatched',
-        channels: ['in_app:persisted', expect.stringMatching(/^email:/)],
-      });
-    }
-    const emails = await operatorQuery<Array<{ to_addresses: string[]; subject: string }>>`
-      SELECT to_addresses, subject FROM auth.mail_outbox`;
-    expect(emails.map((email) => email.subject)).toEqual([
-      'Reconnect Instagram',
-      'Reconnect Instagram',
-    ]);
-    expect(emails.flatMap((email) => email.to_addresses).sort()).toEqual(
-      notices.map((notice) => notice.email).sort(),
-    );
+    expect(dispatchJobs).toHaveLength(0);
   });
 
   it("writes the notice in the organization's language (AC-11.7)", async () => {
@@ -321,8 +289,7 @@ describe('Instagram reconnect notice (IA9)', () => {
     const notices = await readNotices();
     expect(notices.length).toBeGreaterThan(0);
     for (const notice of notices) {
-      expect(notice.title).toBe('Vuelve a conectar Instagram');
-      expect(notice.data.locale).toBe('es');
+      expect(notice.subject).toBe('Vuelve a conectar Instagram');
     }
   });
 

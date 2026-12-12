@@ -25,6 +25,7 @@ import {
 } from '@/domains/app/sub-domains/instagram-account/__tests__/factories/instagram-account.factory.js';
 import { connectInstagramAccountsThroughRoutes } from '@/domains/app/sub-domains/channel-connection/__tests__/factories/channel-connection.factory.js';
 import { insertContact } from '@/domains/app/sub-domains/contact/__tests__/factories/contact.factory.js';
+import { insertAutomation } from '@/domains/app/sub-domains/automation/__tests__/factories/automation.factory.js';
 import {
   type InstagramConversationFixtureRow,
   insertInstagramConversation,
@@ -212,6 +213,74 @@ describe('Instagram conversation message routes (thread, reply, reaction, typing
       token: team.viewerToken,
     });
     expect(dataOf<MessageAnswer[]>(filtered)).toHaveLength(1);
+  });
+
+  it('returns what an automation sent and her typed taps, never the raw payload (164, A4 IX2, IX5)', async () => {
+    const automation = await insertAutomation({
+      organizationId: team.organization.id,
+      channelAccountId: conversation.channel_account_id,
+      name: 'Price reply',
+    });
+    const sentContent = {
+      version_number: 1,
+      buttons: [
+        { title: 'Shop', kind: 'url', url: 'https://shop.example/a' },
+        { title: 'Next', kind: 'tap' },
+      ],
+    };
+    const now = Date.now();
+    await insertInstagramConversationMessage({
+      conversation,
+      sentAt: new Date(now - 3000),
+      senderType: 'automation',
+      overrides: { sent_content: sentContent as never },
+    });
+    await insertInstagramConversationMessage({
+      conversation,
+      sentAt: new Date(now - 2000),
+      overrides: {
+        kind: 'button_tap',
+        text: 'Next',
+        tap_payload: `${automation.public_id}::run_m3n5p7q9r2s4t6v8w1x3y`,
+      },
+    });
+    await insertInstagramConversationMessage({
+      conversation,
+      sentAt: new Date(now - 1000),
+      overrides: { kind: 'button_tap', text: 'What do you sell?', tap_payload: 'starter:1' },
+    });
+    await insertInstagramConversationMessage({
+      conversation,
+      sentAt: new Date(now),
+      overrides: {
+        text: 'Yes',
+        tap_payload: 'brc_k7x9m2pqr4w8n1v3a1b2c::igm_m3n5p7q9r2s4t6v8w1x3y',
+      },
+    });
+    const thread = await request({
+      method: 'GET',
+      url: conversationPath(conversation.public_id, 'messages'),
+      token: team.viewerToken,
+    });
+    expect(thread.statusCode).toBe(200);
+    const [quickReply, starter, button, sent] =
+      dataOf<Array<{ kind: string; sent_content: unknown; tap: unknown }>>(thread);
+    expect(sent).toMatchObject({ sent_content: sentContent, tap: null });
+    expect(button?.tap).toEqual({
+      source: 'button',
+      title: 'Next',
+      automation: { id: automation.public_id, name: 'Price reply' },
+      broadcast: null,
+    });
+    expect(starter?.tap).toMatchObject({ source: 'starter', title: 'What do you sell?' });
+    // A broadcast this organization does not hold is not named.
+    expect(quickReply).toMatchObject({
+      kind: 'text',
+      sent_content: null,
+      tap: { source: 'quick_reply', title: 'Yes', automation: null, broadcast: null },
+    });
+    expect(thread.body).not.toContain('tap_payload');
+    expect(thread.body).not.toContain('run_m3n5p7q9r2s4t6v8w1x3y');
   });
 
   it('sends a team reply directly: sent with Meta’s id, waiting on the contact, auto-assigned, audited (165)', async () => {
@@ -462,6 +531,241 @@ describe('Instagram conversation message routes (thread, reply, reaction, typing
     expect(errorOf(response).reason).toBe('saved_reply_not_found');
     expect(await countMessages()).toBe(before);
     expect((await readSavedReplyRow(foreign.public_id))?.use_count).toBe(0);
+  });
+
+  /** A failed team reply of this conversation (A4 R8), sent `sentAgo` milliseconds ago. */
+  function insertFailedReply({
+    failureReason = 'try_later',
+    sentAgo = 10 * 60_000,
+    sendStatus = 'failed',
+  }: {
+    failureReason?: string | null;
+    sentAgo?: number;
+    sendStatus?: 'failed' | 'sending' | 'sent';
+  } = {}): Promise<string> {
+    return insertInstagramConversationMessage({
+      conversation,
+      sentAt: new Date(Date.now() - sentAgo),
+      overrides: {
+        sender_type: 'team_member',
+        text: 'Your order ships today.',
+        send_status: sendStatus,
+        failure_reason: sendStatus === 'failed' ? failureReason : null,
+      },
+    });
+  }
+
+  async function readReply(publicId: string): Promise<
+    | {
+        send_status: string;
+        failure_reason: string | null;
+        meta_message_id: string | null;
+        sent_at: Date;
+      }
+    | undefined
+  > {
+    const [row] = await operatorQuery<
+      Array<{
+        send_status: string;
+        failure_reason: string | null;
+        meta_message_id: string | null;
+        sent_at: Date;
+      }>
+    >`SELECT send_status, failure_reason, meta_message_id, sent_at
+      FROM app.instagram_conversation_messages WHERE public_id = ${publicId}`;
+    return row;
+  }
+
+  function retryPath(messagePublicId: string): string {
+    return `${conversationPath(conversation.public_id, 'messages')}/${messagePublicId}/retry`;
+  }
+
+  it('retries a failed team reply on the same message: sent with Meta’s id, moved to the retry time (A4 route 7, IX3)', async () => {
+    const replyId = await insertFailedReply();
+    const before = await readReply(replyId);
+    const sent = nock(META_GRAPH_BASE_URL)
+      .post(
+        `/${META_GRAPH_VERSION}/${instagramUserId}/messages`,
+        (body: { message?: { text?: string } }) => body.message?.text === 'Your order ships today.',
+      )
+      .query(true)
+      .reply(200, { message_id: 'mid.retry.1', recipient_id: contactInstagramUserId });
+    const response = await request({
+      method: 'POST',
+      url: retryPath(replyId),
+      payload: {},
+      idempotencyKey: randomUUID(),
+    });
+    expect(response.statusCode, response.body).toBe(200);
+    expect(sent.isDone()).toBe(true);
+    expect(dataOf<MessageAnswer>(response)).toMatchObject({
+      id: replyId,
+      sender_type: 'team_member',
+      send_status: 'sent',
+      failure_reason: null,
+    });
+    expect(await countMessages()).toBe(1);
+    const after = await readReply(replyId);
+    expect(after).toMatchObject({ send_status: 'sent', meta_message_id: 'mid.retry.1' });
+    expect(after?.sent_at.getTime()).toBeGreaterThan(before?.sent_at.getTime() ?? 0);
+    const row = await readInstagramConversationRow(conversation.id);
+    expect(row?.last_message_sender_type).toBe('team_member');
+    expect(row?.last_message_at.getTime()).toBe(after?.sent_at.getTime());
+    const audit = await readStagedAuditRows({
+      organizationPublicId: team.organization.public_id,
+      action: 'app.instagram_conversation.reply_retry',
+    });
+    expect(audit).toHaveLength(1);
+    expect(JSON.stringify(audit[0]?.metadata)).not.toContain('ships');
+  });
+
+  it('replays a retry with the same key: one Meta call (A4 route 7, idempotency)', async () => {
+    const replyId = await insertFailedReply();
+    const sent = metaSend().once().reply(200, { recipient_id: 'r', message_id: 'mid.retry.2' });
+    const idempotencyKey = randomUUID();
+    const first = await request({
+      method: 'POST',
+      url: retryPath(replyId),
+      payload: {},
+      idempotencyKey,
+    });
+    const repeat = await request({
+      method: 'POST',
+      url: retryPath(replyId),
+      payload: {},
+      idempotencyKey,
+    });
+    expect(first.statusCode).toBe(200);
+    expect(repeat.statusCode).toBe(200);
+    expect(repeat.headers['x-idempotency-replay']).toBe('true');
+    expect(sent.isDone()).toBe(true);
+    expect(await countMessages()).toBe(1);
+  });
+
+  it('answers 409 instagram_message_not_retryable for her message, a sent reply and one already being re-sent (A4 IX3)', async () => {
+    const hers = await insertInstagramConversationMessage({ conversation, sentAt: new Date() });
+    const sentReply = await insertFailedReply({ sendStatus: 'sent' });
+    // A retry already in flight: the other retry took the row (concurrent retries).
+    const inFlight = await insertFailedReply({ sendStatus: 'sending' });
+    for (const messageId of [hers, sentReply, inFlight]) {
+      const response = await request({
+        method: 'POST',
+        url: retryPath(messageId),
+        payload: {},
+        idempotencyKey: randomUUID(),
+      });
+      expect(response.statusCode).toBe(409);
+      expect(errorOf(response).reason).toBe('instagram_message_not_retryable');
+    }
+    expect((await readReply(inFlight))?.send_status).toBe('sending');
+  });
+
+  it.each(['no_answer', 'worker_lost'])(
+    'answers 409 instagram_message_maybe_delivered for a %s failure unless confirm_resend (A4 IX4)',
+    async (failureReason) => {
+      const replyId = await insertFailedReply({ failureReason });
+      const refused = await request({
+        method: 'POST',
+        url: retryPath(replyId),
+        payload: {},
+        idempotencyKey: randomUUID(),
+      });
+      expect(refused.statusCode).toBe(409);
+      expect(errorOf(refused).reason).toBe('instagram_message_maybe_delivered');
+      expect(await readReply(replyId)).toMatchObject({
+        send_status: 'failed',
+        failure_reason: failureReason,
+      });
+      const sent = metaSend()
+        .once()
+        .reply(200, { recipient_id: 'r', message_id: `mid.retry.${failureReason}` });
+      const confirmed = await request({
+        method: 'POST',
+        url: retryPath(replyId),
+        payload: { confirm_resend: true },
+        idempotencyKey: randomUUID(),
+      });
+      expect(confirmed.statusCode, confirmed.body).toBe(200);
+      expect(sent.isDone()).toBe(true);
+      expect(dataOf<MessageAnswer>(confirmed)).toMatchObject({ id: replyId, send_status: 'sent' });
+    },
+  );
+
+  it('answers 409 instagram_conversation_window_closed and leaves the reply failed (A4 route 7)', async () => {
+    const replyId = await insertFailedReply();
+    await closeWindow();
+    const response = await request({
+      method: 'POST',
+      url: retryPath(replyId),
+      payload: {},
+      idempotencyKey: randomUUID(),
+    });
+    expect(response.statusCode).toBe(409);
+    expect(errorOf(response).reason).toBe('instagram_conversation_window_closed');
+    expect((await readReply(replyId))?.send_status).toBe('failed');
+  });
+
+  it('answers 503 when Meta fails again: the reply stays failed at its first time (A4 route 7)', async () => {
+    const replyId = await insertFailedReply();
+    const before = await readReply(replyId);
+    metaSend().reply(500, graphError(2));
+    const response = await request({
+      method: 'POST',
+      url: retryPath(replyId),
+      payload: {},
+      idempotencyKey: randomUUID(),
+    });
+    expect(response.statusCode).toBe(503);
+    expect(errorOf(response).reason).toBe('instagram_unavailable');
+    const after = await readReply(replyId);
+    expect(after?.send_status).toBe('failed');
+    expect(after?.sent_at.getTime()).toBe(before?.sent_at.getTime());
+    expect(await countMessages()).toBe(1);
+  });
+
+  it('refuses a retry without a key, a bad body, an unknown message and a Viewer (A4 route 7)', async () => {
+    const replyId = await insertFailedReply();
+    const noKey = await request({ method: 'POST', url: retryPath(replyId), payload: {} });
+    expect(noKey.statusCode).toBe(422);
+    const badBody = await request({
+      method: 'POST',
+      url: retryPath(replyId),
+      payload: { confirm_resend: 'yes' },
+      idempotencyKey: randomUUID(),
+    });
+    expect(badBody.statusCode).toBe(400);
+    const unknown = await request({
+      method: 'POST',
+      url: retryPath('igcm_k7x9m2pqr4w8n1v3a1b2c'),
+      payload: {},
+      idempotencyKey: randomUUID(),
+    });
+    expect(unknown.statusCode).toBe(404);
+    expect(errorOf(unknown).reason).toBe('instagram_conversation_message_not_found');
+    const viewer = await request({
+      method: 'POST',
+      url: retryPath(replyId),
+      token: team.viewerToken,
+      payload: {},
+      idempotencyKey: randomUUID(),
+    });
+    expect(viewer.statusCode).toBe(403);
+    expect((await readReply(replyId))?.send_status).toBe('failed');
+  });
+
+  it("answers 404 for a retry in another organization's conversation and leaves the reply failed (A4 route 7)", async () => {
+    const replyId = await insertFailedReply();
+    const other = await createInstagramTeam();
+    const response = await request({
+      method: 'POST',
+      url: retryPath(replyId),
+      token: other.editorToken,
+      payload: {},
+      idempotencyKey: randomUUID(),
+    });
+    expect(response.statusCode).toBe(404);
+    expect(errorOf(response).reason).toBe('instagram_conversation_not_found');
+    expect((await readReply(replyId))?.send_status).toBe('failed');
   });
 
   it("answers 404 for another organization's conversation on every route and writes nothing", async () => {

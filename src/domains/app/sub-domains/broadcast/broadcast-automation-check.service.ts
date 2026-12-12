@@ -59,20 +59,29 @@ export async function resolveBroadcastAutomationsOrCancel({
   /** The copy of the conditions, already re-read strictly (`readStoredConditions`). */
   conditions: SegmentConditions;
 }): Promise<ConditionReferences | null> {
-  const { references, missingAutomationPublicIds, missingPropertyPublicIds } =
-    await conditionService.resolveConditionReferences({
-      databaseHandle,
-      organizationId,
-      channelAccountId,
-      conditions,
-      field: null,
-    });
-  if (missingAutomationPublicIds.length === 0 && missingPropertyPublicIds.length === 0) {
+  const {
+    references,
+    missingAutomationPublicIds,
+    missingPropertyPublicIds,
+    missingBroadcastPublicIds,
+  } = await conditionService.resolveConditionReferences({
+    databaseHandle,
+    organizationId,
+    channelAccountId,
+    conditions,
+    field: null,
+  });
+  if (
+    missingAutomationPublicIds.length === 0 &&
+    missingPropertyPublicIds.length === 0 &&
+    missingBroadcastPublicIds.length === 0
+  ) {
     return references;
   }
-  // A gone automation keeps its own reason; a gone custom property is a tree that no longer
-  // resolves (feat-audience AU-D30).
-  const isAutomationGone = missingAutomationPublicIds.length > 0;
+  // A gone automation, or a `clicked_link` broadcast purged since the send, keeps the gone
+  // reason; a gone custom property is a tree that no longer resolves (feat-audience AU-D30).
+  const isAutomationGone =
+    missingAutomationPublicIds.length > 0 || missingBroadcastPublicIds.length > 0;
   const reason = isAutomationGone ? 'automation_gone' : 'audience_invalid';
   const cancelled = await new BroadcastRepository(databaseHandle).cancelForAudienceProblem({
     organizationId,
@@ -85,6 +94,7 @@ export async function resolveBroadcastAutomationsOrCancel({
       organizationPublicId: cancelled.organizationPublicId,
       broadcastPublicId: cancelled.broadcastPublicId,
       missingAutomationPublicIds,
+      missingBroadcastPublicIds,
       missingPropertyPublicIds,
     },
     isAutomationGone

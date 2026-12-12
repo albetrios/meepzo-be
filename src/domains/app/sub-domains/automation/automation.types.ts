@@ -413,6 +413,20 @@ export interface AutomationStoredPostPort {
   }): Promise<Date | null>;
 }
 
+/**
+ * A stored post's publish time (feat-automation-triggers AT7, T-D18): `from_post` stores the picked
+ * post's time on save — the channel's own stored posts, never a provider call.
+ */
+export interface AutomationStoredPostPort {
+  readStoredPostPublishedAt(input: {
+    scope: OrganizationPrincipalDatabaseScope;
+    organizationId: number;
+    channelAccountId: number;
+    /** The provider's post id the automation targets. */
+    mediaId: string;
+  }): Promise<Date | null>;
+}
+
 /** The usable-file read at go-live (check 15, D58) — the upload domain's `findUsableMessageFile` (R12). */
 export interface AutomationMessageFilePort {
   findUsableMessageFile(input: {

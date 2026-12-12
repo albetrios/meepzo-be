@@ -51,9 +51,9 @@ Access (feat-audience routes-final § 2.B BS1, AU-D14): `contact:read` lists, op
 ## Key invariants
 
 - The tree (BC12, feat-audience BS3): a group `{ op: and | or, items }` of conditions and groups of
-  conditions — at most 2 levels, 20 conditions and, on a write, 4,000 characters of JSON; twenty-one
+  conditions — at most 2 levels, 20 conditions and, on a write, 4,000 characters of JSON; twenty-two
   fields — `tags`, `automation` (with the state `ran`: any stored run, no lookback), `came_in`,
-  `commented`, `active`, `details`, `story_activity`, `no_broadcast`, and the contact list's twins
+  `commented`, `active`, `details`, `story_activity`, `no_broadcast`, `clicked_link`, and the contact list's twins
   `has_email`, `has_phone`, `follows_account`, `opted_out`, `automations_paused`, `first_seen`,
   `came_in_via`, `in_automation` (holds an open run — the contact folder's open-run reader,
   feat-audience R2), `has_unread` (her conversation has unread messages — the inbox port's
@@ -70,14 +70,20 @@ Access (feat-audience routes-final § 2.B BS1, AU-D14): `contact:read` lists, op
   A stored tree is re-read with the same schema before any SQL: one that no longer reads is never
   read as "no condition" (BS4). A tree with `has_unread` built without the `inbox` port throws (a
   wiring error).
+- `clicked_link` (feat-notifications-links-tags-and-inbox R10, BTC1): `state` `clicked` · `not_clicked`,
+  at most one of `automation_id` (`aut_…`) or `broadcast_id` (`brc_…`) — both is `400`
+  `segmentClickedLinkOneSource` — and `within_days` 1–90 (the run lookback default). It reads
+  `app.tracked_links` by contact: `clicked` = a link whose first counted click falls in the window;
+  `not_clicked` = a link sent in the window and none opened in it. A `clicked_link` automation or
+  broadcast not the account's is `404 automation_not_found` / `broadcast_not_found`.
 - Every automation a tree names (`aut_…`, the `automation` field and `came_in.first_automation`) is
   the account's — deleted ones included — else `400` on `conditions`. Every property it names
   (`cprop_…`) is the account's, and its operator and values fit the property's type, else `400` at
   `conditions.items.<i>….<key>` (feat-audience R7); a save takes `FOR SHARE` on the properties it
   names, so a property's delete or option removal sees the saved segment and answers `409
   contact_property_in_use` (`findPropertyUsage`, which also reads the broadcasts that are not done
-  or cancelled). Instagram media ids are kept as
-  given: they are matched only against the account's own contacts' comment logs (P309).
+  or cancelled). Instagram media ids are kept as given: they are matched only against the account's
+  own contacts' comment logs (P309).
 - Always left out of an audience: opted out, paused (`automations_off_at`), deleted, and anyone who
   got a broadcast in the last 24 hours. "Can receive now" adds her open chat — her last direct
   message within 24 hours less 15 minutes. `skipped_in_automation` (feat-audience R4, BS5) is the

@@ -1682,6 +1682,7 @@ export class InstagramOutgoingMessageService implements ChannelSendingPort {
       kind: CONVERSATION_KIND_OF_MESSAGE_KIND[message.message_kind] ?? 'text',
       text: sent?.text ?? null,
       uploadPublicId: sent?.uploadPublicId ?? null,
+      sentContent: sent?.content ?? null,
       metaMessageId: message.instagram_message_id,
       automationId: message.automation_id,
       automationRunId: message.automation_run_id,

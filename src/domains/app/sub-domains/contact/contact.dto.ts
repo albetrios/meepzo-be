@@ -9,8 +9,8 @@ import {
 import { trimmedStringMinMax } from '@/shared/utils/validation/validation.util.js';
 import {
   CONTACT_ACTIVITY_LIMIT_MAX,
+  CONTACT_ROUTE_BULK_ACTIONS,
   CONTACT_ASSIGNEE_VALUES,
-  CONTACT_BULK_ACTIONS,
   CONTACT_BULK_ACTION_IDS_MAX_COUNT,
   CONTACT_CAME_IN_VIA_VALUES,
   CONTACT_FOLLOWERS_COUNT_MAX,
@@ -394,7 +394,7 @@ function hasOneBulkSelection(value: { contact_ids?: unknown; filter?: unknown })
 export const contactBulkActionBodyDto = z
   .object({
     channel_account_id: channelAccountIdSchema,
-    action: z.enum(CONTACT_BULK_ACTIONS),
+    action: z.enum(CONTACT_ROUTE_BULK_ACTIONS),
     tag: contactTagSchema.optional(),
     contact_ids: contactBulkIdsSchema.optional(),
     filter: contactBulkFilterSchema.optional(),

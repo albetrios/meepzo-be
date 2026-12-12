@@ -380,6 +380,14 @@
     "model": "organization",
     "verifyNoMutation": true
   },
+  "PATCH /api/v1/app/contact-tags/:contact_tag_id": {
+    "model": "organization",
+    "verifyNoMutation": true
+  },
+  "DELETE /api/v1/app/contact-tags/:contact_tag_id": {
+    "model": "organization",
+    "verifyNoMutation": true
+  },
   "GET /api/v1/app/contact-properties/:contact_property_id": {
     "model": "organization"
   },
@@ -466,6 +474,10 @@
     "verifyNoMutation": true
   },
   "POST /api/v1/app/social/instagram/conversations/:instagram_conversation_id/messages/:instagram_conversation_message_id/reactions": {
+    "model": "organization",
+    "verifyNoMutation": true
+  },
+  "POST /api/v1/app/social/instagram/conversations/:instagram_conversation_id/messages/:instagram_conversation_message_id/retry": {
     "model": "organization",
     "verifyNoMutation": true
   },

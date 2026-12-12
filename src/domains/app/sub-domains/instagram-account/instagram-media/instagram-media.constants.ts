@@ -51,3 +51,50 @@ export const INSTAGRAM_MEDIA_SHORTCODE_MAX_LENGTH = 64;
 
 /** How long a story stays live after it is published — its `expires_at` (IA16). */
 export const INSTAGRAM_STORY_LIFETIME_MS = MILLISECONDS_PER_DAY;
+
+/**
+ * The most collaborators one post can carry — Meta's limit (`GET /{ig-media-id}/collaborators`,
+ * docs read 2026-12-11; feat-instagram-collabs-and-media IM1). Mirrors
+ * `chk_instagram_media_collaborators`.
+ */
+export const INSTAGRAM_MEDIA_COLLABORATORS_MAX_COUNT = 5;
+
+/**
+ * Every `invite_status` of a post's collaborator (IM1, C-D19) — Meta's `Accepted` / `Pending`,
+ * lowered.
+ */
+export const INSTAGRAM_COLLABORATOR_INVITE_STATUSES = ['accepted', 'pending'] as const;
+
+/** One value of {@link INSTAGRAM_COLLABORATOR_INVITE_STATUSES}. */
+export type InstagramCollaboratorInviteStatus =
+  (typeof INSTAGRAM_COLLABORATOR_INVITE_STATUSES)[number];
+
+/**
+ * The reason a collaborative post another creator owns cannot be an automation target (IM6) — a
+ * reason code without copy (K5); the screen's text is the frontend's.
+ */
+export const INSTAGRAM_COLLABORATIVE_MEDIA_NOT_AUTOMATABLE_REASON = 'not_owner';
+
+/**
+ * The most Meta pages one filtered post-picker page reads (feat-instagram-collabs-and-media IM4,
+ * C-D10): Meta's media edge has no filter, so the picker keeps the matches of up to this many pages
+ * before it answers a short page with `has_more`.
+ */
+export const INSTAGRAM_MEDIA_FILTER_MAX_META_PAGES = 3;
+
+/**
+ * The most per-post `/{ig_media_id}/collaborators` reads one post-picker page makes when Meta
+ * refused the page's collaborators expansion (feat-instagram-collabs-and-media IM2, C-D20): a page
+ * may hold up to 50 posts, the fallback reads at most this many; the rest answer `[]`.
+ */
+export const INSTAGRAM_MEDIA_COLLABORATORS_FALLBACK_MAX_CALLS = 25;
+
+/**
+ * The product types whose posts can carry collaborators (IM2) — feed images and carousels, and
+ * reels; never a story, an ad or a Live (Meta's docs, read 2026-12-11). The picker's per-post
+ * fallback reads only these.
+ */
+export const INSTAGRAM_COLLABORATOR_MEDIA_PRODUCT_TYPES: readonly InstagramMediaProductType[] = [
+  'feed',
+  'reels',
+];

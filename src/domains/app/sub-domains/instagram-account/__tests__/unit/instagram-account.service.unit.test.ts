@@ -222,11 +222,13 @@ function setup({
         channelConnectionPublicId: string;
         clientBusinessId: string;
         encryptedAccessToken: string | null;
+        scopes: readonly string[];
       } | null> => ({
         connectionStatus: 'connected',
         channelConnectionPublicId: 'chc_aaaaaaaaaaaaaaaaaaaaa',
         clientBusinessId: '5550001',
         encryptedAccessToken: storedToken,
+        scopes: ['instagram_basic'],
       }),
     ),
   };
@@ -315,6 +317,7 @@ describe('InstagramAccountService lookups', () => {
         channelConnectionPublicId: 'chc_aaaaaaaaaaaaaaaaaaaaa',
         clientBusinessId: '5550001',
         encryptedAccessToken: STORED_CIPHERTEXT,
+        isCollaboratorsAccessGranted: false,
       });
       expect(channelAccountRepository.findByPublicId).toHaveBeenCalledWith({
         organizationId: TEAM.id,
@@ -330,11 +333,27 @@ describe('InstagramAccountService lookups', () => {
         channelConnectionPublicId: 'chc_aaaaaaaaaaaaaaaaaaaaa',
         clientBusinessId: '5550001',
         encryptedAccessToken: null,
+        scopes: [],
       });
 
       await expect(
         service.findAccountReadAccess({ scope, channelAccountPublicId: ACCOUNT_PUBLIC_ID }),
       ).resolves.toMatchObject({ connectionStatus: 'error', encryptedAccessToken: null });
+    });
+
+    it('grants the collaborators read when the connection holds pages_read_engagement (IM3)', async () => {
+      const { service, tokenService } = setup();
+      tokenService.findConnectionAccess.mockResolvedValueOnce({
+        connectionStatus: 'connected',
+        channelConnectionPublicId: 'chc_aaaaaaaaaaaaaaaaaaaaa',
+        clientBusinessId: '5550001',
+        encryptedAccessToken: STORED_CIPHERTEXT,
+        scopes: ['instagram_basic', 'pages_read_engagement'],
+      });
+
+      await expect(
+        service.findAccountReadAccess({ scope, channelAccountPublicId: ACCOUNT_PUBLIC_ID }),
+      ).resolves.toMatchObject({ isCollaboratorsAccessGranted: true });
     });
 
     it.each([
@@ -453,10 +472,36 @@ describe('InstagramAccountService lookups', () => {
             scope,
             instagramAccountPublicId: ACCOUNT_PUBLIC_ID,
           }),
-        ).resolves.toMatchObject({ connectionStatus, encryptedAccessToken: null });
-        expect(tokenService.findAccessToken).not.toHaveBeenCalled();
+        ).resolves.toMatchObject({
+          connectionStatus,
+          encryptedAccessToken: null,
+          isCollaboratorsAccessGranted: false,
+        });
+        expect(tokenService.findConnectionAccess).not.toHaveBeenCalled();
       },
     );
+
+    it('reads the token and the collaborators permission of a connected account in one read (WK4)', async () => {
+      const { service, tokenService } = setup();
+      tokenService.findConnectionAccess.mockResolvedValueOnce({
+        connectionStatus: 'connected',
+        channelConnectionPublicId: 'chc_aaaaaaaaaaaaaaaaaaaaa',
+        clientBusinessId: '5550001',
+        encryptedAccessToken: STORED_CIPHERTEXT,
+        scopes: ['pages_read_engagement'],
+      });
+
+      await expect(
+        service.findWebhookProcessingAccount({
+          scope,
+          instagramAccountPublicId: ACCOUNT_PUBLIC_ID,
+        }),
+      ).resolves.toMatchObject({
+        encryptedAccessToken: STORED_CIPHERTEXT,
+        isCollaboratorsAccessGranted: true,
+      });
+      expect(tokenService.findAccessToken).not.toHaveBeenCalled();
+    });
 
     it('answers null when the organization is gone, before it looks for the account', async () => {
       const { service, accountRepository } = setup({ isOrganizationKnown: false });

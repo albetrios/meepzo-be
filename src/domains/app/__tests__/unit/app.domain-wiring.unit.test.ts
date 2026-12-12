@@ -231,6 +231,7 @@ describe('app domain wiring', () => {
       `GET ${APP_PREFIX}/social/channel-connections/:channel_connection_id/shared-assets`,
       `GET ${APP_PREFIX}/social/channel-connections/:provider/connect-options`,
       `GET ${APP_PREFIX}/social/channel-connections/meta/webhooks/instagram`,
+      `GET ${APP_PREFIX}/social/instagram/accounts/:channel_account_id/collaborative-media`,
       `GET ${APP_PREFIX}/social/instagram/accounts/:channel_account_id/comments`,
       `GET ${APP_PREFIX}/social/instagram/accounts/:channel_account_id/comments/:instagram_comment_id/automation-outcomes`,
       `GET ${APP_PREFIX}/social/instagram/accounts/:channel_account_id/comments/:instagram_comment_id/trace`,

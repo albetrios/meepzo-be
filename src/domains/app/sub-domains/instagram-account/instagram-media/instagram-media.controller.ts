@@ -7,7 +7,10 @@ import {
 import { validateChannelAccountIdParam } from '@/domains/app/sub-domains/channel-account/channel-account.validator.js';
 import type { InstagramMediaService } from './instagram-media.service.js';
 import type { InstagramMediaPage } from './instagram-media.types.js';
-import { validateListInstagramMediaQuery } from './instagram-media.validator.js';
+import {
+  validateListInstagramMediaQuery,
+  validateListInstagramPostsQuery,
+} from './instagram-media.validator.js';
 
 /**
  * A picker page as the list envelope: `meta.pagination` = `{ per_page, next, has_more }` —
@@ -31,13 +34,14 @@ function toPickerResponse<TItem>({
   });
 }
 
-/** A request with the `{channel_account_id}` path parameter (routes 13–14). */
+/** A request with the `{channel_account_id}` path parameter (routes 13–14, collaborative media). */
 type AccountMediaRequest = FastifyRequest<{ Params: { channel_account_id: string } }>;
 
 /**
- * Builds the handler map for the post and story pickers (routes-final § 2.C — routes 13–14): reads
- * the organization scope and the account's id, validates the query, calls
- * {@link InstagramMediaService} and shapes the page. Reads only — no audit entry.
+ * Builds the handler map for the post and story pickers (routes-final § 2.C — routes 13–14) and the
+ * collaborative-media list (feat-instagram-collabs-and-media route 3): reads the organization scope
+ * and the account's id, validates the query, calls {@link InstagramMediaService} and shapes the
+ * page. Reads only — no audit entry.
  */
 export function createInstagramMediaController(service: InstagramMediaService) {
   return {
@@ -45,12 +49,14 @@ export function createInstagramMediaController(service: InstagramMediaService) {
       const channelAccountPublicId = validateChannelAccountIdParam(
         request.params.channel_account_id,
       );
-      const { limit, after } = validateListInstagramMediaQuery(request.query);
+      const { limit, after, kind, media_type } = validateListInstagramPostsQuery(request.query);
       const page = await service.listMedia({
         scope: requireOrganizationScope(request),
         channelAccountPublicId,
         limit,
         after,
+        kind,
+        mediaType: media_type,
         requestId: getRequestIdentifier(request),
       });
       return toPickerResponse({ page, request });
@@ -61,6 +67,20 @@ export function createInstagramMediaController(service: InstagramMediaService) {
       );
       const { limit, after } = validateListInstagramMediaQuery(request.query);
       const page = await service.listStories({
+        scope: requireOrganizationScope(request),
+        channelAccountPublicId,
+        limit,
+        after,
+        requestId: getRequestIdentifier(request),
+      });
+      return toPickerResponse({ page, request });
+    },
+    listInstagramCollaborativeMedia: async (request: AccountMediaRequest, _reply: FastifyReply) => {
+      const channelAccountPublicId = validateChannelAccountIdParam(
+        request.params.channel_account_id,
+      );
+      const { limit, after } = validateListInstagramMediaQuery(request.query);
+      const page = await service.listCollaborativeMedia({
         scope: requireOrganizationScope(request),
         channelAccountPublicId,
         limit,

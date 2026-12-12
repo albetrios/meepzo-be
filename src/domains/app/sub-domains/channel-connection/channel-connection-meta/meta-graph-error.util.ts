@@ -451,3 +451,63 @@ export function describeMetaGraphError(error: unknown): string {
   const suffix = details.length > 0 ? ` (${details.join(', ')})` : '';
   return `${error.errorClass}${suffix}`.slice(0, META_GRAPH_ERROR_DESCRIPTION_MAX_LENGTH);
 }
+
+/**
+ * Graph error code Meta answers for an object id it cannot read — "Unsupported get request.
+ * Object with ID … does not exist" (feat-instagram-collabs-and-media IM8, C-D17).
+ *
+ * @remarks
+ * ⚠️ Unverified for a deleted Instagram media id: Meta's docs name no code for it (read
+ * 2026-12-11). Code 100 with {@link META_OBJECT_NOT_FOUND_SUBCODE} is the Graph API's general
+ * "object does not exist" answer; the owner's real Meta test confirms it before the freeze.
+ */
+export const META_OBJECT_NOT_FOUND_ERROR_CODE = 100;
+
+/** Subcode of {@link META_OBJECT_NOT_FOUND_ERROR_CODE} for "the object does not exist" (IM8, unverified). */
+export const META_OBJECT_NOT_FOUND_SUBCODE = 33;
+
+/**
+ * Whether Meta answered that a media id does not exist — the post was deleted (IM8): Graph code
+ * 100 with subcode 33.
+ *
+ * @remarks
+ * - **Algorithm:** a `MetaGraphApiError` whose Instagram code and subcode are
+ *   {@link META_OBJECT_NOT_FOUND_ERROR_CODE} / {@link META_OBJECT_NOT_FOUND_SUBCODE}; anything else
+ *   — another code, a transport failure, a non-Meta error — is `false`.
+ * - **Failure modes:** none — pure.
+ * - **Side effects:** none.
+ * - **Notes:** the one place the "post gone" code lives (C-D17), so the owner's Meta test can
+ *   change it here alone. Until then the health alert may stay silent; it never false-fires,
+ *   because only this exact pair marks a post unavailable.
+ */
+export function isMetaMediaNotFound(error: unknown): boolean {
+  return (
+    error instanceof MetaGraphApiError &&
+    error.instagramErrorCode === META_OBJECT_NOT_FOUND_ERROR_CODE &&
+    error.instagramErrorSubcode === META_OBJECT_NOT_FOUND_SUBCODE
+  );
+}
+
+/**
+ * Whether Meta refused a read that asked for the `collaborators{…}` expansion in a way a read
+ * without it may not be refused (feat-instagram-collabs-and-media IM2, WK3): a permission or a
+ * refused-request answer that is neither the token's refusal (code 190) nor "the object does not
+ * exist".
+ *
+ * @remarks
+ * - **Algorithm:** a `MetaGraphApiError` of class `auth` or `refused`, its code not
+ *   {@link INSTAGRAM_ACCESS_TOKEN_ERROR_CODE}, and not {@link isMetaMediaNotFound}.
+ * - **Failure modes:** none — pure.
+ * - **Side effects:** none.
+ * - **Notes:** the Meta client reads again without the expansion on `true`; a refusal that was not
+ *   the expansion's then repeats on that read and surfaces as before (K3, K4). A throttle or an
+ *   outage is never retried here — it is not the expansion's fault.
+ */
+export function isMetaCollaboratorsExpansionRefused(error: unknown): boolean {
+  return (
+    error instanceof MetaGraphApiError &&
+    (error.errorClass === 'auth' || error.errorClass === 'refused') &&
+    error.instagramErrorCode !== INSTAGRAM_ACCESS_TOKEN_ERROR_CODE &&
+    !isMetaMediaNotFound(error)
+  );
+}

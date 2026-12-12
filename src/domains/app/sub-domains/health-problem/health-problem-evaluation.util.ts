@@ -232,8 +232,38 @@ function deliveryProblems(automations: readonly HealthAutomationFacts[]): Presen
 }
 
 /**
- * Every problem the recorded facts show now (HP3) — pure: the connections', the accounts' and, unless
- * Meta is down for every account (`isMetaDown`, § 2.10), the automations' delivery problems.
+ * The automations' gone targets (feat-instagram-collabs-and-media HL2): a live automation whose
+ * `specific` or linked `next` post read as gone (`app.instagram_media.unavailable_at`) →
+ * `post_unavailable`, detail `{ instagram_media_id, unavailable_since }`. The repository keeps the
+ * fact only for those two scopes.
+ */
+function targetProblems(automations: readonly HealthAutomationFacts[]): PresentHealthProblem[] {
+  const problems: PresentHealthProblem[] = [];
+  for (const automation of automations) {
+    if (automation.targetUnavailableAt === null || automation.targetInstagramMediaId === null) {
+      continue;
+    }
+    problems.push({
+      key: keyOf({
+        kind: 'post_unavailable',
+        automationId: automation.id,
+        channelAccountId: automation.channelAccountId,
+      }),
+      detail: {
+        instagram_media_id: automation.targetInstagramMediaId,
+        unavailable_since: automation.targetUnavailableAt.toISOString(),
+      },
+      isCoveredByExistingNotice: false,
+    });
+  }
+  return problems;
+}
+
+/**
+ * Every problem the recorded facts show now (HP3) — pure: the connections', the accounts', the
+ * automations' gone targets (feat-instagram-collabs-and-media HL3 — never skipped: the fact comes only
+ * from Meta's explicit "does not exist") and, unless Meta is down for every account (`isMetaDown`,
+ * § 2.10), the automations' delivery problems.
  *
  * @remarks
  * Algorithm: one pass per fact list. Failure modes: none. Side effects: none. Notes: the token and
@@ -256,13 +286,20 @@ export function decidePresentHealthProblems({
   return [
     ...connectionProblems({ connections, now }),
     ...accountProblems({ accounts, now }),
+    ...targetProblems(automations),
     ...(isMetaDown ? [] : deliveryProblems(automations)),
   ];
 }
 
-/** Whether a kind is one an automation's delivery opens (skipped while Meta is down). */
+/**
+ * Whether a kind is one an automation's delivery opens (skipped while Meta is down) — every automation
+ * kind but `post_unavailable`, whose fact is not a delivery count (feat-instagram-collabs-and-media HL3).
+ */
 export function isDeliveryKind(kind: string): boolean {
-  return HEALTH_PROBLEM_KIND_SUBJECTS[kind as HealthProblemKind] === 'automation';
+  return (
+    HEALTH_PROBLEM_KIND_SUBJECTS[kind as HealthProblemKind] === 'automation' &&
+    kind !== 'post_unavailable'
+  );
 }
 
 /** The kinds a check's own notice covers (HP6) — whatever the episode's source. */
@@ -273,7 +310,8 @@ export function isKindCoveredByExistingNotice(kind: HealthProblemKind): boolean 
 /**
  * A live automation's status from the open problems (HP4): stopped by the first open stopping kind
  * (its own delivery stop, its connection's ended token or missing permission its trigger needs, its
- * account's broken connection or silent webhooks), degraded by its failing delivery, else healthy.
+ * account's broken connection or silent webhooks), degraded by its failing delivery or its gone post
+ * (feat-instagram-collabs-and-media HL1), else healthy.
  *
  * @remarks
  * Algorithm: the stopping kinds in order, then the degrading ones. Failure modes: none. Side effects:

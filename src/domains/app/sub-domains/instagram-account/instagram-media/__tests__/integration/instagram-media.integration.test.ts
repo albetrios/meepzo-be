@@ -6,6 +6,9 @@ import type { FastifyInstance } from 'fastify';
 import nock from 'nock';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { metaGraphCircuit } from '@/infrastructure/resilience/circuit-breaker.js';
+import { redisConnection } from '@/infrastructure/cache/redis.client.js';
+import { bumpChannelConnectionListCacheGenerationAfterCommit } from '@/domains/app/sub-domains/channel-connection/channel-connection-list-cache-generation.cache.js';
+import { META_PAGES_ENGAGEMENT_PERMISSION } from '@/domains/app/sub-domains/channel-connection/channel-connection.constants.js';
 import {
   META_GRAPH_VERSION,
   META_GRAPH_BASE_URL,
@@ -45,6 +48,12 @@ function storiesPath(channelAccountPublicId: string): string {
 /** `GET /app/social/instagram/accounts/{channel_account_id}/tagged-media` (route 181 — the media service's live read). */
 function taggedMediaPath(channelAccountPublicId: string): string {
   return testApiPath(`/app/social/instagram/accounts/${channelAccountPublicId}/tagged-media`);
+}
+/** `GET /app/social/instagram/accounts/{channel_account_id}/collaborative-media` (feat-instagram-collabs-and-media route 3). */
+function collaborativeMediaPath(channelAccountPublicId: string): string {
+  return testApiPath(
+    `/app/social/instagram/accounts/${channelAccountPublicId}/collaborative-media`,
+  );
 }
 /** A well-formed `cha_` id no organization has. */
 const UNKNOWN_ACCOUNT_ID = `cha_${'0'.repeat(21)}`;
@@ -198,6 +207,7 @@ describe('Instagram media routes (post and story pickers)', () => {
   });
 
   afterEach(async () => {
+    vi.restoreAllMocks();
     nock.cleanAll();
     await metaGraphCircuit.reset();
   });
@@ -228,7 +238,7 @@ describe('Instagram media routes (post and story pickers)', () => {
     edge,
   }: {
     profile: TestInstagramProfile;
-    edge: 'media' | 'stories' | 'tags';
+    edge: 'media' | 'stories' | 'tags' | 'collaborative_media';
   }) {
     return `/${META_GRAPH_VERSION}/${profile.id}/${edge}`;
   }
@@ -290,6 +300,8 @@ describe('Instagram media routes (post and story pickers)', () => {
           comments_count: 12,
           like_count: 340,
           children: null,
+          // No pages_read_engagement on the connection: no partners asked for (IM1).
+          collaborators: [],
         },
         expect.objectContaining({
           instagram_media_id: '18030000000000002',
@@ -328,7 +340,9 @@ describe('Instagram media routes (post and story pickers)', () => {
       expect(body.data[0]).toMatchObject({
         kind: 'post',
         media_type: 'carousel_album',
-        media_url: 'https://www.instagram.com/p/AcmeFirst/',
+        // No media_url from Meta: the carousel's first child is its picture (IM4).
+        media_url: 'https://cdn.example.com/a.jpg',
+        thumbnail_url: 'https://cdn.example.com/a.jpg',
         children: [
           {
             instagram_media_id: '18030000000000004',
@@ -698,7 +712,9 @@ describe('Instagram media routes (post and story pickers)', () => {
         );
 
         const paced = graph().get(edgePath({ profile, edge })).query(true).reply(200, page);
-        const second = await get({ url: pathOf(accountId) });
+        // Another page than the first: routes 13–14 serve a repeated read from the picker cache
+        // (IM7), which makes no Meta call at all.
+        const second = await get({ url: `${pathOf(accountId)}?limit=10` });
 
         expect(second.statusCode).toBe(503);
         expect(errorOf(second).reason).toBe('instagram_unavailable');
@@ -723,7 +739,8 @@ describe('Instagram media routes (post and story pickers)', () => {
         .get(edgePath({ profile, edge: 'media' }))
         .query(true)
         .reply(200, MEDIA_LAST_PAGE);
-      const response = await get({ url: mediaPath(accountId) });
+      // Another page than the first, so the picker cache (IM7) cannot answer it.
+      const response = await get({ url: `${mediaPath(accountId)}?limit=10` });
 
       expect(response.statusCode).toBe(200);
       expect(next.isDone()).toBe(true);
@@ -743,5 +760,304 @@ describe('Instagram media routes (post and story pickers)', () => {
         expect(foreignCall.isDone()).toBe(false);
       },
     );
+  });
+
+  describe('collab partners, filters and the picker cache (feat-instagram-collabs-and-media routes 1–3)', () => {
+    /** Grants `pages_read_engagement` on the account's connection, straight in Postgres. */
+    async function grantPagesEngagement(connectionId: string): Promise<void> {
+      await operatorQuery`
+        UPDATE app.channel_connections
+        SET scopes = array_append(scopes, ${META_PAGES_ENGAGEMENT_PERMISSION})
+        WHERE public_id = ${connectionId}`;
+    }
+
+    it('asks Meta for the partners only with pages_read_engagement, lowering their status (IM1)', async () => {
+      const { profile, accountId, connectionId } = await connectAccount();
+      await grantPagesEngagement(connectionId);
+      const meta = graph()
+        .get(edgePath({ profile, edge: 'media' }))
+        .query((query) => String(query.fields).includes('collaborators{id,username,invite_status}'))
+        .reply(200, {
+          data: [
+            {
+              ...MEDIA_LAST_PAGE.data[0],
+              collaborators: {
+                data: [
+                  {
+                    id: '17841400000000077',
+                    username: 'studio.partner',
+                    invite_status: 'Accepted',
+                  },
+                  { id: '17841400000000078', username: 'gone.partner', invite_status: 'Declined' },
+                ],
+              },
+            },
+          ],
+          paging: MEDIA_LAST_PAGE.paging,
+        });
+
+      const response = await get({ url: mediaPath(accountId) });
+
+      expect(response.statusCode, response.body).toBe(200);
+      expect(meta.isDone()).toBe(true);
+      expect((response.json() as { data: Array<Record<string, unknown>> }).data[0]).toMatchObject({
+        collaborators: [
+          {
+            instagram_user_id: '17841400000000077',
+            username: 'studio.partner',
+            invite_status: 'accepted',
+          },
+        ],
+      });
+    });
+
+    it('keeps only the asked kind and media type (IM3)', async () => {
+      const { profile, accountId } = await connectAccount();
+      graph()
+        .get(edgePath({ profile, edge: 'media' }))
+        .query(true)
+        .reply(200, { data: MEDIA_FIRST_PAGE.data, paging: MEDIA_LAST_PAGE.paging });
+
+      const response = await get({ url: `${mediaPath(accountId)}?kind=reel&media_type=video` });
+
+      expect(response.statusCode, response.body).toBe(200);
+      const body = response.json() as { data: Array<Record<string, unknown>> };
+      expect(body.data.map((item) => item.instagram_media_id)).toEqual(['18030000000000002']);
+    });
+
+    it.each([
+      ['an unknown kind', '?kind=story', 'querystring.kind'],
+      ['an unknown media type', '?media_type=gif', 'querystring.media_type'],
+    ])('answers 400 on %s', async (_case, query, field) => {
+      const { accountId } = await connectAccount();
+
+      const response = await get({ url: `${mediaPath(accountId)}${query}` });
+
+      expect(response.statusCode).toBe(400);
+      const error = (response.json() as { error: { errors?: Array<{ field: string }> } }).error;
+      expect(error.errors?.map((item) => item.field)).toContain(field);
+    });
+
+    it('lists collab posts other creators own, never automatable (route 3, IM6), to a Viewer too', async () => {
+      const { profile, accountId } = await connectAccount();
+      graph()
+        .get(edgePath({ profile, edge: 'collaborative_media' }))
+        .query(true)
+        .reply(200, {
+          data: [
+            {
+              id: '18030000000000055',
+              username: 'studio.partner',
+              caption: 'Our collab',
+              media_type: 'IMAGE',
+              media_product_type: 'FEED',
+              media_url: 'https://scontent.cdninstagram.com/v/collab.jpg',
+              permalink: 'https://www.instagram.com/p/Collab/',
+              timestamp: '2026-12-01T10:00:00+0000',
+            },
+          ],
+          paging: { cursors: { after: 'QVFIUc1' } },
+        });
+
+      const response = await get({
+        url: collaborativeMediaPath(accountId),
+        token: team.viewerToken,
+      });
+
+      expect(response.statusCode, response.body).toBe(200);
+      const body = response.json() as {
+        data: Array<Record<string, unknown>>;
+        meta: { pagination: Record<string, unknown> };
+      };
+      expect(body.data).toEqual([
+        expect.objectContaining({
+          instagram_media_id: '18030000000000055',
+          owner_username: 'studio.partner',
+          kind: 'post',
+          is_automatable: false,
+          not_automatable_reason: 'not_owner',
+        }),
+      ]);
+      expect(body.meta.pagination).toEqual({ per_page: 25, next: null, has_more: false });
+      expect(await storedMediaCount()).toBe(0);
+    });
+
+    it('answers 400 on an unknown collab-list query field, and 404 for another organization', async () => {
+      const { profile, accountId } = await connectAccount();
+      expect(
+        (await get({ url: `${collaborativeMediaPath(accountId)}?kind=reel` })).statusCode,
+      ).toBe(400);
+
+      const otherTeam = await createInstagramTeam();
+      const foreignCall = graph()
+        .get(edgePath({ profile, edge: 'collaborative_media' }))
+        .query(true)
+        .reply(200, { data: [] });
+      const foreign = await get({
+        url: collaborativeMediaPath(accountId),
+        token: otherTeam.ownerToken,
+      });
+      expect(foreign.statusCode).toBe(404);
+      expect(errorOf(foreign).reason).toBe('channel_account_not_found');
+      expect(foreignCall.isDone()).toBe(false);
+    });
+
+    describe('the picker cache (IM7, CC4 — be-read-cache-guard tests 1–5)', () => {
+      it('serves a repeated read from the cache, even after Meta changed (test 1)', async () => {
+        const { profile, accountId } = await connectAccount();
+        graph()
+          .get(edgePath({ profile, edge: 'media' }))
+          .query(true)
+          .reply(200, MEDIA_LAST_PAGE);
+        const first = await get({ url: mediaPath(accountId) });
+        expect(first.statusCode, first.body).toBe(200);
+
+        const changed = graph()
+          .get(edgePath({ profile, edge: 'media' }))
+          .query(true)
+          .reply(200, MEDIA_FIRST_PAGE);
+        const second = await get({ url: mediaPath(accountId) });
+
+        expect(second.statusCode).toBe(200);
+        // request_id differs per request; the cached payload must not.
+        const withoutRequestId = (response: typeof first) => {
+          const body = response.json() as { data: unknown; meta: Record<string, unknown> };
+          const { request_id: _requestId, ...meta } = body.meta;
+          return { data: body.data, meta };
+        };
+        expect(withoutRequestId(second)).toEqual(withoutRequestId(first));
+        expect(changed.isDone()).toBe(false);
+      });
+
+      it("drops the cached pages when the connection's generation is bumped (test 2)", async () => {
+        // Every write path bumps — channel-connection.service.unit.test.ts (CC4).
+        const { profile, accountId, connectionId } = await connectAccount();
+        graph()
+          .get(edgePath({ profile, edge: 'media' }))
+          .query(true)
+          .reply(200, MEDIA_LAST_PAGE);
+        expect((await get({ url: mediaPath(accountId) })).statusCode).toBe(200);
+
+        await bumpChannelConnectionListCacheGenerationAfterCommit({
+          organizationPublicId: team.organization.public_id,
+          channelConnectionPublicId: connectionId,
+        });
+        const fresh = graph()
+          .get(edgePath({ profile, edge: 'media' }))
+          .query(true)
+          .reply(200, MEDIA_FIRST_PAGE);
+        const response = await get({ url: mediaPath(accountId) });
+
+        expect(response.statusCode).toBe(200);
+        expect(fresh.isDone()).toBe(true);
+      });
+
+      it("never serves one organization's cached page to another (test 3)", async () => {
+        const { profile, accountId } = await connectAccount();
+        graph()
+          .get(edgePath({ profile, edge: 'media' }))
+          .query(true)
+          .reply(200, MEDIA_LAST_PAGE);
+        expect((await get({ url: mediaPath(accountId) })).statusCode).toBe(200);
+
+        const otherTeam = await createInstagramTeam();
+        const other = await connectAccount(otherTeam);
+        const otherRead = graph()
+          .get(edgePath({ profile: other.profile, edge: 'media' }))
+          .query(true)
+          .reply(200, MEDIA_FIRST_PAGE);
+        const response = await get({
+          url: mediaPath(other.accountId),
+          token: otherTeam.ownerToken,
+        });
+
+        expect(response.statusCode).toBe(200);
+        expect(otherRead.isDone()).toBe(true);
+        expect(
+          (response.json() as { data: Array<{ instagram_media_id: string }> }).data[0]
+            ?.instagram_media_id,
+        ).toBe('18030000000000001');
+      });
+
+      it('refuses an account revoked while its page is still cached (test 4)', async () => {
+        const { profile, accountId } = await connectAccount();
+        graph()
+          .get(edgePath({ profile, edge: 'media' }))
+          .query(true)
+          .reply(200, MEDIA_LAST_PAGE);
+        expect((await get({ url: mediaPath(accountId) })).statusCode).toBe(200);
+
+        // Straight in Postgres: no bump, so the page is still warm.
+        await operatorQuery`
+          UPDATE app.channel_accounts SET connection_status = 'revoked', disconnected_at = now()
+          WHERE public_id = ${accountId}`;
+        const response = await get({ url: mediaPath(accountId) });
+
+        expect(response.statusCode).toBe(404);
+        expect(errorOf(response).reason).toBe('channel_account_not_found');
+      });
+
+      it('reads Meta live each time while Redis is down for the cache (test 5)', async () => {
+        const { profile, accountId } = await connectAccount();
+        const isCacheKey = (key: unknown) =>
+          String(key).startsWith('app:instagram_picker') ||
+          String(key).startsWith('app:list_cache_generation');
+        const originalGet = redisConnection.get.bind(redisConnection);
+        const originalSet = redisConnection.set.bind(redisConnection);
+        vi.spyOn(redisConnection, 'get').mockImplementation(((key: string) =>
+          isCacheKey(key)
+            ? Promise.reject(new Error('ECONNREFUSED'))
+            : originalGet(key)) as typeof redisConnection.get);
+        vi.spyOn(redisConnection, 'set').mockImplementation(((key: string, ...rest: unknown[]) =>
+          isCacheKey(key)
+            ? Promise.reject(new Error('ECONNREFUSED'))
+            : (originalSet as (...args: unknown[]) => Promise<unknown>)(
+                key,
+                ...rest,
+              )) as typeof redisConnection.set);
+
+        for (const attempt of [1, 2]) {
+          const read = graph()
+            .get(edgePath({ profile, edge: 'media' }))
+            .query(true)
+            .reply(200, MEDIA_LAST_PAGE);
+          const response = await get({ url: mediaPath(accountId) });
+          expect(response.statusCode, `${attempt}: ${response.body}`).toBe(200);
+          expect(read.isDone()).toBe(true);
+        }
+      });
+
+      it('never caches a page whose collaborators fallback stopped on a failed read (IM2, C-D27)', async () => {
+        const { profile, accountId, connectionId } = await connectAccount();
+        await grantPagesEngagement(connectionId);
+        const postId = MEDIA_LAST_PAGE.data[0]!.id;
+
+        for (const attempt of [1, 2]) {
+          const refused = graph()
+            .get(edgePath({ profile, edge: 'media' }))
+            .query((query) => String(query.fields).includes('collaborators'))
+            .reply(403, graphError(10));
+          const plain = graph()
+            .get(edgePath({ profile, edge: 'media' }))
+            .query((query) => !String(query.fields).includes('collaborators'))
+            .reply(200, { data: [MEDIA_LAST_PAGE.data[0]], paging: MEDIA_LAST_PAGE.paging });
+          const fallback = graph()
+            .get(`/${META_GRAPH_VERSION}/${postId}/collaborators`)
+            .query(true)
+            .reply(403, graphError(10));
+
+          const response = await get({ url: mediaPath(accountId) });
+
+          expect(response.statusCode, `${attempt}: ${response.body}`).toBe(200);
+          expect(
+            (response.json() as { data: Array<Record<string, unknown>> }).data[0],
+          ).toMatchObject({ collaborators: [] });
+          // The second read goes to Meta again: the stopped page was not cached.
+          expect(refused.isDone(), `${attempt}: expansion read`).toBe(true);
+          expect(plain.isDone(), `${attempt}: plain read`).toBe(true);
+          expect(fallback.isDone(), `${attempt}: fallback read`).toBe(true);
+        }
+      });
+    });
   });
 });

@@ -15,6 +15,16 @@ vi.mock('@/infrastructure/resilience/circuit-breaker.js', async (importOriginal)
   };
 });
 
+// The picker cache's generation read answers "no cache" here: these cases pin the live reads; the
+// cache's own rules are proven over HTTP (instagram-media.integration.test.ts).
+vi.mock(
+  '@/domains/app/sub-domains/channel-connection/channel-connection-list-cache-generation.cache.js',
+  () => ({
+    readChannelConnectionListCacheGeneration: vi.fn(async () => null),
+    bumpChannelConnectionListCacheGenerationAfterCommit: vi.fn(async () => undefined),
+  }),
+);
+
 import { PRINCIPAL_SCOPE } from '@/infrastructure/database/contexts/database-context.js';
 import { metaGraphCircuit } from '@/infrastructure/resilience/circuit-breaker.js';
 import {
@@ -40,6 +50,7 @@ const ACCOUNT_TOKEN = 'EAAG-picker-plain-token';
 const APP_USER_ID = '8724000000000001';
 const MEDIA_PATH = `/${META_GRAPH_VERSION}/${APP_USER_ID}/media`;
 const STORIES_PATH = `/${META_GRAPH_VERSION}/${APP_USER_ID}/stories`;
+const COLLABORATIVE_MEDIA_PATH = `/${META_GRAPH_VERSION}/${APP_USER_ID}/collaborative_media`;
 const scope = PRINCIPAL_SCOPE.VERIFIED({ organizationPublicId: 'org_aaaaaaaaaaaaaaaaaaaaa' });
 const channelAccount = { organizationId: 41, channelAccountId: 7 };
 const channelConnection = { organizationId: 41, channelConnectionId: 12 };
@@ -62,10 +73,12 @@ function accountAccess({
   accountStatus = 'connected',
   connectionStatus = 'connected',
   encryptedAccessToken = encryptFieldSecret(ACCOUNT_TOKEN),
+  isCollaboratorsAccessGranted = false,
 }: {
   accountStatus?: InstagramAccountRow['connection_status'];
   connectionStatus?: string;
   encryptedAccessToken?: string | null;
+  isCollaboratorsAccessGranted?: boolean;
 } = {}): InstagramAccountReadAccess {
   return {
     account: {
@@ -81,6 +94,7 @@ function accountAccess({
     channelConnectionPublicId: 'chc_aaaaaaaaaaaaaaaaaaaaa',
     clientBusinessId: '1029384756',
     encryptedAccessToken,
+    isCollaboratorsAccessGranted,
   };
 }
 
@@ -139,6 +153,8 @@ describe('InstagramMediaService pickers', () => {
     channelAccountPublicId: CHANNEL_ACCOUNT_PUBLIC_ID,
     limit: 2,
     after: undefined,
+    kind: undefined,
+    mediaType: undefined,
     requestId: 'request-picker',
   };
 
@@ -327,7 +343,8 @@ describe('InstagramMediaService pickers', () => {
         ],
       });
 
-    const page = await service.listMedia(listInput);
+    // Three items: the answer is capped at `limit` (IM4), so ask for all three.
+    const page = await service.listMedia({ ...listInput, limit: 3 });
 
     expect(page.items.map((item) => [item.kind, item.media_url])).toEqual([
       ['reel', 'https://cdn.example.com/reel.jpg'],
@@ -451,6 +468,369 @@ describe('InstagramMediaService pickers', () => {
       const error = await captureError(() => service.listMedia(listInput));
 
       expect(error).toMatchObject({ statusCode: 503, reason: 'instagram_not_configured' });
+    });
+  });
+});
+
+describe('InstagramMediaService post picker — partners, filters, carousel picture (feat-instagram-collabs-and-media)', () => {
+  let findAccountReadAccess: ReturnType<typeof vi.fn>;
+  let service: InstagramMediaService;
+
+  beforeEach(async () => {
+    await metaGraphCircuit.reset();
+    findAccountReadAccess = vi.fn().mockResolvedValue(accountAccess());
+    service = new InstagramMediaService(
+      { upsertForAccount: vi.fn() } as unknown as InstagramMediaRepository,
+      { findAccountReadAccess } as unknown as InstagramAccountService,
+      { markConnectionBroken: vi.fn(async () => true) },
+      createIdleInstagramMediaUsagePort(),
+    );
+  });
+
+  afterEach(() => {
+    expect(nock.pendingMocks()).toEqual([]);
+    nock.cleanAll();
+  });
+
+  function graph(): nock.Scope {
+    return nock(META_GRAPH_BASE_URL).matchHeader('authorization', `Bearer ${ACCOUNT_TOKEN}`);
+  }
+
+  const input = {
+    scope,
+    channelAccountPublicId: CHANNEL_ACCOUNT_PUBLIC_ID,
+    limit: 3,
+    after: undefined,
+    kind: undefined,
+    mediaType: undefined,
+    requestId: 'request-collabs',
+  };
+
+  function post(id: string, productType: string, mediaType = 'IMAGE') {
+    return {
+      id,
+      media_type: mediaType,
+      media_product_type: productType,
+      timestamp: '2026-12-01T10:00:00+0000',
+    };
+  }
+
+  it('asks for no collaborators without pages_read_engagement and answers [] (IM1, K4)', async () => {
+    graph()
+      .get(MEDIA_PATH)
+      .query((query) => typeof query.fields === 'string' && !query.fields.includes('collaborators'))
+      .reply(200, { data: [post('18030000000000011', 'FEED')] });
+
+    const page = await service.listMedia(input);
+
+    expect(page.items[0]?.collaborators).toEqual([]);
+  });
+
+  it('reads the partners through the expansion when the permission is held, lowering the status (IM1, C-D19)', async () => {
+    findAccountReadAccess.mockResolvedValue(accountAccess({ isCollaboratorsAccessGranted: true }));
+    graph()
+      .get(MEDIA_PATH)
+      .query(
+        (query) =>
+          typeof query.fields === 'string' &&
+          query.fields.includes('collaborators{id,username,invite_status}'),
+      )
+      .reply(200, {
+        data: [
+          {
+            ...post('18030000000000012', 'FEED'),
+            collaborators: {
+              data: [
+                { id: '17841400000000001', username: 'studio.partner', invite_status: 'Accepted' },
+                { id: '17841400000000002', username: 'maker.friend', invite_status: 'Pending' },
+                { id: '17841400000000003', username: 'odd.one', invite_status: 'Declined' },
+              ],
+            },
+          },
+        ],
+      });
+
+    const page = await service.listMedia(input);
+
+    expect(page.items[0]?.collaborators).toEqual([
+      {
+        instagram_user_id: '17841400000000001',
+        username: 'studio.partner',
+        invite_status: 'accepted',
+      },
+      {
+        instagram_user_id: '17841400000000002',
+        username: 'maker.friend',
+        invite_status: 'pending',
+      },
+    ]);
+  });
+
+  it('a refused expansion reads the page again without it, then one fail-open read per feed or reel post (IM2, K3)', async () => {
+    findAccountReadAccess.mockResolvedValue(accountAccess({ isCollaboratorsAccessGranted: true }));
+    graph()
+      .get(MEDIA_PATH)
+      .query((query) => typeof query.fields === 'string' && query.fields.includes('collaborators'))
+      .reply(400, graphError(10));
+    graph()
+      .get(MEDIA_PATH)
+      .query((query) => typeof query.fields === 'string' && !query.fields.includes('collaborators'))
+      .reply(200, {
+        data: [
+          post('18030000000000021', 'FEED'),
+          post('18030000000000022', 'REELS', 'VIDEO'),
+          post('18030000000000023', 'AD'),
+        ],
+      });
+    graph()
+      .get(`/${META_GRAPH_VERSION}/18030000000000021/collaborators`)
+      .query(true)
+      .reply(200, {
+        data: [{ id: '17841400000000001', username: 'studio.partner', invite_status: 'Accepted' }],
+      });
+    graph()
+      .get(`/${META_GRAPH_VERSION}/18030000000000022/collaborators`)
+      .query(true)
+      .reply(400, graphError(100, 2108006));
+
+    const page = await service.listMedia(input);
+
+    expect(page.items.map((item) => item.collaborators)).toEqual([
+      [
+        {
+          instagram_user_id: '17841400000000001',
+          username: 'studio.partner',
+          invite_status: 'accepted',
+        },
+      ],
+      [],
+      [],
+    ]);
+  });
+
+  /** Counts the requests no interceptor matched — a fallback read the test says must not happen. */
+  function countUnmatchedRequests(): { readonly count: () => number; readonly stop: () => void } {
+    let unmatchedCount = 0;
+    const onNoMatch = () => {
+      unmatchedCount += 1;
+    };
+    nock.emitter.on('no match', onNoMatch);
+    return {
+      count: () => unmatchedCount,
+      stop: () => nock.emitter.removeListener('no match', onNoMatch),
+    };
+  }
+
+  it('the fallback reads at most 25 posts of a 50-post page; the rest answer [] (IM2, C-D20)', async () => {
+    findAccountReadAccess.mockResolvedValue(accountAccess({ isCollaboratorsAccessGranted: true }));
+    const postIds = Array.from({ length: 30 }, (_, index) => String(18030000000001000 + index));
+    graph()
+      .get(MEDIA_PATH)
+      .query((query) => typeof query.fields === 'string' && query.fields.includes('collaborators'))
+      .reply(400, graphError(10));
+    graph()
+      .get(MEDIA_PATH)
+      .query((query) => typeof query.fields === 'string' && !query.fields.includes('collaborators'))
+      .reply(200, { data: postIds.map((postId) => post(postId, 'FEED')) });
+    graph()
+      .get(/\/1803000000000\d+\/collaborators/)
+      .query(true)
+      .times(25)
+      .reply(200, {
+        data: [{ id: '17841400000000001', username: 'studio.partner', invite_status: 'Accepted' }],
+      });
+    const unmatched = countUnmatchedRequests();
+
+    const page = await service.listMedia({ ...input, limit: 50 });
+    unmatched.stop();
+
+    expect(unmatched.count()).toBe(0);
+    expect(page.items).toHaveLength(30);
+    expect(page.items.filter((item) => item.collaborators.length === 1)).toHaveLength(25);
+    expect(page.items.slice(25).every((item) => item.collaborators.length === 0)).toBe(true);
+  });
+
+  it('stops the fallback after its first failed read: the remaining posts answer [] with no call (IM2, K3)', async () => {
+    findAccountReadAccess.mockResolvedValue(accountAccess({ isCollaboratorsAccessGranted: true }));
+    graph()
+      .get(MEDIA_PATH)
+      .query((query) => typeof query.fields === 'string' && query.fields.includes('collaborators'))
+      .reply(400, graphError(10));
+    graph()
+      .get(MEDIA_PATH)
+      .query((query) => typeof query.fields === 'string' && !query.fields.includes('collaborators'))
+      .reply(200, {
+        data: [
+          post('18030000000000051', 'FEED'),
+          post('18030000000000052', 'FEED'),
+          post('18030000000000053', 'REELS', 'VIDEO'),
+        ],
+      });
+    graph()
+      .get(`/${META_GRAPH_VERSION}/18030000000000051/collaborators`)
+      .query(true)
+      .reply(500, graphError(2));
+    const unmatched = countUnmatchedRequests();
+
+    const page = await service.listMedia(input);
+    unmatched.stop();
+
+    expect(unmatched.count()).toBe(0);
+    expect(page.items.map((item) => item.collaborators)).toEqual([[], [], []]);
+  });
+
+  it('without a filter makes exactly one Meta call, even on a short page (IM4)', async () => {
+    graph()
+      .get(MEDIA_PATH)
+      .query((query) => query.limit === '3')
+      .reply(200, {
+        data: [post('18030000000000031', 'FEED')],
+        paging: { cursors: { after: 'CURSOR_A' }, next: 'https://graph.facebook.com/next' },
+      });
+
+    const page = await service.listMedia(input);
+
+    expect(page.items).toHaveLength(1);
+    expect(page.nextCursor).toBe('CURSOR_A');
+  });
+
+  it('a filter keeps the matches of up to 3 Meta pages, asking each next page only for the missing count (IM4)', async () => {
+    const next = 'https://graph.facebook.com/next';
+    graph()
+      .get(MEDIA_PATH)
+      .query((query) => query.limit === '3' && query.after === undefined)
+      .reply(200, {
+        data: [
+          post('18030000000000041', 'REELS', 'VIDEO'),
+          post('18030000000000042', 'FEED'),
+          post('18030000000000043', 'FEED'),
+        ],
+        paging: { cursors: { after: 'CURSOR_B' }, next },
+      });
+    graph()
+      .get(MEDIA_PATH)
+      .query((query) => query.limit === '2' && query.after === 'CURSOR_B')
+      .reply(200, {
+        data: [post('18030000000000044', 'FEED'), post('18030000000000045', 'FEED')],
+        paging: { cursors: { after: 'CURSOR_C' }, next },
+      });
+    graph()
+      .get(MEDIA_PATH)
+      .query((query) => query.limit === '2' && query.after === 'CURSOR_C')
+      .reply(200, {
+        data: [post('18030000000000046', 'REELS', 'VIDEO'), post('18030000000000047', 'FEED')],
+        paging: { cursors: { after: 'CURSOR_D' }, next },
+      });
+
+    const page = await service.listMedia({ ...input, kind: 'reel' });
+
+    // 3 Meta pages read, 2 reels found: a short page that still has more.
+    expect(page.items.map((item) => item.instagram_media_id)).toEqual([
+      '18030000000000041',
+      '18030000000000046',
+    ]);
+    expect(page.nextCursor).toBe('CURSOR_D');
+  });
+
+  it('stops filling once the page is full, and combines kind and media_type (IM4)', async () => {
+    graph()
+      .get(MEDIA_PATH)
+      .query((query) => query.limit === '3')
+      .reply(200, {
+        data: [
+          post('18030000000000051', 'FEED', 'CAROUSEL_ALBUM'),
+          post('18030000000000052', 'FEED', 'IMAGE'),
+          post('18030000000000053', 'FEED', 'CAROUSEL_ALBUM'),
+        ],
+        paging: { cursors: { after: 'CURSOR_E' }, next: 'https://graph.facebook.com/next' },
+      });
+    graph()
+      .get(MEDIA_PATH)
+      .query((query) => query.limit === '1' && query.after === 'CURSOR_E')
+      .reply(200, { data: [post('18030000000000054', 'FEED', 'CAROUSEL_ALBUM')] });
+
+    const page = await service.listMedia({ ...input, kind: 'post', mediaType: 'carousel_album' });
+
+    expect(page.items.map((item) => item.instagram_media_id)).toEqual([
+      '18030000000000051',
+      '18030000000000053',
+      '18030000000000054',
+    ]);
+    expect(page.nextCursor).toBeNull();
+  });
+
+  it("a carousel without a thumbnail shows its first child's picture (IM5)", async () => {
+    graph()
+      .get(MEDIA_PATH)
+      .query(
+        (query) =>
+          typeof query.fields === 'string' &&
+          query.fields.includes('children{id,media_type,media_url,thumbnail_url}'),
+      )
+      .reply(200, {
+        data: [
+          {
+            ...post('18030000000000061', 'FEED', 'CAROUSEL_ALBUM'),
+            children: {
+              data: [
+                {
+                  id: '18030000000000062',
+                  media_type: 'VIDEO',
+                  media_url: 'https://cdn.example.com/child.mp4',
+                  thumbnail_url: 'https://cdn.example.com/child-cover.jpg',
+                },
+              ],
+            },
+          },
+        ],
+      });
+
+    const page = await service.listMedia(input);
+
+    expect(page.items[0]).toMatchObject({
+      thumbnail_url: 'https://cdn.example.com/child-cover.jpg',
+      media_url: 'https://cdn.example.com/child-cover.jpg',
+      children: [
+        expect.objectContaining({ thumbnail_url: 'https://cdn.example.com/child-cover.jpg' }),
+      ],
+    });
+  });
+
+  it('lists the collab posts other creators own as not automatable (IM6)', async () => {
+    graph()
+      .get(COLLABORATIVE_MEDIA_PATH)
+      .query((query) => query.limit === '3')
+      .reply(200, {
+        data: [
+          {
+            id: '18030000000000071',
+            username: 'studio.partner',
+            media_type: 'VIDEO',
+            media_product_type: 'REELS',
+            timestamp: '2026-12-02T10:00:00+0000',
+          },
+        ],
+      });
+
+    const page = await service.listCollaborativeMedia(input);
+
+    expect(page.items).toEqual([
+      expect.objectContaining({
+        instagram_media_id: '18030000000000071',
+        owner_username: 'studio.partner',
+        kind: 'reel',
+        is_automatable: false,
+        not_automatable_reason: 'not_owner',
+      }),
+    ]);
+  });
+
+  it('the collab list answers the pickers’ errors — a refused token is a reconnect (IM6)', async () => {
+    graph().get(COLLABORATIVE_MEDIA_PATH).query(true).reply(400, graphError(190));
+
+    await expect(service.listCollaborativeMedia(input)).rejects.toMatchObject({
+      statusCode: 404,
+      reason: 'instagram_reconnect_required',
     });
   });
 });

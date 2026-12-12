@@ -47,6 +47,7 @@
   "GET /api/v1/app/social/instagram/accounts/:channel_account_id/insights/media/:instagram_media_id": "team",
   "GET /api/v1/app/social/instagram/accounts/:channel_account_id/insights/stories": "team",
   "GET /api/v1/app/social/instagram/accounts/:channel_account_id/stories": "team",
+  "GET /api/v1/app/social/instagram/accounts/:channel_account_id/collaborative-media": "team",
   "GET /api/v1/app/social/instagram/accounts/:channel_account_id/tagged-media": "team",
   "GET /api/v1/app/social/instagram/webhook-events": "team",
   "GET /api/v1/audit/logs": "both",

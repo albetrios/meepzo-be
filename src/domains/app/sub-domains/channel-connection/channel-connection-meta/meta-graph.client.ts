@@ -4,6 +4,7 @@ import {
   MetaGraphApiError,
   buildMetaGraphMalformedAnswerError,
   describeMetaGraphError,
+  isMetaCollaboratorsExpansionRefused,
   readMetaGraphErrorResponse,
   toMetaGraphApiError,
 } from '@/domains/app/sub-domains/channel-connection/channel-connection-meta/meta-graph-error.util.js';
@@ -99,9 +100,29 @@ export function instagramWebhookFieldsFor(grantedScopes: readonly string[]): rea
 /** An Instagram professional account's profile fields (the pick's read, the profile refresh). */
 const INSTAGRAM_ACCOUNT_PROFILE_FIELDS =
   'id,username,name,profile_picture_url,followers_count,follows_count,media_count,biography,website';
-/** Post and reel fields (schema-routes §6.2, IA16). */
+/**
+ * Post and reel fields (schema-routes §6.2, IA16) — a carousel child's `thumbnail_url` too
+ * (feat-instagram-collabs-and-media IM5: a video child's cover is the carousel's picture).
+ */
 const INSTAGRAM_MEDIA_FIELDS =
-  'id,caption,media_type,media_product_type,media_url,thumbnail_url,permalink,timestamp,comments_count,like_count,children{id,media_type,media_url}';
+  'id,caption,media_type,media_product_type,media_url,thumbnail_url,permalink,timestamp,comments_count,like_count,children{id,media_type,media_url,thumbnail_url}';
+/**
+ * A post's collaborators as an expansion of the media read (IM1) — asked only when the connection
+ * holds `pages_read_engagement` (IM3), since Meta reads them only with it.
+ */
+const INSTAGRAM_MEDIA_COLLABORATORS_FIELD = 'collaborators{id,username,invite_status}';
+/** One collaborator's fields (`GET /{ig-media-id}/collaborators`, IM2's fallback). */
+const INSTAGRAM_COLLABORATOR_FIELDS = 'id,username,invite_status';
+/**
+ * The fields of a collaborative post another creator owns (`/{ig-user-id}/collaborative_media`,
+ * IM6) — `username` is the owner's. ⚠️ Unverified against Meta beyond its docs (read 2026-12-11):
+ * the owner's real Meta test (A-9) confirms them.
+ */
+const INSTAGRAM_COLLABORATIVE_MEDIA_FIELDS =
+  'id,username,caption,media_type,media_product_type,media_url,thumbnail_url,permalink,timestamp,comments_count,like_count';
+
+/** The post fields of a media read with the collaborators' expansion, when it is allowed (IM1). */
+const INSTAGRAM_MEDIA_FIELDS_WITH_COLLABORATORS = `${INSTAGRAM_MEDIA_FIELDS},${INSTAGRAM_MEDIA_COLLABORATORS_FIELD}`;
 /** Story fields (schema-routes §6.3, IA16). */
 const INSTAGRAM_STORY_FIELDS = 'id,media_type,media_url,thumbnail_url,permalink,timestamp';
 /** A person's profile and follow status in one read (contacts CQ3, the follow check). */
@@ -512,6 +533,18 @@ export interface InstagramMediaChildGraphItem {
   id: string;
   media_type?: string;
   media_url?: string;
+  /** A video child's cover picture (IM5). */
+  thumbnail_url?: string;
+}
+
+/**
+ * One collaborator of a post as Meta sends it (`collaborators{id,username,invite_status}`, IM1) —
+ * `invite_status` is `Accepted` or `Pending`.
+ */
+export interface InstagramMediaCollaboratorGraphItem {
+  id: string;
+  username?: string;
+  invite_status?: string;
 }
 
 /**
@@ -530,6 +563,26 @@ export interface InstagramMediaGraphItem {
   comments_count?: number;
   like_count?: number;
   children?: { data?: InstagramMediaChildGraphItem[] };
+  /** Only when the read asked for the expansion (IM1); absent otherwise. */
+  collaborators?: { data?: InstagramMediaCollaboratorGraphItem[] };
+}
+
+/**
+ * A collaborative post another creator owns, as Meta lists it (`/{ig-user-id}/collaborative_media`,
+ * IM6) — `username` is its owner's.
+ */
+export interface InstagramCollaborativeMediaGraphItem {
+  id: string;
+  username?: string;
+  caption?: string;
+  media_type?: string;
+  media_product_type?: string;
+  media_url?: string;
+  thumbnail_url?: string;
+  permalink?: string;
+  timestamp?: string;
+  comments_count?: number;
+  like_count?: number;
 }
 
 /** A live story as Instagram sends it (schema-routes §6.3). */
@@ -575,7 +628,7 @@ async function listInstagramEdge<TItem extends { id: string }>({
   fields,
 }: {
   options: ListInstagramItemsOptions;
-  edge: 'media' | 'stories' | 'live_media' | 'tags';
+  edge: 'media' | 'stories' | 'live_media' | 'tags' | 'collaborative_media';
   fields: string;
 }): Promise<InstagramGraphPage<TItem>> {
   const answer = await callMetaGraphWithToken<InstagramGraphListAnswer>({
@@ -597,24 +650,140 @@ async function listInstagramEdge<TItem extends { id: string }>({
   return { items, nextCursor: hasNextPage ? afterCursor : null };
 }
 
+/** Options of {@link listInstagramMedia}: a page, and whether to ask for the collaborators (IM1). */
+export interface ListInstagramMediaOptions extends ListInstagramItemsOptions {
+  /** Ask for `collaborators{…}` — only when the connection holds `pages_read_engagement` (IM3). */
+  isCollaboratorsIncluded?: boolean | undefined;
+}
+
 /**
- * Lists one page of the account's posts and reels, live (`/{instagram_user_id}/media`, IA16).
+ * One page of posts and reels, and whether Meta refused the collaborators' expansion on it (IM2) —
+ * the page was then read again without it, so its items carry no `collaborators`.
+ */
+export interface InstagramMediaGraphPage extends InstagramGraphPage<InstagramMediaGraphItem> {
+  isCollaboratorsExpansionRefused: boolean;
+}
+
+/**
+ * Lists one page of the account's posts and reels, live (`/{instagram_user_id}/media`, IA16) —
+ * with each post's collaborators when asked (feat-instagram-collabs-and-media IM1, IM2).
  *
  * @remarks
  * - **Algorithm:** `GET /v27.0/{id}/media?fields=…&limit=…&after=…` with the token in the
- *   `Authorization` header; items without an id are dropped.
+ *   `Authorization` header; items without an id are dropped. With `isCollaboratorsIncluded`, the
+ *   fields add `collaborators{id,username,invite_status}`; when Meta refuses that read
+ *   ({@link isMetaCollaboratorsExpansionRefused}), the page is read once more without it and
+ *   answered with `isCollaboratorsExpansionRefused` — the caller's fallback reads each post's
+ *   collaborators on its own (IM2).
  * - **Failure modes:** `MetaGraphApiError` — `auth` (the route's 404 `instagram_reconnect_required`),
- *   `throttled` / `outage` (503 with `Retry-After`); no `data` list → `outage`.
- * - **Side effects:** one Instagram call; nothing is stored.
- * - **Notes:** `nextCursor` is `paging.cursors.after`, only when Instagram has `paging.next`.
+ *   `throttled` / `outage` (503 with `Retry-After`); no `data` list → `outage`. A refusal of the
+ *   read without the expansion surfaces as before.
+ * - **Side effects:** one Instagram call — two when the expansion was refused; nothing is stored.
+ * - **Notes:** `nextCursor` is `paging.cursors.after`, only when Instagram has `paging.next`. The
+ *   refusal is logged once per page (`meta_graph.collaborators_expansion_refused`).
  */
 export async function listInstagramMedia(
+  options: ListInstagramMediaOptions,
+): Promise<InstagramMediaGraphPage> {
+  const isCollaboratorsIncluded = options.isCollaboratorsIncluded === true;
+  try {
+    const page = await listInstagramEdge<InstagramMediaGraphItem>({
+      options,
+      edge: 'media',
+      fields: isCollaboratorsIncluded
+        ? INSTAGRAM_MEDIA_FIELDS_WITH_COLLABORATORS
+        : INSTAGRAM_MEDIA_FIELDS,
+    });
+    return { ...page, isCollaboratorsExpansionRefused: false };
+  } catch (error) {
+    if (!(isCollaboratorsIncluded && isMetaCollaboratorsExpansionRefused(error))) throw error;
+    logCollaboratorsExpansionRefused({ operation: 'the media list', error });
+    const page = await listInstagramEdge<InstagramMediaGraphItem>({
+      options,
+      edge: 'media',
+      fields: INSTAGRAM_MEDIA_FIELDS,
+    });
+    return { ...page, isCollaboratorsExpansionRefused: true };
+  }
+}
+
+/** Logs Meta's refusal of the collaborators' expansion — its class and codes, never its text (IM2). */
+function logCollaboratorsExpansionRefused({
+  operation,
+  error,
+}: {
+  operation: string;
+  error: unknown;
+}): void {
+  logger.warn(
+    {
+      event: 'meta_graph.collaborators_expansion_refused',
+      operation,
+      meta_error: describeMetaGraphError(error),
+    },
+    'Meta refused the collaborators expansion; read again without it',
+  );
+}
+
+/**
+ * Lists one post's collaborators (`GET /{ig_media_id}/collaborators`, feat-instagram-collabs-and-media
+ * IM2) — the picker's fallback when Meta refused the expansion on its page.
+ *
+ * @remarks
+ * - **Algorithm:** `GET /v27.0/{media_id}/collaborators?fields=id,username,invite_status` with the
+ *   token in the `Authorization` header; items without an id are dropped. Meta answers at most 5.
+ * - **Failure modes:** `MetaGraphApiError` (the caller fails open to `[]`, K3); no `data` list →
+ *   `outage`.
+ * - **Side effects:** one Instagram call; nothing is stored.
+ * - **Notes:** Meta reads collaborators with Facebook Login only, needing `instagram_basic` and
+ *   `pages_read_engagement`, for feed images, reels and carousels the account created — never a
+ *   story (docs read 2026-12-11).
+ */
+export async function listInstagramMediaCollaborators({
+  encryptedAccessToken,
+  instagramMediaId,
+  requestId,
+  recordUsage,
+}: {
+  encryptedAccessToken: string;
+  instagramMediaId: string;
+} & MetaGraphCallTracing): Promise<InstagramMediaCollaboratorGraphItem[]> {
+  const answer = await callMetaGraphWithToken<InstagramGraphListAnswer>({
+    encryptedAccessToken,
+    path: `${encodeURIComponent(instagramMediaId)}/collaborators`,
+    query: { fields: INSTAGRAM_COLLABORATOR_FIELDS },
+    requestId,
+    recordUsage,
+  });
+  if (!Array.isArray(answer.data)) {
+    throw buildMetaGraphMalformedAnswerError({ operation: '/collaborators', missing: 'data' });
+  }
+  return answer.data.filter(
+    (item): item is InstagramMediaCollaboratorGraphItem =>
+      isAnswerObject(item) && readAnswerId(item.id) !== null,
+  );
+}
+
+/**
+ * Lists one page of the collaborative posts other creators own that the account was invited to
+ * (`/{instagram_user_id}/collaborative_media`, feat-instagram-collabs-and-media IM6), live.
+ *
+ * @remarks
+ * - **Algorithm:** `GET /v27.0/{id}/collaborative_media?fields=…&limit=…&after=…` with the token in
+ *   the `Authorization` header; items without an id are dropped.
+ * - **Failure modes:** as {@link listInstagramMedia} (without the expansion).
+ * - **Side effects:** one Instagram call; nothing is stored.
+ * - **Notes:** needs `instagram_basic` only; the fields are unverified beyond Meta's docs (owner
+ *   test A-9). The account cannot reply to, hide or delete these posts' comments — the route marks
+ *   each item not automatable.
+ */
+export async function listInstagramCollaborativeMedia(
   options: ListInstagramItemsOptions,
-): Promise<InstagramGraphPage<InstagramMediaGraphItem>> {
-  return listInstagramEdge<InstagramMediaGraphItem>({
+): Promise<InstagramGraphPage<InstagramCollaborativeMediaGraphItem>> {
+  return listInstagramEdge<InstagramCollaborativeMediaGraphItem>({
     options,
-    edge: 'media',
-    fields: INSTAGRAM_MEDIA_FIELDS,
+    edge: 'collaborative_media',
+    fields: INSTAGRAM_COLLABORATIVE_MEDIA_FIELDS,
   });
 }
 
@@ -1010,31 +1179,49 @@ export async function readInstagramMediaInsights({
 
 /**
  * Reads one post by its Instagram media id — the post a comment arrived on, stored the first time
- * (WH13, IA17).
+ * (WH13, IA17) — with its collaborators when asked (feat-instagram-collabs-and-media WK3).
  *
  * @remarks
  * - **Algorithm:** `GET /v27.0/{media_id}?fields=<the media fields>` with the token in the
- *   `Authorization` header.
- * - **Failure modes:** `MetaGraphApiError`; an answer without `id` → `outage`.
- * - **Side effects:** one Instagram call.
+ *   `Authorization` header; with `isCollaboratorsIncluded` the fields add
+ *   `collaborators{id,username,invite_status}`. When Meta refuses that read
+ *   ({@link isMetaCollaboratorsExpansionRefused}), the post is read once more without it and
+ *   answered without `collaborators` — the caller stores `[]` (WK3, fail-open).
+ * - **Failure modes:** `MetaGraphApiError`; an answer without `id` → `outage`. Meta's "does not
+ *   exist" (`isMetaMediaNotFound`) is never retried — it surfaces to the caller.
+ * - **Side effects:** one Instagram call — two when the expansion was refused.
  * - **Notes:** the same fields as {@link listInstagramMedia}.
  */
 export async function readInstagramMediaItem({
   encryptedAccessToken,
   instagramMediaId,
+  isCollaboratorsIncluded = false,
   requestId,
   recordUsage,
 }: {
   encryptedAccessToken: string;
   instagramMediaId: string;
+  /** Ask for `collaborators{…}` — only when the connection holds `pages_read_engagement` (WK4). */
+  isCollaboratorsIncluded?: boolean | undefined;
 } & MetaGraphCallTracing): Promise<InstagramMediaGraphItem> {
-  const answer = await callMetaGraphWithToken<InstagramMediaGraphItem>({
-    encryptedAccessToken,
-    path: encodeURIComponent(instagramMediaId),
-    query: { fields: INSTAGRAM_MEDIA_FIELDS },
-    requestId,
-    recordUsage,
-  });
+  const read = (fields: string): Promise<InstagramMediaGraphItem> =>
+    callMetaGraphWithToken<InstagramMediaGraphItem>({
+      encryptedAccessToken,
+      path: encodeURIComponent(instagramMediaId),
+      query: { fields },
+      requestId,
+      recordUsage,
+    });
+  let answer: InstagramMediaGraphItem;
+  try {
+    answer = await read(
+      isCollaboratorsIncluded ? INSTAGRAM_MEDIA_FIELDS_WITH_COLLABORATORS : INSTAGRAM_MEDIA_FIELDS,
+    );
+  } catch (error) {
+    if (!(isCollaboratorsIncluded && isMetaCollaboratorsExpansionRefused(error))) throw error;
+    logCollaboratorsExpansionRefused({ operation: 'the media read', error });
+    answer = await read(INSTAGRAM_MEDIA_FIELDS);
+  }
   if (readAnswerId(answer.id) === null) {
     throw buildMetaGraphMalformedAnswerError({ operation: 'the media read', missing: 'id' });
   }

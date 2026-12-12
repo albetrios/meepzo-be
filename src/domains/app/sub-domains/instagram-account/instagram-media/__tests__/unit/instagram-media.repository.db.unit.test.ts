@@ -94,6 +94,7 @@ function mediaValues(
     likeCount: 340,
     isCommentEnabled: undefined,
     graphData: { id: '18030000000000001', media_type: 'IMAGE' },
+    collaborators: [],
     ...overrides,
   };
 }

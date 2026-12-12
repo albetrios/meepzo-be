@@ -17,7 +17,8 @@ export type HealthProblemSubject = (typeof HEALTH_PROBLEM_SUBJECTS)[number];
 /**
  * Every kind with its one subject (HP2): a connection's token about to end or ended and its missing
  * permission; an account's refused insights, silent webhooks, broken connection and conversations
- * owned by another app (feat-never-silent RG4); an automation's failing or stopped delivery. Mirrors `chk_health_problems_kind_subject`.
+ * owned by another app (feat-never-silent RG4); an automation's failing or stopped delivery and its
+ * targeted post gone (feat-instagram-collabs-and-media HL1). Mirrors `chk_health_problems_kind_subject`.
  */
 export const HEALTH_PROBLEM_KIND_SUBJECTS = {
   token_expiring: 'channel_connection',
@@ -30,6 +31,8 @@ export const HEALTH_PROBLEM_KIND_SUBJECTS = {
   conversation_routing: 'instagram_account',
   delivery_failing: 'automation',
   delivery_stopped: 'automation',
+  // feat-instagram-collabs-and-media HL1: the post the automation answers is gone (Meta's "does not exist").
+  post_unavailable: 'automation',
 } as const satisfies Record<string, HealthProblemSubject>;
 
 /** One problem kind (HP2). */
@@ -74,9 +77,14 @@ export const AUTOMATION_STOPPING_KINDS = [
   'webhooks_silent',
 ] as const satisfies readonly HealthProblemKind[];
 
-/** The open problems that degrade an automation (HP4) — when nothing stops it. */
+/**
+ * The open problems that degrade an automation (HP4) — when nothing stops it; the first open one is
+ * the reason. `post_unavailable` never stops one (feat-instagram-collabs-and-media HL1): it may still
+ * match other comments, and the team decides.
+ */
 export const AUTOMATION_DEGRADING_KINDS = [
   'delivery_failing',
+  'post_unavailable',
 ] as const satisfies readonly HealthProblemKind[];
 
 /**

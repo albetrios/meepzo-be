@@ -6,6 +6,7 @@ import type { ChannelConnectionRow } from './channel-connection.repository.js';
 import {
   type ChannelConnectionStatus,
   META_ADS_PERMISSION,
+  META_PAGES_ENGAGEMENT_PERMISSION,
 } from './channel-connection.constants.js';
 import type { ChannelConnectionProvider } from './channel-connection-state.js';
 import type {
@@ -77,6 +78,7 @@ export function serializeChannelConnection({
     status_changed_at: connection.status_changed_at.toISOString(),
     scopes: [...connection.scopes],
     has_ads_access: connection.scopes.includes(META_ADS_PERMISSION),
+    has_collaborators_access: connection.scopes.includes(META_PAGES_ENGAGEMENT_PERMISSION),
     connected_by_user_id: connected_by_user_public_id,
     connected_at: connection.connected_at.toISOString(),
     last_checked_at: toIsoOrNull(connection.last_checked_at),

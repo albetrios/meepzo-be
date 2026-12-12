@@ -34,6 +34,7 @@ const COPY_KEYS_BY_TYPE: Readonly<Partial<Record<NotificationType, readonly stri
   ],
   'automation.delivery_failing': ['healthDeliveryFailing'],
   'automation.delivery_stopped': ['healthDeliveryStopped'],
+  'automation.post_unavailable': ['healthPostUnavailable'],
   'instagram.token_expiring': ['healthTokenExpiring'],
   'instagram.permission_missing': ['healthPermissionMissing'],
   'instagram.insights_refused': ['healthInsightsRefused'],

@@ -248,7 +248,7 @@ describe('Meta outbound contract (`meta-graph.client`)', () => {
   const APP_USER_ID = meSuccessFixture.id;
   const GRAPH_VERSION_PATH = `/${META_GRAPH_VERSION}`;
   const MEDIA_FIELDS =
-    'id,caption,media_type,media_product_type,media_url,thumbnail_url,permalink,timestamp,comments_count,like_count,children{id,media_type,media_url}';
+    'id,caption,media_type,media_product_type,media_url,thumbnail_url,permalink,timestamp,comments_count,like_count,children{id,media_type,media_url,thumbnail_url}';
   const STORY_FIELDS = 'id,media_type,media_url,thumbnail_url,permalink,timestamp';
   const ACCOUNT_PROFILE_FIELDS =
     'id,username,name,profile_picture_url,followers_count,follows_count,media_count,biography,website';
@@ -684,8 +684,16 @@ describe('Meta outbound contract (`meta-graph.client`)', () => {
       const firstPage = await listInstagramMedia(listOptions);
       const lastPage = await listInstagramMedia({ ...listOptions, after: nextCursor });
 
-      expect(firstPage).toEqual({ items: mediaFirstPageFixture.data, nextCursor });
-      expect(lastPage).toEqual({ items: mediaLastPageFixture.data, nextCursor: null });
+      expect(firstPage).toEqual({
+        items: mediaFirstPageFixture.data,
+        nextCursor,
+        isCollaboratorsExpansionRefused: false,
+      });
+      expect(lastPage).toEqual({
+        items: mediaLastPageFixture.data,
+        nextCursor: null,
+        isCollaboratorsExpansionRefused: false,
+      });
       // Meta's `paging.next` URL repeats the account's token; only the bare cursor leaves the client.
       expect(JSON.stringify([firstPage, lastPage])).not.toContain(ACCOUNT_ACCESS_TOKEN);
       for (const interceptedUrl of interceptedUrls) expectUrlWithoutToken(interceptedUrl);

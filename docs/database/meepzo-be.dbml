@@ -1045,6 +1045,7 @@ Note app.instagram_insight_snapshots_default {
 Table app.instagram_media {
   caption text
   channel_account_id bigint [not null]
+  collaborators jsonb [not null]
   comments_checked_at timestamptz
   comments_count int [not null]
   comments_next_check_at timestamptz
@@ -1065,6 +1066,7 @@ Table app.instagram_media {
   shortcode varchar(64)
   synced_at timestamptz [not null]
   thumbnail_url text
+  unavailable_at timestamptz
   updated_at timestamptz [not null]
 }
 

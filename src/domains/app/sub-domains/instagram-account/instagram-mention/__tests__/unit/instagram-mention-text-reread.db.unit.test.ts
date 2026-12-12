@@ -204,6 +204,7 @@ describe('the mention text repair (database)', () => {
                   instagramAccountPublicId: row.channelAccountPublicId,
                   connectionStatus,
                   isAutomationEnabled: true,
+                  isCollaboratorsAccessGranted: false,
                   encryptedAccessToken:
                     connectionStatus === 'connected' ? 'v1:fake-ciphertext' : null,
                   instagramUserId: '17841400000000001',

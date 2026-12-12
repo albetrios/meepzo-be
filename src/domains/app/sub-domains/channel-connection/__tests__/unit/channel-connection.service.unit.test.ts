@@ -52,6 +52,16 @@ vi.mock('@/infrastructure/database/contexts/database-context.js', async (importO
   };
 });
 
+// CC4: the unit lane has no Redis — the generation reads as absent (no cache) and each bump is recorded.
+const { listCacheGenerationBumps } = vi.hoisted(() => ({ listCacheGenerationBumps: vi.fn() }));
+vi.mock(
+  '@/domains/app/sub-domains/channel-connection/channel-connection-list-cache-generation.cache.js',
+  () => ({
+    readChannelConnectionListCacheGeneration: vi.fn(async () => null),
+    bumpChannelConnectionListCacheGenerationAfterCommit: listCacheGenerationBumps,
+  }),
+);
+
 vi.mock(
   '@/domains/app/sub-domains/channel-connection/channel-connection-meta/meta-graph.client.js',
   async (importOriginal) => {
@@ -208,6 +218,7 @@ beforeEach(() => {
   readMetaAppSettings.mockReset();
   readMetaAppSettings.mockReturnValue({ configId: 'config-at-start' });
   mintChannelConnectState.mockClear();
+  listCacheGenerationBumps.mockClear();
 });
 
 afterEach(() => {
@@ -394,6 +405,10 @@ describe('ChannelConnectionService.markConnectionBroken (MC11)', () => {
       channelConnectionId: 9,
       requestId: 'req_1',
     });
+    expect(listCacheGenerationBumps).toHaveBeenCalledWith({
+      organizationPublicId: scope.organizationPublicId,
+      channelConnectionPublicId: expect.any(String),
+    });
   });
 
   it('leaves the accounts to the winner when the connection was not connected any more', async () => {
@@ -409,6 +424,7 @@ describe('ChannelConnectionService.markConnectionBroken (MC11)', () => {
       }),
     ).resolves.toBe(false);
     expect(accountPort.markAccountsOfConnectionBroken).not.toHaveBeenCalled();
+    expect(listCacheGenerationBumps).not.toHaveBeenCalled();
   });
 });
 
@@ -446,6 +462,11 @@ describe('ChannelConnectionService.disconnectConnection (route 5)', () => {
     expect(result).toEqual({
       channelConnectionPublicId: 'chc_a1b2c3d4e5f6g7h8i9j0k',
       disconnectedAccountCount: 2,
+    });
+    // CC4: the gone connection's cached picker and ad pages go with it.
+    expect(listCacheGenerationBumps).toHaveBeenCalledWith({
+      organizationPublicId: scope.organizationPublicId,
+      channelConnectionPublicId: 'chc_a1b2c3d4e5f6g7h8i9j0k',
     });
   });
 

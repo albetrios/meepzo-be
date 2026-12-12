@@ -15,6 +15,7 @@ import { organizations } from '@/domains/tenancy/sub-domains/organization/organi
 import { instagram_accounts } from '@/domains/app/sub-domains/instagram-account/instagram-account.schema.js';
 import type { InstagramMediaProductType, InstagramMediaType } from './instagram-media.constants.js';
 import { instagram_media } from './instagram-media.schema.js';
+import type { InstagramMediaCollaborator } from './instagram-media.types.js';
 
 /** `updated_at` for every change of a stored post — never before the row's `created_at`. */
 const mediaUpdatedAtTimestamp = databaseUpdatedAtTimestamp(instagram_media.created_at);
@@ -46,6 +47,11 @@ export interface InstagramMediaValues extends ChannelAccountKey {
   isCommentEnabled: boolean | undefined;
   /** The Instagram object as read — a JSON object. */
   graphData: Record<string, unknown>;
+  /**
+   * The post's collaborators from the same read (feat-instagram-collabs-and-media IM9) — `[]`
+   * when the read had none or did not ask for them; at most 5.
+   */
+  collaborators: InstagramMediaCollaborator[];
 }
 
 /**
@@ -133,7 +139,8 @@ function storedMediaWhere({
 /**
  * Drizzle access to `app.instagram_media` (routes-final § 2.C.3, IAC10): the insert-or-refresh of a
  * stored post (IA17), the read of one stored post (event processing, WH13), the missed-comment watch
- * and a Live's end (D40), and the erase of an account's posts (IA20).
+ * and a Live's end (D40), the post's "gone" mark and its clear (feat-instagram-collabs-and-media
+ * IM8), and the erase of an account's posts (IA20).
  *
  * @remarks
  * - **Algorithm:** every statement names `organization_id`, so tenant isolation does not rest on
@@ -173,6 +180,9 @@ export class InstagramMediaRepository {
       comments_count: values.commentsCount,
       like_count: values.likeCount,
       graph_data: values.graphData,
+      collaborators: values.collaborators,
+      // IM8: a good read means the post exists — any "gone" mark is cleared.
+      unavailable_at: null,
       ...(values.isCommentEnabled === undefined
         ? {}
         : { is_comment_enabled: values.isCommentEnabled }),
@@ -581,6 +591,55 @@ export class InstagramMediaRepository {
         updated_at: mediaUpdatedAtTimestamp,
       })
       .where(storedMediaWhere({ organizationId, channelAccountId, instagramMediaId }))
+      .returning();
+    return rows[0] ?? null;
+  }
+
+  /**
+   * Marks the account's stored post as gone (feat-instagram-collabs-and-media IM8): sets
+   * `unavailable_at` only when it is not set yet, so the first "not found" time stays for the whole
+   * episode. Returns the row, or `null` when the post is not stored for this account.
+   */
+  async markUnavailable({
+    organizationId,
+    channelAccountId,
+    instagramMediaId,
+    now,
+  }: ChannelAccountKey & {
+    instagramMediaId: string;
+    /** When Meta answered that the post does not exist. */
+    now: Date;
+  }): Promise<InstagramMediaRow | null> {
+    const rows = await this.db()
+      .update(instagram_media)
+      .set({
+        unavailable_at: sql`COALESCE(${instagram_media.unavailable_at}, ${now.toISOString()}::timestamptz)`,
+        updated_at: mediaUpdatedAtTimestamp,
+      })
+      .where(storedMediaWhere({ organizationId, channelAccountId, instagramMediaId }))
+      .returning();
+    return rows[0] ?? null;
+  }
+
+  /**
+   * Clears the account's stored post's "gone" mark after a good read (IM8). Writes only a row that
+   * carries the mark, so a good read of a post that was never gone changes nothing. Returns the
+   * cleared row, or `null` when nothing was cleared.
+   */
+  async clearUnavailable({
+    organizationId,
+    channelAccountId,
+    instagramMediaId,
+  }: ChannelAccountKey & { instagramMediaId: string }): Promise<InstagramMediaRow | null> {
+    const rows = await this.db()
+      .update(instagram_media)
+      .set({ unavailable_at: null, updated_at: mediaUpdatedAtTimestamp })
+      .where(
+        and(
+          storedMediaWhere({ organizationId, channelAccountId, instagramMediaId }),
+          isNotNull(instagram_media.unavailable_at),
+        ),
+      )
       .returning();
     return rows[0] ?? null;
   }

@@ -648,7 +648,10 @@ async function failOnTokenRefusal({
 /**
  * A comment's post (D18, IA17): the stored row, else one fail-open Meta read of it (no lock held) —
  * its publish time for the `between` scope and "next post" linking, its row for the missed-comment
- * watch (P315).
+ * watch (P315). The read asks for the post's collab partners only when the account's connection holds
+ * `pages_read_engagement`; the client reads again without them when Meta refuses the expansion, so the
+ * comment is always matched (feat-instagram-collabs-and-media WK3). It reads only an unstored post, so
+ * it never marks a post gone — the missed-comment check does (WK1).
  */
 async function readCommentedPost({
   context,
@@ -672,6 +675,7 @@ async function readCommentedPost({
     const read = await context.instagramClient.readInstagramMediaItem({
       encryptedAccessToken: account.encryptedAccessToken,
       instagramMediaId,
+      isCollaboratorsIncluded: account.isCollaboratorsAccessGranted,
       requestId: context.requestId,
     });
     return { stored, read };

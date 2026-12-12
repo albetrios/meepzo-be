@@ -9,6 +9,7 @@ import {
 } from '@/domains/app/sub-domains/channel-connection/channel-connection-meta/meta-graph.client.js';
 import { MetaGraphApiError } from '@/domains/app/sub-domains/channel-connection/channel-connection-meta/meta-graph-error.util.js';
 import type { ChannelConnectionTokenService } from '@/domains/app/sub-domains/channel-connection/channel-connection-token.service.js';
+import { META_PAGES_ENGAGEMENT_PERMISSION } from '@/domains/app/sub-domains/channel-connection/channel-connection.constants.js';
 import type { OrganizationService } from '@/domains/tenancy/sub-domains/organization/organization.service.js';
 import { assertTeamOrganizationForRead } from '@/domains/tenancy/sub-domains/organization/organization-capability.js';
 import { MILLISECONDS_PER_SECOND } from '@/shared/constants/ttl.constants.js';
@@ -179,6 +180,8 @@ export class InstagramAccountService {
           channelConnectionPublicId: connection?.channelConnectionPublicId ?? null,
           clientBusinessId: connection?.clientBusinessId ?? null,
           encryptedAccessToken: connection?.encryptedAccessToken ?? null,
+          isCollaboratorsAccessGranted:
+            connection?.scopes.includes(META_PAGES_ENGAGEMENT_PERMISSION) ?? false,
         };
       },
     });
@@ -361,9 +364,16 @@ export class InstagramAccountService {
           organizationId: organization.id,
           instagramAccountId: account.id,
         };
-        const token =
+        // WK4: the token and the connection's scopes in one read, only for a `connected` account.
+        const connection =
           account.connection_status === 'connected'
-            ? await this.findAccountToken({ scope, account })
+            ? await this.connectionTokenService.findConnectionAccess({
+                scope,
+                channelConnection: {
+                  organizationId: account.organization_id,
+                  channelConnectionId: account.channel_connection_id,
+                },
+              })
             : null;
         return {
           instagramAccount,
@@ -371,9 +381,11 @@ export class InstagramAccountService {
           instagramAccountPublicId: account.public_id,
           connectionStatus: account.connection_status as InstagramAccountConnectionStatus,
           isAutomationEnabled: account.is_automation_enabled,
-          encryptedAccessToken: token?.encryptedAccessToken ?? null,
+          encryptedAccessToken: connection?.encryptedAccessToken ?? null,
           instagramUserId: account.instagram_user_id,
           username: account.username,
+          isCollaboratorsAccessGranted:
+            connection?.scopes.includes(META_PAGES_ENGAGEMENT_PERMISSION) ?? false,
         };
       },
     });

@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import {
   decideAutomationHealth,
   decidePresentHealthProblems,
+  isDeliveryKind,
   permissionsNeededBy,
 } from '@/domains/app/sub-domains/health-problem/health-problem-evaluation.util.js';
 import type { HealthAutomationFacts } from '@/domains/app/sub-domains/health-problem/health-problem.repository.js';
@@ -26,6 +27,8 @@ function automation(overrides: Partial<HealthAutomationFacts> = {}): HealthAutom
     runCount: 0,
     newestSentAt: null,
     newestFailedAt: null,
+    targetInstagramMediaId: null,
+    targetUnavailableAt: null,
     ...overrides,
   };
 }
@@ -247,5 +250,82 @@ describe('health evaluation rules', () => {
         openProblems: [missingComments],
       }),
     ).toEqual({ status: 'stopped', reason: 'permission_missing' });
+  });
+
+  // feat-instagram-collabs-and-media HL1–HL3: the automation's targeted post is gone.
+  describe('post_unavailable', () => {
+    const gone = automation({
+      targetInstagramMediaId: '17900000000000001',
+      targetUnavailableAt: new Date('2026-12-01T09:30:00.000Z'),
+    });
+
+    it('opens post_unavailable for a gone target, with its media id and since', () => {
+      const [problem] = decidePresentHealthProblems({ ...none, automations: [gone] });
+      expect(problem).toEqual({
+        key: {
+          kind: 'post_unavailable',
+          automationId: 1,
+          channelAccountId: 10,
+          channelConnectionId: null,
+        },
+        detail: {
+          instagram_media_id: '17900000000000001',
+          unavailable_since: '2026-12-01T09:30:00.000Z',
+        },
+        isCoveredByExistingNotice: false,
+      });
+    });
+
+    it('opens nothing once the post reads again (the fact cleared)', () => {
+      expect(kindsOf({ ...none, automations: [automation()] })).toEqual([]);
+    });
+
+    it('still opens it while Meta is down for every account, and keeps it open (HL3)', () => {
+      expect(kindsOf({ ...none, isMetaDown: true, automations: [gone] })).toEqual([
+        'post_unavailable',
+      ]);
+      expect(isDeliveryKind('post_unavailable')).toBe(false);
+      expect(isDeliveryKind('delivery_failing')).toBe(true);
+    });
+
+    it('degrades, never stops; a stopping kind still wins and delivery_failing comes first', () => {
+      const open = (kind: string, keys: { automationId?: number; channelAccountId: number }) => ({
+        key: {
+          kind: kind as never,
+          automationId: keys.automationId ?? null,
+          channelAccountId: keys.channelAccountId,
+          channelConnectionId: null,
+        },
+        detail: {},
+      });
+      const facts = automation();
+      expect(
+        decideAutomationHealth({
+          automation: facts,
+          channelConnectionId: 5,
+          openProblems: [open('post_unavailable', { automationId: 1, channelAccountId: 10 })],
+        }),
+      ).toEqual({ status: 'degraded', reason: 'post_unavailable' });
+      expect(
+        decideAutomationHealth({
+          automation: facts,
+          channelConnectionId: 5,
+          openProblems: [
+            open('post_unavailable', { automationId: 1, channelAccountId: 10 }),
+            open('delivery_failing', { automationId: 1, channelAccountId: 10 }),
+          ],
+        }),
+      ).toEqual({ status: 'degraded', reason: 'delivery_failing' });
+      expect(
+        decideAutomationHealth({
+          automation: facts,
+          channelConnectionId: 5,
+          openProblems: [
+            open('post_unavailable', { automationId: 1, channelAccountId: 10 }),
+            open('account_disconnected', { channelAccountId: 10 }),
+          ],
+        }),
+      ).toEqual({ status: 'stopped', reason: 'account_disconnected' });
+    });
   });
 });

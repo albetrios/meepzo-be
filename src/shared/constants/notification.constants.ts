@@ -58,6 +58,8 @@ export const NOTIFICATION_TYPES = [
   'instagram.webhooks_silent',
   // feat-never-silent RG4: another app or Meta's Business Agent owns the account's conversations.
   'instagram.conversation_routing',
+  // feat-instagram-collabs-and-media HL4: the post an automation answers is gone.
+  'automation.post_unavailable',
   // fix-broadcast-missing-automation B-08: a broadcast cancelled because an automation its
   // conditions name is gone (purged).
   'broadcast.stopped',
@@ -153,6 +155,8 @@ export const NOTIFICATION_KINDS = [
       'instagram.insights_refused',
       'instagram.webhooks_silent',
       'instagram.conversation_routing',
+      // The post an automation answers is gone (feat-instagram-collabs-and-media HL4).
+      'automation.post_unavailable',
       // A broadcast stopped because an automation in its conditions is gone (B-08).
       'broadcast.stopped',
     ],

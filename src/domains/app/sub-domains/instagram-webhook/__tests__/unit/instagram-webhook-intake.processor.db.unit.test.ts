@@ -112,6 +112,7 @@ describe('processInstagramWebhookIntakeJob (database, the real run engine)', () 
       connectionStatus: 'connected',
       isAutomationEnabled: true,
       encryptedAccessToken: 'v1:fake-ciphertext',
+      isCollaboratorsAccessGranted: false,
       instagramUserId: '17841400000000001',
       username: 'acme.shop',
     };
@@ -628,6 +629,7 @@ describe('processInstagramWebhookIntakeJob (database, the real run engine)', () 
           likeCount: 0,
           isCommentEnabled: undefined,
           graphData: { id: instagramMediaId },
+          collaborators: [],
         }),
     });
   }
@@ -665,6 +667,71 @@ describe('processInstagramWebhookIntakeJob (database, the real run engine)', () 
     await storeComment({ text: 'link again', postId: watchedPost });
     await runJob('comments');
     expect(await readWatch(watchedPost)).toEqual(watch);
+  });
+
+  // feat-instagram-collabs-and-media WK3: an unstored commented post is stored with its collab partners.
+  it('reads an unstored commented post with its partners when the connection may, and stores them', async () => {
+    processingAccount = { ...processingAccount, isCollaboratorsAccessGranted: true };
+    const postId = nextInstagramObjectId();
+    const readInstagramMediaItem = vi.fn(async () => ({
+      id: postId,
+      media_type: 'IMAGE',
+      media_product_type: 'FEED',
+      timestamp: new Date(Date.now() - 60 * 60_000).toISOString(),
+      collaborators: {
+        data: [{ id: '17841400000000777', username: 'maria.makes', invite_status: 'Accepted' }],
+      },
+    }));
+    await storeComment({ text: 'nice photo', postId });
+
+    await runJob('comments', {
+      readInstagramMediaItem,
+      readInstagramMentionedComment: vi.fn(),
+      readInstagramMentionedMedia: vi.fn(),
+    } as never);
+
+    expect(readInstagramMediaItem).toHaveBeenCalledWith(
+      expect.objectContaining({ instagramMediaId: postId, isCollaboratorsIncluded: true }),
+    );
+    const [stored] = await operatorQuery<
+      Array<{ collaborators: unknown; unavailable_at: Date | null }>
+    >`SELECT collaborators, unavailable_at FROM app.instagram_media
+      WHERE organization_id = ${organization.id} AND instagram_media_id = ${postId}`;
+    expect(stored).toEqual({
+      collaborators: [
+        {
+          instagram_user_id: '17841400000000777',
+          username: 'maria.makes',
+          invite_status: 'accepted',
+        },
+      ],
+      unavailable_at: null,
+    });
+  });
+
+  it('asks for no partners when the connection lacks pages_read_engagement', async () => {
+    const postId = nextInstagramObjectId();
+    const readInstagramMediaItem = vi.fn(async () => ({
+      id: postId,
+      media_type: 'IMAGE',
+      media_product_type: 'FEED',
+      timestamp: new Date(Date.now() - 60 * 60_000).toISOString(),
+    }));
+    await storeComment({ text: 'nice photo', postId });
+
+    await runJob('comments', {
+      readInstagramMediaItem,
+      readInstagramMentionedComment: vi.fn(),
+      readInstagramMentionedMedia: vi.fn(),
+    } as never);
+
+    expect(readInstagramMediaItem).toHaveBeenCalledWith(
+      expect.objectContaining({ isCollaboratorsIncluded: false }),
+    );
+    const [stored] = await operatorQuery<Array<{ collaborators: unknown }>>`
+      SELECT collaborators FROM app.instagram_media
+      WHERE organization_id = ${organization.id} AND instagram_media_id = ${postId}`;
+    expect(stored?.collaborators).toEqual([]);
   });
 
   it('the tap on that opening message continues the run, in the message group’s job', async () => {

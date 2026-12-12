@@ -19,7 +19,8 @@ import { cleanupDatabase } from '@/tests/helpers/test-database.js';
  * return opens a new one that alerts again; a problem an existing notice covers sends none; the
  * automation's health never bumps `updated_at`; Meta's outage opens no delivery problem; a
  * conversation owned by another app opens `conversation_routing` until a send gets through
- * (feat-never-silent RG4).
+ * (feat-never-silent RG4); a gone targeted post opens `post_unavailable`, degrading, for a `specific`
+ * or linked `next` target only (feat-instagram-collabs-and-media HL1–HL4).
  */
 describe('HealthProblemService.evaluateOrganization (database)', () => {
   let organization: { id: number; public_id: string };
@@ -207,5 +208,71 @@ describe('HealthProblemService.evaluateOrganization (database)', () => {
     await operatorQuery`DELETE FROM app.automation_runs WHERE organization_id = ${organization.id}`;
     await evaluate();
     expect((await problems()).map((row) => row.resolved_at)).toEqual([null]);
+  });
+
+  describe('post_unavailable (feat-instagram-collabs-and-media HL1–HL4)', () => {
+    const MEDIA_ID = '17900000000000042';
+
+    async function storePost(unavailableAt: Date | null) {
+      await operatorQuery`
+        INSERT INTO app.instagram_media
+          (organization_id, channel_account_id, instagram_media_id, media_product_type, published_at, unavailable_at)
+        VALUES (${organization.id}, ${channelAccountId}, ${MEDIA_ID}, 'feed', now() - interval '2 days', ${unavailableAt})`;
+    }
+
+    async function targetPost(scope: 'specific' | 'next' | 'from_post') {
+      await operatorQuery`UPDATE app.automations
+        SET target_scope = ${scope}, target_instagram_media_id = ${MEDIA_ID},
+            next_post_status = ${scope === 'next' ? 'linked' : null},
+            next_post_linked_at = ${scope === 'next' ? new Date() : null},
+            target_starts_at = ${scope === 'specific' ? null : new Date()}
+        WHERE id = ${automation.id}`;
+    }
+
+    it('opens it once for a specific target, alerts once, degrades the automation, and resolves when the post reads again', async () => {
+      await storePost(new Date(Date.now() - 10 * 60 * 1000));
+      await targetPost('specific');
+
+      await evaluate();
+      await evaluate();
+      expect((await problems()).map((row) => [row.kind, row.resolved_at === null])).toEqual([
+        ['post_unavailable', true],
+      ]);
+      expect(notices.map((notice) => notice.type)).toEqual(['automation.post_unavailable']);
+      expect(await automationRow()).toMatchObject({
+        health_status: 'degraded',
+        health_reason: 'post_unavailable',
+      });
+      const [detail] = await operatorQuery<{ detail: Record<string, unknown> }[]>`
+        SELECT detail FROM app.health_problems WHERE organization_id = ${organization.id}`;
+      expect(detail?.detail).toMatchObject({ instagram_media_id: MEDIA_ID });
+
+      await operatorQuery`UPDATE app.instagram_media SET unavailable_at = NULL
+        WHERE organization_id = ${organization.id}`;
+      await evaluate();
+      expect((await problems()).map((row) => row.resolved_at !== null)).toEqual([true]);
+      expect((await automationRow())?.health_status).toBe('healthy');
+    });
+
+    it('opens it for a linked next post, and keeps it open while Meta is down', async () => {
+      await storePost(new Date());
+      await targetPost('next');
+      allStopReason = 'instagram_down';
+      await evaluate();
+      expect((await problems()).map((row) => row.kind)).toEqual(['post_unavailable']);
+    });
+
+    it('opens nothing for a from_post start or a post that still reads', async () => {
+      await storePost(new Date());
+      await targetPost('from_post');
+      await evaluate();
+      expect(await problems()).toEqual([]);
+
+      await targetPost('specific');
+      await operatorQuery`UPDATE app.instagram_media SET unavailable_at = NULL
+        WHERE organization_id = ${organization.id}`;
+      await evaluate();
+      expect(await problems()).toEqual([]);
+    });
   });
 });

@@ -444,6 +444,7 @@ describe('app tables: updated_at when the row was created after this transaction
             likeCount: 1,
             isCommentEnabled: true,
             graphData: { id: '18030000000000001' },
+            collaborators: [],
           }),
       });
       expectNotBeforeCreation(row);

@@ -125,6 +125,8 @@ describe('message-media upload purpose', () => {
       ['audio/mp4', 'voice.m4a', MESSAGE_AUDIO_MAX_BYTES],
       ['audio/x-m4a', 'voice.m4a', MESSAGE_AUDIO_MAX_BYTES],
       ['audio/wav', 'voice.wav', MESSAGE_AUDIO_MAX_BYTES],
+      // feat-instagram-collabs-and-media UP1: an MP4 voice note, at the audio cap.
+      ['video/mp4', 'voice.mp4', MESSAGE_AUDIO_MAX_BYTES],
       ['application/pdf', 'menu.pdf', MESSAGE_FILE_MAX_BYTES],
     ])('accepts %s at its cap and refuses one byte over', (contentType, fileName, cap) => {
       const body = { content_type: contentType, file_name: fileName };
@@ -141,6 +143,8 @@ describe('message-media upload purpose', () => {
       ['image/webp', 'picture.webp'],
       ['image/svg+xml', 'picture.svg'],
       ['audio/ogg', 'voice.ogg'],
+      // feat-instagram-collabs-and-media UP2: MP3 stays refused (Meta's Send API does not list it).
+      ['audio/mpeg', 'voice.mp3'],
     ])('refuses %s', (contentType, fileName) => {
       environmentMock.UPLOAD_ALLOW_SVG = true;
       expect(

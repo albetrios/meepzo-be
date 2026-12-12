@@ -25,7 +25,7 @@ export const AES_GCM_ALGORITHM = 'aes-256-gcm';
 export const TURNSTILE_TEST_SECRET_PATTERN = /^[123]x0{31}AA$/;
 
 /** Cloudflare's always-pass Turnstile test secret — local CAPTCHA (`pnpm setup:local --with-captcha`). */
-export const TURNSTILE_ALWAYS_PASS_TEST_SECRET = '1x0000000000000000000000000000000AA';
+export const TURNSTILE_ALWAYS_PASS_TEST_SECRET = '1x0000000000000000000000000000000AA'; // nosemgrep: generic.secrets.security.detected-generic-secret.detected-generic-secret — Cloudflare's published always-pass test secret, not a credential; the production env refine refuses it
 
 /**
  * Maximum active (non-revoked) auth-method rows a single user may hold.
@@ -82,24 +82,6 @@ export const MAX_ACTIVE_SESSIONS_PER_USER = 30;
  * verification for {@link MFA_VERIFICATION_LOCKOUT_TTL_SECONDS} after the threshold.
  */
 export const MAX_MFA_VERIFICATION_ATTEMPTS = 10;
-
-/**
- * Failed password logins before the account is temporarily locked (PASSWORD-ROUTES-DISABLED: read
- * only by `POST /auth/login` and its lockout, registered when `PASSWORD_ROUTES_ENABLED` is true).
- */
-export const MAX_FAILED_LOGIN_ATTEMPTS = 10;
-
-/** Account lockout after {@link MAX_FAILED_LOGIN_ATTEMPTS} failed password logins, in minutes (PASSWORD-ROUTES-DISABLED). */
-export const ACCOUNT_LOCKOUT_MINUTES = 30;
-
-/**
- * Failed password logins from one IP after which every password login from it gets 429 for the
- * rest of the window (PASSWORD-ROUTES-DISABLED: `POST /auth/login` only).
- */
-export const IP_FAILED_LOGIN_THRESHOLD = 50;
-
-/** Window of the per-IP failed password-login counter (seconds), fixed from the IP's first failure (PASSWORD-ROUTES-DISABLED). */
-export const IP_FAILED_LOGIN_WINDOW_SECONDS = 15 * 60;
 
 /**
  * How many leading bits of an IPv6 address one rate-limit bucket covers: a /64, the smallest

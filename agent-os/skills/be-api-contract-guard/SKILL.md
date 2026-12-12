@@ -51,7 +51,7 @@ The policy is enforced centrally in `method-status-policy.middleware.ts`; declar
 - **406** MCP only (Accept negotiation).
 - **409** mutating only — state conflict: duplicate resource, bad state transition, in-flight duplicate X-Idempotency-Key.
 - **413 / 415** POST/PATCH/PUT only — body too large / wrong Content-Type.
-- **422** mutating only — business-rule rejection (incl. a capability unavailable for an **immutable resource type**, e.g. a personal organization that cannot gain members/roles/ownership-transfer/deletion/billing — enforced by the shared `assertTeamOrganization(...)` guard, **not** 409), or X-Idempotency-Key reused with a different payload.
+- **422** mutating only — business-rule rejection (incl. a capability unavailable for an **immutable resource type**, e.g. a personal organization that cannot gain members/roles/ownership-transfer/deletion/billing — enforced by the shared `assertTeamOrganization(...)` guard, **not** 409), or X-Idempotency-Key reused with a different payload. The one GET exception: `GET /billing/subscriptions/{subscription_id}/change-plan/preview` refuses with change-plan's 422 reasons (change-billing-and-team, owner's decision).
 - **429** every route — with `Retry-After` + `X-RateLimit-*` headers.
 - **500** never intentional — the never-5xx fuzz gate fails CI on any 5xx from malformed input.
 - Rules of thumb: 400 = malformed shape, 422 = valid shape wrong meaning; 409 = conflicts with current state, 422 = payload logic always wrong (incl. a capability blocked by an immutable resource type — personal vs team organization). Never invent a status outside this list.
@@ -112,7 +112,7 @@ Every organization-scoped list endpoint uses the **shared** helpers in `src/shar
 3. `ROUTE_EXAMPLE_CAPTURE=1 pnpm test && pnpm routes:examples` to refresh captured samples.
 4. `pnpm docs:generate:multilang && pnpm docs:postman` then `pnpm docs:check`.
 5. Gates: `validate:route-success-statuses`, `validate:route-success-coverage`, unit suites for the response map and examples fixture.
-6. Plan gate: every new write route carries `config.planGate` — its gates (`read_only`, `feature:<switch key>`, `limit:<limit key>`) or a one-line `open` reason (`PLAN_GATE_OPEN_REASON` when one fits); never attach a plan guard by hand. Gate: `src/tests/global/plan-gate-coverage.global.test.ts` (pattern `plan-gates` in `src/PATTERNS.md`).
+6. Plan gate: every new write route carries `config.planGate` — its gates (`read_only`, `feature:<switch key>`) or a one-line `open` reason (`PLAN_GATE_OPEN_REASON` when one fits); never attach a plan guard by hand. Gate: `src/tests/global/plan-gate-coverage.global.test.ts` (pattern `plan-gates` in `src/PATTERNS.md`).
 7. Frontend client contract: when an auth **entry-flow** route or its response body changes (login, email verification-code send/login, oauth, webauthn, mfa/login, refresh, switch-to-organization/personal, or `GET /auth/me/context`), or a **client-sent header** requirement (the header matrix above) changes, update `docs/reference/api/frontend-auth-guide.md` — its entry-flow → calls-to-dashboard matrix and the typed `landOnDashboard()` client mirror those shapes. Server-internal sequences for the same journeys live in `src/FLOWS.md`.
 
 ---

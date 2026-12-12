@@ -226,7 +226,8 @@ describe('Channel account capabilities (route 153)', () => {
 
     expect(answer.blockers.map(({ blocker, fix }) => ({ blocker, fix }))).toEqual([
       { blocker: 'connection_error', fix: 'reconnect' },
-      { blocker: 'plan_limit', fix: 'upgrade' },
+      // A stop that ends by itself — upgrading no longer lifts it (change-flowdm-no-limits CA6).
+      { blocker: 'plan_limit', fix: 'none' },
       { blocker: 'messages_webhook_missing', fix: 'reconnect_with_page' },
       { blocker: 'paused', fix: 'resume' },
     ]);

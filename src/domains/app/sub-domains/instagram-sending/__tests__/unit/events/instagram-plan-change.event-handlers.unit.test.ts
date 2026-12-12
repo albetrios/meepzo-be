@@ -32,7 +32,6 @@ function payload(overrides: Partial<PlanStateChangedPayload> = {}): PlanStateCha
     previous: { state: 'grace', plan_public_id: 'pln_aaaaaaaaaaaaaaaaaaaaa' },
     current: { state: 'read_only', plan_public_id: 'pln_bbbbbbbbbbbbbbbbbbbbb' },
     features: null,
-    kept_channel_account_public_ids: null,
     change_key: null,
     ...overrides,
   };
@@ -66,16 +65,30 @@ describe('onPlanStateChangedEvent (WC-38)', () => {
     expect(enqueued[1]?.jobId).toBe(enqueued[0]?.jobId);
   });
 
-  it('gives every other change its own job, with the kept accounts (BL6)', async () => {
-    const kept = ['cha_aaaaaaaaaaaaaaaaaaaaa'];
-    await emit(payload({ change: 'moved_down', kept_channel_account_public_ids: kept }));
-    await emit(payload({ change: 'moved_down', kept_channel_account_public_ids: kept }));
+  it('gives every other change its own job, and writes no kept accounts (change-flowdm-no-limits IS9)', async () => {
+    await emit(payload({ change: 'moved_down' }));
+    await emit(payload({ change: 'moved_down' }));
     expect(enqueued[0]?.jobId).not.toBe(enqueued[1]?.jobId);
     expect(String(enqueued[0]?.jobId)).not.toContain(':');
     expect(instagramPlanChangeTaskInputSchema.parse(enqueued[0]?.taskInput)).toEqual({
       change: 'moved_down',
-      keptChannelAccountPublicIds: kept,
+      keptChannelAccountPublicIds: null,
     });
+  });
+
+  it('still parses a job written before the deploy with kept accounts — the field is accepted and ignored for one release (IS9, D13)', () => {
+    const oldJob = {
+      change: 'moved_down',
+      keptChannelAccountPublicIds: ['cha_aaaaaaaaaaaaaaaaaaaaa'],
+    };
+    expect(instagramPlanChangeTaskInputSchema.parse(oldJob)).toEqual(oldJob);
+    // A new job (the field `null`) parses on an old worker's schema too: the field stays, nullable.
+    expect(
+      instagramPlanChangeTaskInputSchema.safeParse({
+        change: 'backup',
+        keptChannelAccountPublicIds: null,
+      }).success,
+    ).toBe(true);
   });
 
   it('logs a failed add and never throws (the backup puts it right)', async () => {

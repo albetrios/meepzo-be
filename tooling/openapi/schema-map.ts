@@ -8,6 +8,7 @@
  */
 import {
   contactBulkActionBodyDto,
+  contactBulkDeletionBodyDto,
   emptyContactActionBodyDto,
   updateContactBodyDto,
 } from '@/domains/app/sub-domains/contact/contact.dto.js';
@@ -26,6 +27,11 @@ import {
   createSavedReplyBodyDto,
   updateSavedReplyBodyDto,
 } from '@/domains/app/sub-domains/saved-reply/saved-reply.dto.js';
+import {
+  createContactPropertyBodyDto,
+  updateContactPropertyBodyDto,
+} from '@/domains/app/sub-domains/contact/contact-property/contact-property.dto.js';
+import { createContactExportBodyDto } from '@/domains/app/sub-domains/contact/contact-export/contact-export.dto.js';
 import {
   emptyInstagramConversationActionBodyDto,
   markInstagramConversationReadBodyDto,
@@ -51,18 +57,17 @@ import type { ZodTypeAny } from 'zod';
 // ─── Auth ──────────────────────────────────────────────────────────────
 import {
   AppleFormCallbackDto,
-  LoginDto,
   EmailSendCodeDto,
   EmailConfirmDto,
+  EmailChangeRequestDto,
+  EmailChangeConfirmDto,
   EmailLoginDto,
   RequestEmailConfirmationDto,
   MfaVerifyDto,
   CreateAuthMethodDto,
-  ForgotPasswordDto,
-  ResetPasswordDto,
-  ChangePasswordDto,
   MfaEnrollDto,
   MfaEnrollConfirmDto,
+  MfaRecoveryCodesRegenerateDto,
   MfaLoginVerifyDto,
   StepUpVerifyDto,
 } from '@/domains/auth/auth.dto.js';
@@ -74,10 +79,7 @@ import {
   AdminUpdateUserDto,
   UploadAvatarDto,
 } from '@/domains/user/user.dto.js';
-import {
-  activateChannelAccountDto,
-  emptyChannelAccountBodyDto,
-} from '@/domains/app/sub-domains/channel-account/channel-account.dto.js';
+import { emptyChannelAccountBodyDto } from '@/domains/app/sub-domains/channel-account/channel-account.dto.js';
 import { UpdateUserSettingsDto } from '@/domains/user/sub-domains/user-settings/user-settings.dto.js';
 import { PutNotificationPreferencesDto } from '@/domains/user/sub-domains/user-notification-preferences/user-notification-preferences.dto.js';
 import { exportUserDataBodyDto } from '@/domains/user/sub-domains/user-data-export/user-data-export.dto.js';
@@ -85,7 +87,9 @@ import { CreateUserBugReportDto } from '@/domains/user/sub-domains/user-bug-repo
 import {
   webauthnAuthenticateOptionsDto,
   webauthnAuthenticateVerifyDto,
+  webauthnCredentialRenameDto,
   webauthnRegisterVerifyDto,
+  webauthnStepUpOptionsDto,
 } from '@/domains/auth/sub-domains/auth-webauthn/webauthn.dto.js';
 
 // ─── Tenancy: Organization ─────────────────────────────────────────────
@@ -173,23 +177,29 @@ import { startAutomationBackfillDto } from '@/domains/app/sub-domains/automation
  */
 export const routeSchemaMap: Record<string, ZodTypeAny> = {
   // ── Auth ──
-  'POST /api/v1/auth/login': LoginDto,
   'POST /api/v1/auth/email/send-code': EmailSendCodeDto,
   'POST /api/v1/auth/email/login': EmailLoginDto,
   'POST /api/v1/auth/email/confirm': EmailConfirmDto,
+  // change-sign-in routes 13–14: ask for and confirm an email change.
+  'POST /api/v1/auth/me/email-change': EmailChangeRequestDto,
+  'POST /api/v1/auth/me/email-change/confirm': EmailChangeConfirmDto,
   // Apple's form post (route 124) — application/x-www-form-urlencoded, not JSON.
   'POST /api/v1/auth/oauth/apple/callback': AppleFormCallbackDto,
   'POST /api/v1/auth/me/mfa/verify': MfaVerifyDto,
   'POST /api/v1/auth/me/mfa/enroll': MfaEnrollDto,
   'POST /api/v1/auth/me/mfa/enroll/confirm': MfaEnrollConfirmDto,
+  // An empty strict object (no body or {}), like POST /users/me/email-confirmation.
+  'POST /api/v1/auth/me/mfa/recovery-codes': MfaRecoveryCodesRegenerateDto,
   'POST /api/v1/auth/step-up': StepUpVerifyDto,
   'POST /api/v1/auth/mfa/login': MfaLoginVerifyDto,
-  'POST /api/v1/auth/password/forgot': ForgotPasswordDto,
-  'POST /api/v1/auth/password/reset': ResetPasswordDto,
-  'POST /api/v1/auth/password/change': ChangePasswordDto,
   'POST /api/v1/auth/webauthn/authenticate/options': webauthnAuthenticateOptionsDto,
   'POST /api/v1/auth/webauthn/authenticate/verify': webauthnAuthenticateVerifyDto,
   'POST /api/v1/auth/me/webauthn/register/verify': webauthnRegisterVerifyDto,
+  'PATCH /api/v1/auth/me/webauthn/credentials/{credential_id}': webauthnCredentialRenameDto,
+  // An empty strict object; published without a body like register options (routes-without-json-body.ts).
+  'POST /api/v1/auth/me/webauthn/step-up/options': webauthnStepUpOptionsDto,
+  // The passkey re-sign-in verify takes the sign-in verify body: challenge_token + the assertion.
+  'POST /api/v1/auth/me/webauthn/step-up/verify': webauthnAuthenticateVerifyDto,
 
   // ── Auth: Me (auth-specific) ──
   'POST /api/v1/auth/me/auth-methods': CreateAuthMethodDto,
@@ -269,8 +279,6 @@ export const routeSchemaMap: Record<string, ZodTypeAny> = {
     emptyChannelAccountBodyDto,
   'POST /api/v1/app/social/channel-accounts/{channel_account_id}/resume':
     emptyChannelAccountBodyDto,
-  'POST /api/v1/app/social/channel-accounts/{channel_account_id}/activate':
-    activateChannelAccountDto,
   // ── App: Instagram account ──
   'PATCH /api/v1/app/social/instagram/accounts/{channel_account_id}/settings':
     UpdateInstagramAccountSettingsDto,
@@ -292,9 +300,10 @@ export const routeSchemaMap: Record<string, ZodTypeAny> = {
   'POST /api/v1/app/automations/{automation_id}/restore': emptyAutomationActionDto,
   // The past-comments read's start (DM-sending routes-final § 4.C.8, route 38): its days.
   'POST /api/v1/app/automations/{automation_id}/backfills': startAutomationBackfillDto,
-  // App: contacts (DM-sending routes-final § 3.A.8, routes 20 and 21).
+  // App: contacts (DM-sending routes-final § 3.A.8, routes 20 and 21; feat-audience RC-6).
   'PATCH /api/v1/app/contacts/{contact_id}': updateContactBodyDto,
   'POST /api/v1/app/contacts/bulk-actions': contactBulkActionBodyDto,
+  'POST /api/v1/app/contacts/bulk-deletions': contactBulkDeletionBodyDto,
   // App: segments (DM-sending routes-final § 7.B.8, routes 78, 80 and 82).
   'POST /api/v1/app/segments': createSegmentBodyDto,
   'PATCH /api/v1/app/segments/{segment_id}': updateSegmentBodyDto,
@@ -305,6 +314,10 @@ export const routeSchemaMap: Record<string, ZodTypeAny> = {
   // App: saved replies (feat-instagram-inbox routes-final § 3.8, routes 171 and 173).
   'POST /api/v1/app/saved-replies': createSavedReplyBodyDto,
   'PATCH /api/v1/app/saved-replies/{saved_reply_id}': updateSavedReplyBodyDto,
+  'POST /api/v1/app/contact-properties': createContactPropertyBodyDto,
+  'PATCH /api/v1/app/contact-properties/{contact_property_id}': updateContactPropertyBodyDto,
+  // App: contact exports (feat-audience routes-final § 1.D.8, RC-7).
+  'POST /api/v1/app/contact-exports': createContactExportBodyDto,
   // App: Instagram conversations (feat-instagram-inbox routes-final § 2.A.8, routes 159–162).
   'PATCH /api/v1/app/social/instagram/conversations/{instagram_conversation_id}':
     updateInstagramConversationBodyDto,

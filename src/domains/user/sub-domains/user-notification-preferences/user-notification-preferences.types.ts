@@ -36,7 +36,7 @@ export interface NotificationPreferenceKindOutput {
 }
 
 /**
- * The Notification preferences object (routes-final § 11.C.6): the nine kinds in the screen's order.
+ * The Notification preferences object (routes-final § 11.C.6): the eight kinds in the screen's order.
  *
  * @remarks
  * Stored as one row per type × channel (`auth.user_notification_preferences`); this shape folds the

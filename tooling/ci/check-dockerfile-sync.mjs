@@ -37,7 +37,16 @@ function extractBuildAndRuntime(dockerfileContents) {
     throw new Error('Could not find USER node in runtime stage');
   }
 
-  const build = dockerfileContents.slice(buildStartIndex, runtimeStartIndex);
+  // The build stage ends at the next FROM: a stage between build and runtime (the API image's
+  // session-place) belongs to one Dockerfile only. Comment lines just above that FROM describe the
+  // next stage, so they are not part of the build stage either.
+  const nextStageMatch = /^FROM /m.exec(dockerfileContents.slice(buildStartIndex + 1));
+  const buildEndIndex = nextStageMatch
+    ? buildStartIndex + 1 + nextStageMatch.index
+    : runtimeStartIndex;
+  const build = dockerfileContents
+    .slice(buildStartIndex, buildEndIndex)
+    .replace(/(?:\n(?:#[^\n]*)?)+\s*$/, '\n');
   const runtimeEndIndex = runtimeStartIndex + userNodeMatch.index + userNodeMatch[0].length;
   const runtime = dockerfileContents.slice(runtimeStartIndex, runtimeEndIndex);
 

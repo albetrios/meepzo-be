@@ -23,6 +23,9 @@ export const CONTACTS_PATH = testApiPath('/app/contacts');
 /** `POST /app/contacts/bulk-actions` (route 21). */
 export const CONTACT_BULK_ACTIONS_PATH = testApiPath('/app/contacts/bulk-actions');
 
+/** `POST /app/contacts/bulk-deletions` (feat-audience RC-6 — the bulk erase). */
+export const CONTACT_BULK_DELETIONS_PATH = testApiPath('/app/contacts/bulk-deletions');
+
 /** `GET /app/contact-tags` (route 22). */
 export const CONTACT_TAGS_PATH = testApiPath('/app/contact-tags');
 

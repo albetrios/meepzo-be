@@ -120,7 +120,6 @@ export const channelAccountSummarySchema = {
     channel_connection_id: { type: 'string' },
     is_paused: { type: 'boolean' },
     is_suspended: { type: 'boolean' },
-    is_in_plan: { type: 'boolean' },
     is_automation_enabled: { type: 'boolean' },
     has_sending_stop: { type: 'boolean' },
     connected_at: { type: 'string', format: 'date-time' },
@@ -141,7 +140,6 @@ export const channelAccountSummaryExample = {
   channel_connection_id: 'chc_p4k8m2x9q1w7n3v5a1b2c',
   is_paused: false,
   is_suspended: false,
-  is_in_plan: true,
   is_automation_enabled: true,
   has_sending_stop: false,
   connected_at: '2026-11-21T09:00:00.000Z',
@@ -167,11 +165,12 @@ export const channelAccountSchema = {
     is_paused: { type: 'boolean' },
     paused_at: { type: 'string', format: 'date-time', nullable: true },
     is_suspended: { type: 'boolean' },
-    is_in_plan: { type: 'boolean' },
     plan_stop_reason: {
       type: 'string',
       enum: ['plan_limit', 'plan_ended', 'plan_downgrade'],
       nullable: true,
+      description:
+        'The plan stop the account holds. Only `plan_ended` is still written (the organization read-only); `plan_limit` and `plan_downgrade` are stored values an account can hold until its next plan pass ends them — no plan caps the accounts (change-flowdm-no-limits CA3, CA5).',
     },
     plan_stopped_at: { type: 'string', format: 'date-time', nullable: true },
     active_stop: {
@@ -228,7 +227,6 @@ export const channelAccountExample = {
   is_paused: false,
   paused_at: null,
   is_suspended: false,
-  is_in_plan: true,
   plan_stop_reason: null,
   plan_stopped_at: null,
   active_stop: null,
@@ -329,17 +327,6 @@ export const channelConnectStartExample = {
   state_expires_at: '2026-11-24T09:10:00.000Z',
 };
 
-export const channelAccountPlanRoomSchema = {
-  type: 'object',
-  properties: {
-    accounts_max: { type: 'integer' },
-    accounts_used: { type: 'integer' },
-    accounts_free: { type: 'integer' },
-  },
-};
-
-const channelAccountPlanRoomExample = { accounts_max: 3, accounts_used: 1, accounts_free: 2 };
-
 // Route 2.
 export const channelConnectResultSchema = {
   type: 'object',
@@ -368,7 +355,6 @@ export const channelConnectResultSchema = {
     },
     reconnected_account_ids: { type: 'array', items: { type: 'string' } },
     marked_not_shared_account_ids: { type: 'array', items: { type: 'string' } },
-    plan_room: channelAccountPlanRoomSchema,
   },
 };
 
@@ -388,7 +374,6 @@ export const channelConnectResultExample = {
   ],
   reconnected_account_ids: [],
   marked_not_shared_account_ids: [],
-  plan_room: { accounts_max: 3, accounts_used: 0, accounts_free: 3 },
 };
 
 // Route 151 (feat-meta-connect-flow CN7) — mirrors serializeNotSharedAnyMoreAsset / toConnectAccount.
@@ -424,7 +409,6 @@ export const channelConnectOptionsSchema = {
     is_configured: { type: 'boolean' },
     is_page_login_offered: { type: 'boolean' },
     can_manage: { type: 'boolean' },
-    plan_room: channelAccountPlanRoomSchema,
   },
 };
 
@@ -433,7 +417,6 @@ export const channelConnectOptionsExample = {
   is_configured: true,
   is_page_login_offered: false,
   can_manage: true,
-  plan_room: { accounts_max: 3, accounts_used: 1, accounts_free: 2 },
 };
 
 // Route 153 (feat-meta-connect-flow AC1, AC2).
@@ -464,7 +447,12 @@ export const channelAccountCapabilitiesSchema = {
         properties: {
           blocker: { type: 'string', enum: [...CHANNEL_ACCOUNT_BLOCKERS] },
           since: { type: 'string', format: 'date-time', nullable: true },
-          fix: { type: 'string', enum: [...CHANNEL_CAPABILITY_FIXES] },
+          fix: {
+            type: 'string',
+            enum: [...CHANNEL_CAPABILITY_FIXES],
+            description:
+              'What lifts the blocker. `plan_limit` and `plan_downgrade` answer `none` — a stop that ends by itself at the next plan pass; upgrading no longer lifts it (change-flowdm-no-limits CA6). `plan_ended` answers `upgrade`.',
+          },
         },
       },
     },
@@ -533,7 +521,6 @@ export const channelAccountPickResultSchema = {
         },
       },
     },
-    plan_room: channelAccountPlanRoomSchema,
   },
 };
 
@@ -546,7 +533,6 @@ export const channelAccountPickResultExample = {
       channel_account: channelConnectionAccountExample,
     },
   ],
-  plan_room: channelAccountPlanRoomExample,
 };
 
 // ── The ad picker (routes 41 and 15, MC13) ──
@@ -743,6 +729,9 @@ const contactProperties = {
   followers_count: { type: 'integer', minimum: 0, nullable: true },
   is_following_account: { type: 'boolean', nullable: true },
   follow_checked_at: { type: 'string', format: 'date-time', nullable: true },
+  // Whether the account follows her (Meta's is_business_follow_user); null = never read
+  // (feat-audience CT11).
+  is_followed_by_account: { type: 'boolean', nullable: true },
   email: { type: 'string', format: 'email', nullable: true },
   email_collected_at: { type: 'string', format: 'date-time', nullable: true },
   phone: { type: 'string', nullable: true },
@@ -771,6 +760,20 @@ const contactProperties = {
     type: 'object',
     properties: { link_clicks: { type: 'integer', minimum: 0 } },
   },
+  // The automation of her newest open run (running or waiting), null in none (feat-audience CT8).
+  current_automation: {
+    type: 'object',
+    nullable: true,
+    properties: { id: { type: 'string' }, name: { type: 'string' } },
+  },
+  // Her custom property values by key, only the set ones — a text, number, boolean, YYYY-MM-DD
+  // date or one-of option value (feat-audience CT15).
+  properties: {
+    type: 'object',
+    additionalProperties: {
+      oneOf: [{ type: 'string' }, { type: 'number' }, { type: 'boolean' }],
+    },
+  },
   created_at: { type: 'string', format: 'date-time' },
   updated_at: { type: 'string', format: 'date-time' },
 };
@@ -791,6 +794,7 @@ export const contactExample = {
   followers_count: 812,
   is_following_account: true,
   follow_checked_at: '2026-11-21T09:05:00.000Z',
+  is_followed_by_account: false,
   email: 'jordan.lee@example.com',
   email_collected_at: '2026-11-21T09:06:00.000Z',
   phone: '+15550100123',
@@ -814,6 +818,8 @@ export const contactExample = {
   last_broadcast_at: null,
   is_chat_open: true,
   counts: { link_clicks: 1 },
+  current_automation: { id: 'aut_m4q8x2k9p7r3n1v5a1b2c', name: 'Price reply' },
+  properties: { shoe_size: 42, vip: true, plan: 'gold', birthday: '1994-05-17' },
   created_at: '2026-11-21T09:00:00.000Z',
   updated_at: '2026-11-21T09:06:30.000Z',
 };
@@ -832,6 +838,39 @@ export const contactDetailSchema = {
       properties: { id: { type: 'string' }, name: { type: 'string' } },
     },
     open_run_count: { type: 'integer', minimum: 0 },
+    // Her engagement counts (feat-audience CT10, AU-D13): integers, never null, read at request time
+    // from the stored rows — the detail and the PATCH answer only; open for a later link_clicks.
+    counts: {
+      type: 'object',
+      description:
+        'Read at request time from the stored rows, so messages_sent and automations_triggered shrink as those rows age out (messages after 12 months, runs after about 3–6 months).',
+      properties: {
+        messages_sent: {
+          type: 'integer',
+          minimum: 0,
+          description:
+            'Messages sent to her that reached sent: automation, broadcast and team replies, what the team typed in the Instagram app included; never her own. Counts the messages kept (12 months).',
+        },
+        comments: {
+          type: 'integer',
+          minimum: 0,
+          description: 'Her lifetime comment count — the same number as comment_count.',
+        },
+        automations_triggered: {
+          type: 'integer',
+          minimum: 0,
+          description:
+            'Every stored automation run of hers, whatever its status. Counts the runs kept (about 3–6 months).',
+        },
+        link_clicks: {
+          type: 'integer',
+          minimum: 0,
+          description:
+            'How many of our tracked links she opened (one per sent button; repeat taps and link previews never count).',
+        },
+      },
+      required: ['messages_sent', 'comments', 'automations_triggered', 'link_clicks'],
+    },
     instagram_conversation: {
       type: 'object',
       nullable: true,
@@ -853,6 +892,7 @@ export const contactDetailExample = {
   last_opening_message_at: '2026-11-21T09:01:00.000Z',
   first_automation: { id: 'aut_m4q8x2k9p7r3n1v5a1b2c', name: 'Price reply' },
   open_run_count: 1,
+  counts: { messages_sent: 6, comments: 1, automations_triggered: 2, link_clicks: 1 },
   instagram_conversation: {
     id: 'igcv_q2w8e4r6t1y3u5i7o9p0a',
     state: 'waiting_on_us',
@@ -873,13 +913,13 @@ export const contactTagCountSchema = {
 
 export const contactTagCountExample = { tag: 'giveaway', contact_count: 312 };
 
-// Route 21's answer (CT7).
+// Route 21's answer (CT7), and the bulk-deletions route's with action `delete` (feat-audience CB9).
 export const contactBulkActionResultSchema = {
   type: 'object',
   properties: {
     action: {
       type: 'string',
-      enum: ['add_tag', 'remove_tag', 'pause_automations', 'resume_automations'],
+      enum: ['add_tag', 'remove_tag', 'pause_automations', 'resume_automations', 'delete'],
     },
     matched_count: { type: 'integer', minimum: 0 },
     is_queued: { type: 'boolean' },
@@ -889,6 +929,12 @@ export const contactBulkActionResultSchema = {
 export const contactBulkActionResultExample = {
   action: 'add_tag',
   matched_count: 1240,
+  is_queued: true,
+};
+
+export const contactBulkDeletionResultExample = {
+  action: 'delete',
+  matched_count: 312,
   is_queued: true,
 };
 
@@ -1815,14 +1861,14 @@ export const appUsageSchema = {
       type: 'object',
       properties: {
         used: { type: 'integer', minimum: 0 },
-        limit: { type: 'integer', nullable: true },
         resets_on: { type: 'string', format: 'date' },
-        state: { type: 'string', enum: ['ok', 'nearly', 'reached'] },
       },
     },
     channel_accounts: {
       type: 'object',
-      properties: { used: { type: 'integer' }, maximum: { type: 'integer' } },
+      description:
+        'The active channel accounts — `used` only: no plan caps them (change-flowdm-no-limits IS5).',
+      properties: { used: { type: 'integer' } },
     },
     notices: {
       type: 'array',
@@ -1831,15 +1877,7 @@ export const appUsageSchema = {
         properties: {
           kind: {
             type: 'string',
-            enum: [
-              'direct_message_limit_nearly',
-              'direct_message_limit_reached',
-              'payment_failed',
-              'plan_ended',
-              'trial_ending',
-              'being_set_up',
-              'paused',
-            ],
+            enum: ['payment_failed', 'plan_ended', 'trial_ending', 'being_set_up', 'paused'],
           },
           ends_on: { type: 'string', format: 'date', nullable: true },
         },
@@ -1849,9 +1887,9 @@ export const appUsageSchema = {
 };
 
 export const appUsageExample = {
-  direct_messages: { used: 820, limit: 1000, resets_on: '2026-12-01', state: 'nearly' },
-  channel_accounts: { used: 1, maximum: 1 },
-  notices: [{ kind: 'direct_message_limit_nearly', ends_on: '2026-12-01' }],
+  direct_messages: { used: 820, resets_on: '2026-12-01' },
+  channel_accounts: { used: 1 },
+  notices: [],
 };
 
 // ── Segment (feat-instagram-dm-sending routes-final § 7.B.6) ──
@@ -1918,12 +1956,107 @@ export const savedReplyExample = {
   updated_at: '2026-11-24T10:00:00.000Z',
 };
 
-// Mirrors serializeSegmentAudienceCount (route 82, BC14): null numbers while counting.
+// ── Contact property (feat-audience routes-final § 1.B.6) ──
+// Mirrors serializeContactProperty key for key.
+export const contactPropertySchema = {
+  type: 'object',
+  properties: {
+    id: { type: 'string' },
+    channel_account_id: { type: 'string' },
+    key: { type: 'string' },
+    label: { type: 'string' },
+    type: { type: 'string', enum: ['text', 'number', 'yes_no', 'date', 'one_of'] },
+    options: {
+      type: 'array',
+      nullable: true,
+      items: {
+        type: 'object',
+        properties: { value: { type: 'string' }, label: { type: 'string' } },
+      },
+    },
+    created_at: { type: 'string', format: 'date-time' },
+    updated_at: { type: 'string', format: 'date-time' },
+  },
+};
+
+export const contactPropertyExample = {
+  id: 'cprop_t3m8q1x6k2r9w4n7v5a1b',
+  channel_account_id: 'cha_k7x9m2pqr4w8n1v3a1b2c',
+  key: 'plan',
+  label: 'Plan',
+  type: 'one_of',
+  options: [
+    { value: 'gold', label: 'Gold' },
+    { value: 'silver', label: 'Silver' },
+  ],
+  created_at: '2026-12-09T10:00:00.000Z',
+  updated_at: '2026-12-09T10:00:00.000Z',
+};
+
+// ── Contact export (feat-audience routes-final § 1.D.6) ──
+// Mirrors serializeContactExport key for key.
+export const contactExportSchema = {
+  type: 'object',
+  properties: {
+    id: { type: 'string' },
+    channel_account_id: { type: 'string' },
+    status: { type: 'string', enum: ['pending', 'processing', 'completed', 'failed'] },
+    row_count: { type: 'integer', minimum: 0, nullable: true },
+    is_truncated: { type: 'boolean' },
+    file_name: { type: 'string', nullable: true },
+    byte_size: { type: 'integer', minimum: 0, nullable: true },
+    download_url: { type: 'string', format: 'uri', nullable: true },
+    download_url_expires_at: { type: 'string', format: 'date-time', nullable: true },
+    expires_at: { type: 'string', format: 'date-time' },
+    error_code: {
+      type: 'string',
+      enum: ['export_stuck', 'selection_invalid', 'storage_failed', 'build_failed'],
+      nullable: true,
+    },
+    created_at: { type: 'string', format: 'date-time' },
+    completed_at: { type: 'string', format: 'date-time', nullable: true },
+    failed_at: { type: 'string', format: 'date-time', nullable: true },
+  },
+};
+
+export const contactExportPendingExample = {
+  id: 'cexp_m4q8t2w6y1r5u9i3o7p0a',
+  channel_account_id: 'cha_k7x9m2pqr4w8n1v3a1b2c',
+  status: 'pending',
+  row_count: null,
+  is_truncated: false,
+  file_name: null,
+  byte_size: null,
+  download_url: null,
+  download_url_expires_at: null,
+  expires_at: '2026-12-10T10:00:00.000Z',
+  error_code: null,
+  created_at: '2026-12-09T10:00:00.000Z',
+  completed_at: null,
+  failed_at: null,
+};
+
+export const contactExportCompletedExample = {
+  ...contactExportPendingExample,
+  status: 'completed',
+  row_count: 1240,
+  file_name: 'contacts-studio.lumen-2026-12-09.csv',
+  byte_size: 186_512,
+  download_url:
+    'https://storage.example.com/contact-export/org_example/cexp_example.csv?X-Amz-Signature=…',
+  download_url_expires_at: '2026-12-09T10:16:30.000Z',
+  expires_at: '2026-12-10T10:01:30.000Z',
+  completed_at: '2026-12-09T10:01:30.000Z',
+};
+
+// Mirrors serializeSegmentAudienceCount (route 82, BC14; feat-audience BS5 — skipped_in_automation,
+// the part of can_receive_now holding an open automation run): null numbers while counting.
 export const segmentAudienceCountSchema = {
   type: 'object',
   properties: {
     matched: { type: 'integer', minimum: 0, nullable: true },
     can_receive_now: { type: 'integer', minimum: 0, nullable: true },
+    skipped_in_automation: { type: 'integer', minimum: 0, nullable: true },
     is_counting: { type: 'boolean' },
     counted_at: { type: 'string', format: 'date-time', nullable: true },
   },
@@ -1932,13 +2065,14 @@ export const segmentAudienceCountSchema = {
 export const segmentAudienceCountExample = {
   matched: 1240,
   can_receive_now: 312,
+  skipped_in_automation: 27,
   is_counting: false,
   counted_at: '2026-11-24T10:00:00.000Z',
 };
 
-// ── Broadcast (feat-instagram-dm-sending routes-final § 7.A.6) ──
+// ── Broadcast (feat-instagram-dm-sending routes-final § 7.A.6; feat-audience § 2.A.6) ──
 // Mirrors serializeBroadcast key for key. `conditions` is the BC12 tree and `messages` the automation
-// message list, both documented on the request.
+// message list, both documented on the request; `skip_in_automation` is feat-audience BC1.
 export const broadcastSchema = {
   type: 'object',
   properties: {
@@ -1961,12 +2095,23 @@ export const broadcastSchema = {
     },
     messages: { type: 'array', maxItems: 3, items: { type: 'object' } },
     start_automation_id: { type: 'string', nullable: true },
+    skip_in_automation: { type: 'boolean' },
     scheduled_at: { type: 'string', format: 'date-time', nullable: true },
     ends_at: { type: 'string', format: 'date-time', nullable: true },
     started_at: { type: 'string', format: 'date-time', nullable: true },
     finished_at: { type: 'string', format: 'date-time', nullable: true },
     cancelled_at: { type: 'string', format: 'date-time', nullable: true },
-    cancel_reason: { type: 'string', enum: ['owner', 'plan_feature_off'], nullable: true },
+    cancel_reason: {
+      type: 'string',
+      enum: [
+        'owner',
+        'plan_feature_off',
+        'organization_off',
+        'automation_gone',
+        'audience_invalid',
+      ],
+      nullable: true,
+    },
     numbers: {
       type: 'object',
       properties: {
@@ -1994,6 +2139,7 @@ export const broadcastExample = {
   conditions: { op: 'and', items: [{ field: 'tags', match: 'any', values: ['vip'] }] },
   messages: [{ kind: 'text', wait_minutes: 0, text: 'The drop is live — 30% off today only.' }],
   start_automation_id: null,
+  skip_in_automation: true,
   scheduled_at: null,
   ends_at: null,
   started_at: '2026-11-25T10:00:00.000Z',

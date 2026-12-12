@@ -74,7 +74,7 @@ export interface ChannelAccountConnectValues {
 /** The not-revoked condition every live read uses. */
 const isLive = ne(channel_accounts.connection_status, CHANNEL_ACCOUNT_STATUS.REVOKED);
 
-/** The "active" condition of the plan's count (CA9): not revoked and not `plan_downgrade`. */
+/** The "active" condition of route 64's count (CA8): not revoked and not `plan_downgrade`. */
 const isActive = and(
   isLive,
   sql`${channel_accounts.plan_stop_reason} IS DISTINCT FROM ${CHANNEL_ACCOUNT_PLAN_STOP_REASON.PLAN_DOWNGRADE}`,
@@ -82,9 +82,9 @@ const isActive = and(
 
 /**
  * Drizzle access to `app.channel_accounts` (routes-final § 1B.3, CAC1, CAC4): the pick's upsert, the
- * reads of routes 6–11 and of the connection's account port, the guarded status changes (CA4), the
- * pause and resume (CA7), the plan stop of route 11 (CA9) and the organization lock it shares with the
- * pick (MC7).
+ * reads of routes 6–10 and of the connection's account port, the guarded status changes (CA4), the
+ * pause and resume (CA7), the plan change's plan stops (CA3) and the organization lock that pass
+ * shares with the pick (MC7).
  *
  * @remarks
  * - **Algorithm:** every row statement names `organization_id` and, for a single row, its internal
@@ -252,7 +252,7 @@ export class ChannelAccountRepository {
       .orderBy(asc(channel_accounts.connected_at), asc(channel_accounts.id));
   }
 
-  /** How many not-revoked accounts the organization has (the pick's count, MC7). */
+  /** How many not-revoked accounts the organization has (route 64's "being set up", BL16's count). */
   async countLive(organizationId: number): Promise<number> {
     const [row] = await this.db()
       .select({ count: sql<number>`count(*)::int` })
@@ -366,7 +366,7 @@ export class ChannelAccountRepository {
     }));
   }
 
-  /** How many accounts are active — not revoked, not `plan_downgrade` (route 11's count, CA9). */
+  /** How many accounts are active — not revoked, not `plan_downgrade` (route 64's `used`, CA8). */
   async countActive(organizationId: number): Promise<number> {
     const [row] = await this.db()
       .select({ count: sql<number>`count(*)::int` })
@@ -682,8 +682,8 @@ export class ChannelAccountRepository {
   }
 
   /**
-   * The organization's account-limit lock (MC7, CA9) — the one the pick takes, so a swap and a pick
-   * never count at the same time. Held until the unit of work ends.
+   * The organization's account-limit lock (MC7, CA3) — the one the pick takes, so the plan change's
+   * pass and a pick never interleave. Held until the unit of work ends.
    */
   async lockOrganizationForAccountLimit(organizationId: number): Promise<void> {
     await acquireResourceQuotaLock({

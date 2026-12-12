@@ -1,4 +1,4 @@
-import { createHmac } from 'node:crypto';
+import { createHmac, randomUUID } from 'node:crypto';
 import { readChannelAccountPublicIdOfInstagramAccount } from '@/domains/app/sub-domains/instagram-webhook/instagram-webhook-event/__tests__/factories/instagram-webhook-event.factory.js';
 import type { FastifyInstance } from 'fastify';
 import nock from 'nock';
@@ -27,6 +27,7 @@ import {
   contactPath,
   readAccountContactRows,
 } from '@/domains/app/sub-domains/contact/__tests__/factories/contact.factory.js';
+import { CONTACT_PROPERTIES_PATH } from '@/domains/app/sub-domains/contact/contact-property/__tests__/factories/contact-property.factory.js';
 import {
   type AutomationFixtureOverrides,
   type AutomationFixtureRow,
@@ -155,8 +156,10 @@ export type InstagramReadKind = 'profile' | 'post';
 /**
  * Answers every Instagram call of one connected account until `nock.cleanAll()` — messages, public
  * replies, profile and post reads — and records the sends. The profile read answers the person its
- * id names (of `people`). `onSend` / `onRead` run before the answer, so a test can act (erase the
- * contact, say) while the call is in flight; a refusal `onSend` returns is answered instead.
+ * id names (of `people`): she follows the account and the account follows her (Meta's
+ * `is_business_follow_user`, feat-audience R8 — an answer the contact erase must clear). `onSend` /
+ * `onRead` run before the answer, so a test can act (erase the contact, say) while the call is in
+ * flight; a refusal `onSend` returns is answered instead.
  */
 export function mockInstagramConversation({
   instagramAppUserId,
@@ -218,6 +221,7 @@ export function mockInstagramConversation({
             profile_pic: person?.pictureUrl,
             follower_count: 321,
             is_user_follow_business: true,
+            is_business_follow_user: true,
           },
         ];
       }
@@ -915,4 +919,52 @@ export async function writeTagAndLinkHistory(organizationId: number): Promise<vo
   await operatorQuery`
     INSERT INTO app.tracked_link_clicks (organization_id, tracked_link_id, clicked_at, client, is_counted)
     SELECT organization_id, id, now(), 'person', true FROM app.tracked_links WHERE organization_id = ${organizationId}`;
+}
+
+/** The custom property value {@link writeCustomPropertyHistory} gives a person — hers to erase. */
+export function nicknameOf(person: TestInstagramPerson): string {
+  return `${person.username.split('.')[0]}-private-nickname`;
+}
+
+/**
+ * One custom text property of the team's account (feat-audience RC-2) and each person's value of it
+ * on her contact ({@link nicknameOf}, RC-11) — written over the routes as the Owner, so the contact
+ * erase is seen deleting her values and only hers (feat-audience CT12, CP12).
+ */
+export async function writeCustomPropertyHistory({
+  app,
+  team,
+  people,
+}: {
+  app: FastifyInstance;
+  team: ConnectedInstagramTeam;
+  people: readonly TestInstagramPerson[];
+}): Promise<void> {
+  const created = await injectAuthenticated(app, {
+    method: 'POST',
+    url: CONTACT_PROPERTIES_PATH,
+    token: team.ownerToken,
+    payload: {
+      channel_account_id: await readChannelAccountPublicIdOfInstagramAccount(team.account.id),
+      key: 'nickname',
+      label: 'Nickname',
+      type: 'text',
+    },
+    headers: { 'x-idempotency-key': randomUUID() },
+  });
+  if (created.statusCode !== 200) {
+    throw new Error(`contact property fixture failed with ${created.statusCode}`);
+  }
+  for (const person of people) {
+    const contact = await contactOf({ team, person });
+    const updated = await injectAuthenticated(app, {
+      method: 'PATCH',
+      url: contactPath(contact.public_id),
+      token: team.ownerToken,
+      payload: { properties: { nickname: nicknameOf(person) } },
+    });
+    if (updated.statusCode !== 200) {
+      throw new Error(`contact property value fixture failed with ${updated.statusCode}`);
+    }
+  }
 }

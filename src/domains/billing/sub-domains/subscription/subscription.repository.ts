@@ -1,9 +1,25 @@
-import { MEMBERSHIP_STATUS } from '@/domains/tenancy/sub-domains/membership/membership.constants.js';
-import { and, asc, desc, eq, inArray, isNull, lt, lte, notInArray, or, sql } from 'drizzle-orm';
+import {
+  type SQL,
+  and,
+  asc,
+  desc,
+  eq,
+  inArray,
+  isNull,
+  lt,
+  lte,
+  not,
+  notInArray,
+  or,
+  sql,
+} from 'drizzle-orm';
 import { organizations } from '@/domains/tenancy/sub-domains/organization/organization.schema.js';
-import { memberships } from '@/domains/tenancy/sub-domains/membership/membership.schema.js';
-import { alias } from 'drizzle-orm/pg-core';
+import { type AnyPgColumn, alias } from 'drizzle-orm/pg-core';
 import { plans } from '@/domains/billing/sub-domains/plan/plan.schema.js';
+import {
+  plan_prices,
+  planHasPaidPrice,
+} from '@/domains/billing/sub-domains/plan/plan-price.schema.js';
 import { databaseNowTimestamp } from '@/shared/utils/infrastructure/database-timestamp.util.js';
 import type { WorkerDatabaseHandle } from '@/infrastructure/queue/worker-runtime/worker-processor.util.js';
 import {
@@ -33,26 +49,31 @@ import { organization_entitlement_overrides } from '@/domains/billing/sub-domain
 import { parseEntitlementOverrides } from '@/domains/billing/sub-domains/entitlement/entitlement-override.util.js';
 
 /**
+ * The amounts of every price of the plan `planId` names (every currency, interval and state), as a
+ * JSON list of `{ amount }` — what `isPaidPlan` reads; `[]` for Free or no joined plan.
+ */
+function planPriceAmounts(planId: AnyPgColumn): SQL<unknown> {
+  return sql`(
+    SELECT coalesce(jsonb_agg(jsonb_build_object('amount', ${plan_prices.amount}::text)), '[]'::jsonb)
+    FROM ${plan_prices}
+    WHERE ${plan_prices.plan_id} = ${planId}
+  )`;
+}
+
+/**
  * A joined plan's columns as one {@link PlanAccessPlan}, its features parsed (a switch the row lacks
- * reads the plan's switch default and is named in `defaulted_keys`, change-plan-gates P19); `null` when
- * no row joined.
+ * reads the plan's switch default and is named in `defaulted_keys`, change-plan-gates P19) and its
+ * price amounts read from `billing.plan_prices` (change-billing-and-team D1); `null` when no row
+ * joined.
  */
 function toPlanAccessPlan(columns: {
   public_id: string | null;
   name: string | null;
   is_active: boolean | null;
-  price_monthly: string | null;
-  price_yearly: string | null;
+  price_amounts: unknown;
   features: unknown;
-  included_seats: number | null;
 }): PlanAccessPlan | null {
-  if (
-    columns.public_id === null ||
-    columns.name === null ||
-    columns.is_active === null ||
-    columns.price_monthly === null ||
-    columns.price_yearly === null
-  ) {
+  if (columns.public_id === null || columns.name === null || columns.is_active === null) {
     return null;
   }
   const { features, defaultedKeys } = parsePlanFeaturesWithDefaults(columns.features);
@@ -60,11 +81,11 @@ function toPlanAccessPlan(columns: {
     public_id: columns.public_id,
     name: columns.name,
     is_active: columns.is_active,
-    price_monthly: columns.price_monthly,
-    price_yearly: columns.price_yearly,
+    prices: Array.isArray(columns.price_amounts)
+      ? (columns.price_amounts as { amount: string }[])
+      : [],
     features,
     defaulted_keys: defaultedKeys,
-    included_seats: columns.included_seats,
   };
 }
 
@@ -96,8 +117,6 @@ const subscriptionRowWithPlanPublicId = {
   plan_id: subscriptions.plan_id,
   status: subscriptions.status,
   billing_cycle: subscriptions.billing_cycle,
-  // REQ-4: purchased seat quantity (synced from Stripe; NULL until first sync).
-  seats: subscriptions.seats,
   current_period_start: subscriptions.current_period_start,
   current_period_end: subscriptions.current_period_end,
   trial_end: subscriptions.trial_end,
@@ -113,25 +132,27 @@ const subscriptionRowWithPlanPublicId = {
   last_stripe_event_created_at: subscriptions.last_stripe_event_created_at,
   scheduled_plan_id: subscriptions.scheduled_plan_id,
   scheduled_change_at: subscriptions.scheduled_change_at,
-  downgrade_keep: subscriptions.downgrade_keep,
+  scheduled_billing_cycle: subscriptions.scheduled_billing_cycle,
   /** The scheduled plan's public id (BL5), read through a sub-select — `null` with no scheduled change. */
   scheduled_plan_public_id: sql<
     string | null
   >`(SELECT scheduled_plan.public_id FROM billing.plans AS scheduled_plan WHERE scheduled_plan.id = ${subscriptions.scheduled_plan_id})`,
   plan_public_id: plans.public_id,
-  // REQ-4: the joined plan's seat allowance — the fallback for seats_total when the
-  // subscription has no Stripe-synced `seats` yet.
-  plan_included_seats: plans.included_seats,
 } as const;
 
-/** The column values of a new subscription row (a fresh public id each call — see `create`). */
+/**
+ * The column values of a new subscription row (a fresh public id each call — see `create`). A row
+ * given no status is `ACTIVE` — a subscription made without Stripe (change-flowdm-no-limits SB7,
+ * D20); the column's own default stays `TRIALING` until release 2 (D31), so the status is always set
+ * here.
+ */
 function buildSubscriptionInsertValues(data: SubscriptionCreateData) {
   return {
     public_id: generatePublicId('subscription'),
     organization_id: data.organization_id,
     plan_id: data.plan_id,
     billing_cycle: data.billing_cycle,
-    status: data.status ?? 'TRIALING',
+    status: data.status ?? 'ACTIVE',
     current_period_start: data.current_period_start,
     current_period_end: data.current_period_end,
     trial_end: data.trial_end,
@@ -152,7 +173,7 @@ function buildSubscriptionInsertValues(data: SubscriptionCreateData) {
 /**
  * Drizzle access to the `billing.subscriptions` table — a **mutable state table**, not an
  * immutable append-only ledger (audit-#B2). Rows are updated in place as the subscription
- * transitions status (Stripe syncs, cancel/resume, plan changes, seat counts); they are never
+ * transitions status (Stripe syncs, cancel/resume, plan changes); they are never
  * hard-deleted in normal flow. DB-level append-only enforcement (as on `audit.logs`) is
  * intentionally NOT applied here because in-place status transitions are the table's core purpose —
  * immutability is scoped to the monotonic `last_stripe_event_created_at` watermark guard below,
@@ -235,60 +256,7 @@ export class SubscriptionRepository {
   }
 
   /**
-   * Resolves the org's active subscription seat allowance while holding a row lock (REQ-4).
-   *
-   * @remarks
-   * - **Algorithm:** two queries in the caller's transaction: (1) `SELECT ... FOR UPDATE` on the
-   *   active (non-terminal) `subscriptions` row alone — NO join, because Postgres rejects
-   *   `FOR UPDATE` against the nullable side of an outer join (`42601`) — so a concurrent member-add
-   *   blocks on this row until the caller's seat check + membership insert commit, closing the
-   *   two-concurrent-adds-exceed-the-limit race. (2) a plain (unlocked) lookup of the plan's
-   *   `included_seats` (a global catalog row that must NOT be locked). Returns
-   *   `plan_included_seats` (the ceiling; null = unlimited) with the status and period the caller
-   *   needs for the Free-ceiling decisions.
-   * - **Failure modes:** returns `null` when the organization has no active subscription (the seat check is
-   *   then a no-op — the billing-free flow still works).
-   * - **Side effects:** acquires a row-level `FOR UPDATE` lock released at the enclosing
-   *   transaction's COMMIT/ROLLBACK; the caller MUST run inside a transaction for the lock to span
-   *   the subsequent insert.
-   */
-  async findActiveSeatStateByOrganizationForUpdate(organization_id: number): Promise<{
-    plan_included_seats: number | null;
-    status: string;
-    current_period_end: Date;
-  } | null> {
-    const lockedRows = await this.db()
-      .select({
-        plan_id: subscriptions.plan_id,
-        status: subscriptions.status,
-        current_period_end: subscriptions.current_period_end,
-      })
-      .from(subscriptions)
-      .where(
-        and(
-          eq(subscriptions.organization_id, organization_id),
-          notInArray(subscriptions.status, [...INACTIVE_SUBSCRIPTION_STATUSES]),
-        ),
-      )
-      .limit(1)
-      .for('update');
-    const locked = lockedRows[0];
-    if (!locked) return null;
-    // Plan is a global catalog row — read its seat allowance WITHOUT a lock.
-    const planRows = await this.db()
-      .select({ included_seats: plans.included_seats })
-      .from(plans)
-      .where(eq(plans.id, locked.plan_id))
-      .limit(1);
-    return {
-      plan_included_seats: planRows[0]?.included_seats ?? null,
-      status: locked.status,
-      current_period_end: locked.current_period_end,
-    };
-  }
-
-  /**
-   * What the DM quota period is anchored on (fix-dm-engine-hardening BP1): the organization's
+   * What the DM count period is anchored on (fix-dm-engine-hardening BP1): the organization's
    * creation time, the database clock, whether it has any subscription row that billed a cycle — any
    * status outside `NEVER_BILLED_SUBSCRIPTION_STATUSES` (`INCOMPLETE`, `INCOMPLETE_EXPIRED`), live or
    * ended (the month count's carry, D8, D68, D70; an `EXISTS` in the organization's own statement,
@@ -340,24 +308,6 @@ export class SubscriptionRepository {
   }
 
   /**
-   * Whether the organization ever had a trial (BL7): a subscription row of it with `trial_end` set —
-   * rows are never deleted (billing ledgers). Served by `idx_subscriptions_org_trialled`.
-   */
-  async hasOrganizationTrialled(organization_id: number): Promise<boolean> {
-    const rows = await this.db()
-      .select({ id: subscriptions.id })
-      .from(subscriptions)
-      .where(
-        and(
-          eq(subscriptions.organization_id, organization_id),
-          sql`${subscriptions.trial_end} IS NOT NULL`,
-        ),
-      )
-      .limit(1);
-    return rows.length > 0;
-  }
-
-  /**
    * What an organization's plan entitlement is decided from (owner decision D3, routes-final BL2): the
    * organization's type, its current subscription — the live (non-terminal) row when it has one, else
    * its most recent — with that subscription's plan, and the catalog's Free plan.
@@ -365,7 +315,8 @@ export class SubscriptionRepository {
    * @remarks
    * - **Algorithm:** one query: the organization row LEFT JOIN its subscriptions (served by
    *   `idx_subscriptions_org_status`) LEFT JOIN the subscription's plan LEFT JOIN the Free plan (the
-   *   active plan priced zero on both cycles, lowest id — a scalar subquery over the small catalog),
+   *   active plan with no price above zero — `planHasPaidPrice` negated — lowest id, a scalar
+   *   subquery over the small catalog), each plan with its price amounts from `billing.plan_prices`,
    *   ordered live-first then newest, `LIMIT 1`. An organization has one live row at most
    *   (`idx_subscriptions_org`) and a short history. Both plans' features are parsed with
    *   `planFeaturesSchema` (BL12) — a malformed row throws — after the plan's switch default fills a
@@ -386,17 +337,13 @@ export class SubscriptionRepository {
         plan_public_id: plans.public_id,
         plan_name: plans.name,
         plan_is_active: plans.is_active,
-        plan_price_monthly: plans.price_monthly,
-        plan_price_yearly: plans.price_yearly,
+        plan_price_amounts: planPriceAmounts(plans.id),
         plan_features: plans.features,
-        plan_included_seats: plans.included_seats,
         free_plan_public_id: freePlan.public_id,
         free_plan_name: freePlan.name,
         free_plan_is_active: freePlan.is_active,
-        free_plan_price_monthly: freePlan.price_monthly,
-        free_plan_price_yearly: freePlan.price_yearly,
+        free_plan_price_amounts: planPriceAmounts(freePlan.id),
         free_plan_features: freePlan.features,
-        free_plan_included_seats: freePlan.included_seats,
         // P270: the organization's not-deleted overrides, in the same read (BL2) — expired ones too;
         // `resolvePlanAccess` keeps those in force at its clock.
         overrides: sql<unknown>`(
@@ -423,7 +370,7 @@ export class SubscriptionRepository {
         freePlan,
         eq(
           freePlan.id,
-          sql`(SELECT ${plans.id} FROM ${plans} WHERE ${plans.is_active} AND ${plans.price_monthly} = 0 AND ${plans.price_yearly} = 0 ORDER BY ${plans.id} LIMIT 1)`,
+          sql`(SELECT ${plans.id} FROM ${plans} WHERE ${plans.is_active} AND ${not(planHasPaidPrice(plans.id))} ORDER BY ${plans.id} LIMIT 1)`,
         ),
       )
       .where(eq(organizations.public_id, organization_public_id))
@@ -449,20 +396,16 @@ export class SubscriptionRepository {
                 public_id: row.plan_public_id,
                 name: row.plan_name,
                 is_active: row.plan_is_active,
-                price_monthly: row.plan_price_monthly,
-                price_yearly: row.plan_price_yearly,
+                price_amounts: row.plan_price_amounts,
                 features: row.plan_features,
-                included_seats: row.plan_included_seats,
               }),
             },
       freePlan: toPlanAccessPlan({
         public_id: row.free_plan_public_id,
         name: row.free_plan_name,
         is_active: row.free_plan_is_active,
-        price_monthly: row.free_plan_price_monthly,
-        price_yearly: row.free_plan_price_yearly,
+        price_amounts: row.free_plan_price_amounts,
         features: row.free_plan_features,
-        included_seats: row.free_plan_included_seats,
       }),
       overrides: parseEntitlementOverrides(
         Array.isArray(row.overrides)
@@ -649,74 +592,6 @@ export class SubscriptionRepository {
   }
 
   /**
-   * The organizations the hourly seat reconcile must act on — read across tenants, so only under
-   * the retention maintenance context. `quantityDrift`: Stripe-backed, non-terminal subscriptions
-   * whose synced quantity (`seats`) differs from the seats in use (ACTIVE + INVITED, at least 1).
-   * `entitlementLapsed`: TEAM organizations without a paid entitlement (no ACTIVE / TRIALING
-   * subscription, and no dunning one still inside `dunningGraceDays`) holding more ACTIVE members
-   * than the Free plan allows (the cheapest active plan's `included_seats`; none when unlimited).
-   */
-  async findSeatReconcileCandidates(options: {
-    limit: number;
-    dunningGraceDays: number;
-  }): Promise<{ quantityDrift: string[]; entitlementLapsed: string[] }> {
-    const quantityDriftRows = await this.db()
-      .select({ public_id: organizations.public_id })
-      .from(subscriptions)
-      .innerJoin(organizations, eq(organizations.id, subscriptions.organization_id))
-      .where(
-        and(
-          isNull(organizations.deleted_at),
-          sql`${subscriptions.provider_subscription_id} IS NOT NULL`,
-          notInArray(subscriptions.status, [...INACTIVE_SUBSCRIPTION_STATUSES]),
-          sql`${subscriptions.seats} IS DISTINCT FROM GREATEST(1, (
-            SELECT count(*) FROM ${memberships}
-            WHERE ${memberships.organization_id} = ${subscriptions.organization_id}
-              AND ${memberships.deleted_at} IS NULL
-              AND ${memberships.status} IN (${MEMBERSHIP_STATUS.ACTIVE}, ${MEMBERSHIP_STATUS.INVITED})
-          ))`,
-        ),
-      )
-      .orderBy(subscriptions.id)
-      .limit(options.limit);
-    const entitlementLapsedRows = await this.db()
-      .select({ public_id: organizations.public_id })
-      .from(organizations)
-      .where(
-        and(
-          eq(organizations.type, 'TEAM'),
-          isNull(organizations.deleted_at),
-          sql`NOT EXISTS (
-            SELECT 1 FROM ${subscriptions}
-            WHERE ${subscriptions.organization_id} = ${organizations.id}
-              AND (
-                ${subscriptions.status} IN ('ACTIVE', 'TRIALING')
-                OR (
-                  ${subscriptions.status} IN ('PAST_DUE', 'UNPAID')
-                  AND ${subscriptions.current_period_end} + make_interval(days => ${options.dunningGraceDays}) > now()
-                )
-              )
-          )`,
-          sql`(
-            SELECT count(*) FROM ${memberships}
-            WHERE ${memberships.organization_id} = ${organizations.id}
-              AND ${memberships.deleted_at} IS NULL
-              AND ${memberships.status} = ${MEMBERSHIP_STATUS.ACTIVE}
-          ) > (
-            SELECT ${plans.included_seats} FROM ${plans}
-            WHERE ${plans.is_active} ORDER BY ${plans.price_monthly} ASC LIMIT 1
-          )`,
-        ),
-      )
-      .orderBy(organizations.id)
-      .limit(options.limit);
-    return {
-      quantityDrift: quantityDriftRows.map((row) => row.public_id),
-      entitlementLapsed: entitlementLapsedRows.map((row) => row.public_id),
-    };
-  }
-
-  /**
    * One page of the subscriptions the plan-state check must look at (BL17, BL24 — WC-59): read across
    * tenants, so only under the retention maintenance context (the subscriptions policy's `USING`
    * bypass arm). A row is due when (a) its dunning grace ended within the last `lookbackDays`, (b)
@@ -833,7 +708,7 @@ export class SubscriptionRepository {
         billing_cycle: subscriptions.billing_cycle,
         trial_end: subscriptions.trial_end,
         scheduled_plan_id: subscriptions.scheduled_plan_id,
-        downgrade_keep: subscriptions.downgrade_keep,
+        scheduled_billing_cycle: subscriptions.scheduled_billing_cycle,
       })
       .from(subscriptions)
       .where(eq(subscriptions.provider_subscription_id, provider_subscription_id))
@@ -924,9 +799,8 @@ export class SubscriptionRepository {
 }
 
 /**
- * {@link SubscriptionRepository} bound to a retention maintenance handle — the cross-tenant reads of
- * the seat reconcile ({@link SubscriptionRepository.findSeatReconcileCandidates}) and the plan-state
- * check's sweep ({@link SubscriptionRepository.listPlanStateCheckDue}).
+ * {@link SubscriptionRepository} bound to a retention maintenance handle — the cross-tenant read of
+ * the plan-state check's sweep ({@link SubscriptionRepository.listPlanStateCheckDue}).
  */
 export function createRetentionSubscriptionRepository(
   databaseHandle: WorkerDatabaseHandle,

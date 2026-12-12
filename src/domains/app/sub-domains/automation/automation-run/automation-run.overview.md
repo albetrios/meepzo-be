@@ -70,7 +70,8 @@ reader (the contact's "what happened").
   with) keeps `skipped` and that reason; a hide the same with `AUTOMATION_HIDE_SKIP_REASONS` and
   `hide_skip_reason` (`chk_automation_comment_logs_hide_skipped`, one-way); an expiry (`expired`,
   `plan_downgrade`, `reply_too_old`) is `expired`; any other skip and every `failed` is `failed` with
-  no reason. `plan_limit` (the 7-day expiry behind the month limit) stays `skipped` · `plan_limit` (D22).
+  no reason. `plan_limit` (the 7-day expiry behind the month limit) stays `skipped` · `plan_limit` (D22)
+  — history only since change-flowdm-no-limits (D21): nothing writes it, and the trace gives it no fix.
 - **Reply and hide results whatever the run's state** (AR1, AR2): a `public_reply` / `hide_comment`
   result reaches the comment log for any run that still exists — open, completed, cancelled, failed or
   expired — before the open-run check every other step keeps; a late result writes the log only and

@@ -1,5 +1,6 @@
 import type { OrganizationBillingContext } from '@/domains/tenancy/sub-domains/organization/organization.types.js';
 import type { PlanRecord } from '@/domains/billing/sub-domains/plan/plan.service.js';
+import type { PlanPriceCurrency } from '@/domains/billing/sub-domains/plan/plan.constants.js';
 
 /**
  * Authoritative initial state and identifiers returned by {@link PaymentProvider.createSubscription}.
@@ -25,20 +26,27 @@ export type PaymentProviderCreateResult =
 export interface PaymentProvider {
   isConfigured(): boolean;
 
+  /**
+   * The provider price of the plan's offered price in `currency` for `billingCycle`
+   * (`findActivePlanPrice`), or `null` when the plan has no such price or it has no provider price.
+   */
   getProviderPriceId(options: {
-    plan: PlanRecord;
+    plan: Pick<PlanRecord, 'prices'>;
+    currency: PlanPriceCurrency;
     billingCycle: 'monthly' | 'yearly';
   }): string | null;
 
   createSubscription(input: {
     organization: OrganizationBillingContext;
     plan: PlanRecord;
+    /** The currency charged — the price is the plan's in this currency (routes-final § 1.10). */
+    currency: PlanPriceCurrency;
     billingCycle: 'monthly' | 'yearly';
-    /** Seats billed from the first invoice (the organization's current members, at least 1). */
+    /**
+     * The quantity billed — always `STRIPE_SUBSCRIPTION_QUANTITY` (1): nothing bills per seat
+     * (change-flowdm-no-limits SB2).
+     */
     quantity?: number;
-    trialEnd?: string;
-    /** The no-card trial of a paid plan, in days (feat-instagram-dm-sending BL7); omitted otherwise. */
-    trialPeriodDays?: number;
     idempotencyKey?: string;
   }): Promise<PaymentProviderCreateResult>;
 
@@ -68,24 +76,25 @@ export interface PaymentProvider {
   }): Promise<void>;
 
   /**
-   * Sets the purchased seat quantity on the subscription (REQ-4). Synced out-of-band from the
-   * organization's member count by the seat-quantity-sync worker; idempotent via `idempotencyKey`.
-   */
-  updateSubscriptionQuantity(options: {
-    providerSubscriptionId: string;
-    quantity: number;
-    idempotencyKey?: string | undefined;
-  }): Promise<void>;
-
-  /**
    * Moves the subscription to `providerPriceId` at the end of its current period (a move down, BL5 —
-   * a Stripe subscription schedule, P77); a second call replaces the target.
+   * a Stripe subscription schedule, P77); a second call replaces the target. The new phase is billed
+   * at `STRIPE_SUBSCRIPTION_QUANTITY` (change-flowdm-no-limits SB2).
    */
   schedulePriceChangeAtPeriodEnd(options: {
     providerSubscriptionId: string;
     providerPriceId: string;
     idempotencyKey?: string | undefined;
   }): Promise<void>;
+
+  /**
+   * The provider's preview of {@link updateSubscriptionPrice} made now, without making it
+   * (change-billing-and-team D9): what the swap charges at once, in the currency's minor unit
+   * (cents, paise). `null` when the provider is not configured. Changes nothing.
+   */
+  previewPriceChange(options: {
+    providerSubscriptionId: string;
+    providerPriceId: string;
+  }): Promise<{ amountDueInMinorUnits: number } | null>;
 
   /** Takes back a scheduled price change, if any (BL5, BL15); the current price and period stay. */
   releaseScheduledPriceChange(options: {

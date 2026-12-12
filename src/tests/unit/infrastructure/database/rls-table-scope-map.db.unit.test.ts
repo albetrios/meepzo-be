@@ -31,6 +31,7 @@ const RLS_TABLE_SCOPE_MAP: Record<string, readonly string[]> = {
   'audit.dead_letter_jobs': [],
   'auth.mail_outbox': [],
   'auth.verification_tokens': [],
+  'billing.plan_prices': [],
   'billing.plans': [],
   'billing.stripe_subscription_tombstones': [],
   'billing.stripe_webhook_events': [],
@@ -150,6 +151,16 @@ const RLS_TABLE_SCOPE_MAP: Record<string, readonly string[]> = {
   ],
   // Tag events (3.B): the organization arm, plus the pick-up scan and the 8-day clean-up (CT17).
   'app.contact_tag_events': ['app.current_organization_public_id', 'app.global_retention_cleanup'],
+  // Custom contact properties and their values (feat-audience R7): the organization arm, plus the
+  // sweep arm in USING (the retention sweeps that clear an organization's rows read across them).
+  'app.contact_properties': ['app.current_organization_public_id', 'app.global_retention_cleanup'],
+  'app.contact_property_values': [
+    'app.current_organization_public_id',
+    'app.global_retention_cleanup',
+  ],
+  // Contact exports (feat-audience R11): the organization arm, plus the sweep arm in USING (the
+  // hourly clean-up deletes expired exports across organizations, CE7).
+  'app.contact_exports': ['app.current_organization_public_id', 'app.global_retention_cleanup'],
   // The channel connection: organization-scoped, plus the token check's sweep (MC10). Its token and
   // usage: the organization arm only — no sweep arm reads a token (MC9).
   'app.channel_accounts': ['app.current_organization_public_id', 'app.global_retention_cleanup'],

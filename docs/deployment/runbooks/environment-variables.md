@@ -418,7 +418,29 @@ Environment through `.env.<environment>` + `pnpm github:sync`.
 | --- | --- | --- | --- | --- |
 | `MEMBERSHIP_INVITATION_TOKEN_ECHO_ENABLED` | `false` | `true` (local QA accepts invitations without the email) | `false` unless QA needs it | `false` — enforced (refused outside `local` / `development`) |
 | `MAIL_RESERVED_DOMAIN_SKIP_ENABLED` | `false` | `true` (seeded `example.com` accounts never reach Resend, which refuses them with a 422) | `true` (the same seeded accounts) | `false` — enforced (refused outside `local` / `development`) |
-| `LAPSED_PLAN_READ_ONLY_ENABLED` | `false` | `false` (set `true` in `.env.local` to work on the grace and read-only screens) | `false` | `false` until organizations can pay — then `true`: a lapsed paid plan turns read-only once its grace ends (`BILLING_DUNNING_GRACE_DAYS` after the period end), a cancelled paid plan from its period end; Free never ends, so an organization that never paid stays active (owner decision D3). While read-only, only the automation go-live and the broadcast send answer `403 organization_read_only`. Default `false`. Not refined — switching it on is a launch decision, not a security posture |
+| `LAPSED_PLAN_READ_ONLY_ENABLED` | `false` | `false` (set `true` in `.env.local` to work on the grace and read-only screens) | `false` | `true` — set at the B4 deploy, the owner's step ([below](#switching-read-only-on-in-production-the-owners-step); change-billing-and-team D13): a lapsed paid plan turns read-only once its grace ends (`BILLING_DUNNING_GRACE_DAYS` after the period end), a cancelled paid plan from its period end; Free never ends, so an organization that never paid stays active (owner decision D3). While read-only, only the automation go-live and the broadcast send answer `403 organization_read_only`. The schema default stays `false`. Not refined — switching it on is a launch decision, not a security posture |
+
+#### Switching read-only on in production (the owner's step)
+
+`LAPSED_PLAN_READ_ONLY_ENABLED` is on in production from the B4 deploy (change-billing-and-team
+D13); the schema default stays `false`, so the hosted production environment carries the `true`.
+Writing a hosted value is an outside write, so the owner runs it (or Claude, only after the owner's
+yes), before the B4 release deploy:
+
+1. In the gitignored `.env.production`, under the `# GitHub Variables` half, set
+   `LAPSED_PLAN_READ_ONLY_ENABLED=true`.
+2. Push it to the `production` GitHub Environment:
+
+   ```bash
+   pnpm github:sync production --dry-run   # LAPSED_PLAN_READ_ONLY_ENABLED=true listed as a [variable]
+   pnpm github:sync production
+   ```
+
+The B4 release deploy's Railway service variables step then carries it to the API and the worker
+([§ 5](#5-editing-an-existing-value-operator)). From that deploy, every organization whose paid plan
+lapsed and whose grace is already over turns read-only at once. Then tick the read-only item of the
+[launch checklist](../launch-checklist.md). To turn it off again, set `false` (or remove the line —
+`false` is the default, so the sync prunes it), then sync and redeploy the same way.
 
 The allowed values and a description of each key are in [reference/env-catalog.md](../../reference/env-catalog.md).
 

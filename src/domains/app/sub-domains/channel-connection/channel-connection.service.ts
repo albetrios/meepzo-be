@@ -3,10 +3,8 @@ import {
   type OrganizationPrincipalDatabaseScope,
   withAppDatabaseContext,
 } from '@/infrastructure/database/contexts/database-context.js';
-import { buildPlanRefusal } from '@/domains/billing/sub-domains/entitlement/entitlement-refusal.util.js';
 import {
   type ChannelAccountEntitlementService,
-  readChannelAccountsMax,
   readEntitlementSnapshot,
 } from '@/domains/app/sub-domains/channel-account/channel-account-entitlement.util.js';
 import type { OrganizationService } from '@/domains/tenancy/sub-domains/organization/organization.service.js';
@@ -82,7 +80,6 @@ import {
 import type { ChannelConnectionTokenService } from './channel-connection-token.service.js';
 import type { ChannelConnectionUsageService } from './channel-connection-usage.service.js';
 import {
-  serializeChannelAccountPlanRoom,
   serializeChannelConnection,
   serializeChannelConnectionAccount,
   serializeMetaAd,
@@ -216,7 +213,7 @@ function toPickRaceError(error: unknown): unknown {
 /**
  * The channel connection service (routes-final § 1 — routes 1–5, 15, 40–42): starts a provider
  * login and a reconnect, finishes it into one connection per business with its token and reconnects
- * the business's accounts, picks accounts under the plan's limit, lists and reads connections,
+ * the business's accounts, picks any number of accounts, lists and reads connections,
  * disconnects a business, reads the ad picker (its ad accounts, then one ad account's ads) and breaks
  * a connection whose token Meta refuses (MC11).
  *
@@ -235,10 +232,11 @@ function toPickRaceError(error: unknown): unknown {
  * Failure modes:
  * - 1.9: `400 channel_connect_state_invalid`, `422 provider_code_invalid` /
  *   `provider_permissions_missing`, `409 instagram_connect_restart_required` /
- *   `channel_connection_business_mismatch` / `plan_account_limit` /
- *   `channel_connection_not_connected` / `instagram_account_connected_elsewhere` (a pick race),
- *   `404 channel_connection_not_found`, `503 instagram_unavailable` / `instagram_not_configured`.
- *   Nothing is saved when a step before the commit fails, and nothing stays when the commit fails.
+ *   `channel_connection_business_mismatch` / `channel_connection_not_connected` /
+ *   `instagram_account_connected_elsewhere` (a pick race), `404 channel_connection_not_found`,
+ *   `503 instagram_unavailable` / `instagram_not_configured` — no `plan_account_limit`: no plan
+ *   caps the accounts (change-flowdm-no-limits CC1). Nothing is saved when a step before the
+ *   commit fails, and nothing stays when the commit fails.
  *
  * Side effects:
  * - Writes the connection, its token and its accounts; Redis (the one-use login state); Meta calls.
@@ -341,7 +339,7 @@ export class ChannelConnectionService {
    * Algorithm: (1) read-and-delete the state (400 when it is not this caller's); (2) the code
    * exchange; (3) the business id, the assigned accounts and the granted permissions — a state of
    * route 40 for another business → 409; (4) a missing required permission → 422; (5) outside the
-   * transaction, which assigned account is live in another organization and the plan's limit; (6)
+   * transaction, which assigned account is live in another organization; (6)
    * one commit: the connection upserted `connected` with its scopes and the state's `config_id`
    * (P356), its token with its end (`expires_at` from Meta's `expires_in`, P355), every not-revoked
    * account of the organization in the assigned list attached and `connected` (their login stops
@@ -398,8 +396,6 @@ export class ChannelConnectionService {
       scope,
       providerAccountIds: login.assignedAccounts.map((account) => account.instagramUserId),
     });
-    const accountsMax = await this.readAccountsMax(scope);
-
     const committed = await withAppDatabaseContext({
       scope,
       callback: () => this.commitLogin({ scope, caller, provider, requestId, payload, login }),
@@ -430,10 +426,6 @@ export class ChannelConnectionService {
         ),
         reconnected_account_ids: committed.reconnected.map(({ account }) => account.publicId),
         marked_not_shared_account_ids: committed.markedNotShared,
-        plan_room: serializeChannelAccountPlanRoom({
-          accounts_max: accountsMax,
-          accounts_used: committed.accountsUsed,
-        }),
       },
     };
   }
@@ -570,10 +562,6 @@ export class ChannelConnectionService {
       organizationId: caller.organizationId,
       providerAccountIds: login.assignedAccounts.map((account) => account.instagramUserId),
     });
-    const accountsUsed = await this.accountPort.countLiveAccounts({
-      scope,
-      organizationId: caller.organizationId,
-    });
     const output = await this.toConnectionOutput({
       scope,
       organizationId: caller.organizationId,
@@ -585,7 +573,6 @@ export class ChannelConnectionService {
       reconnected,
       markedNotShared,
       here,
-      accountsUsed,
       output,
     };
   }
@@ -635,7 +622,7 @@ export class ChannelConnectionService {
    * Algorithm: one unit — the team read check, the connection (`404`; not `connected` → `409`) and its
    * token; outside it, Meta's assigned list (every page, capped); the accounts here and live elsewhere;
    * this connection's accounts Meta no longer lists (`not_shared_any_more`, only from a complete
-   * list); the plan room.
+   * list). No plan room — no plan caps the accounts (change-flowdm-no-limits CC2).
    * Failure modes: `404 channel_connection_not_found`, `409 channel_connection_not_connected`; a token
    * Meta refuses (190) breaks the connection, then `409`; Meta down → `503 instagram_unavailable`.
    * Side effects: Meta calls and their usage; a 190 breaks the connection (K2).
@@ -715,8 +702,6 @@ export class ChannelConnectionService {
           })
         ).filter((account) => !listed.has(account.providerAccountId))
       : [];
-    const accountsMax = await this.readAccountsMax(scope);
-    const accountsUsed = await this.accountPort.countLiveAccounts({ scope, organizationId });
     return {
       data: [
         ...assigned.accounts.map((account) =>
@@ -724,13 +709,7 @@ export class ChannelConnectionService {
         ),
         ...notSharedAnyMore.map(serializeNotSharedAnyMoreAsset),
       ],
-      meta: {
-        is_complete: assigned.isComplete,
-        plan_room: serializeChannelAccountPlanRoom({
-          accounts_max: accountsMax,
-          accounts_used: accountsUsed,
-        }),
-      },
+      meta: { is_complete: assigned.isComplete },
     };
   }
 
@@ -739,8 +718,8 @@ export class ChannelConnectionService {
    * `503` (an unconfigured Meta answers `is_configured: false`).
    *
    * @remarks
-   * Algorithm: one unit — the team read check, the plan room; the Meta settings read without
-   * throwing. `canManage` is the controller's read of the caller's `channel-account:manage`.
+   * Algorithm: one unit — the team read check; the Meta settings read without throwing. No plan
+   * room — no plan caps the accounts (change-flowdm-no-limits CC2). `canManage` is the controller's read of the caller's `channel-account:manage`.
    * Failure modes: `404 team_organization_required`. Side effects: none.
    */
   async getConnectOptions({
@@ -752,36 +731,31 @@ export class ChannelConnectionService {
     provider: ChannelConnectionProvider;
     canManage: boolean;
   }): Promise<ChannelConnectOptionsOutput> {
-    const organizationId = await withAppDatabaseContext({
+    await withAppDatabaseContext({
       scope,
       callback: () => this.requireReadableOrganization(scope),
     });
-    const accountsMax = await this.readAccountsMax(scope);
-    const accountsUsed = await this.accountPort.countLiveAccounts({ scope, organizationId });
     return {
       provider,
       is_configured: isMetaConfigured(),
       is_page_login_offered: readMetaPageConfigId() !== null,
       can_manage: canManage,
-      plan_room: serializeChannelAccountPlanRoom({
-        accounts_max: accountsMax,
-        accounts_used: accountsUsed,
-      }),
     };
   }
 
   /**
-   * Route 3 (MC7): connects the picked accounts under the plan's limit.
+   * Route 3 (MC7): connects the picked accounts — any number; no plan caps them
+   * (change-flowdm-no-limits CC1).
    *
    * @remarks
    * Algorithm: (1) the connection (`connected`, else 409) and its token; (2) outside any unit, the
    * assigned accounts re-read from Meta (P55) — a pick not there is `not_assigned` — the account
    * live in another organization `connected_elsewhere`, and one profile read per pick (3 s, fails
-   * open); the plan's limit, and during a trial the trial port; (3) one commit: the organization
-   * lock, the not-revoked count, the picks over the limit → `409 plan_account_limit` (nothing
-   * saved); each pick a new account with its settings — or the organization's revoked row back —
-   * with its lanes (R18) and trial rows (R24); a pick already live here `already_connected`; (4)
-   * after commit, each connected pick subscribed to the webhook fields (best effort).
+   * open); one plan read for whether a trial runs, and then the trial port; (3) one commit: the
+   * organization lock (the token check's clean-up takes it too), the connection re-checked; each
+   * pick a new account with its settings — or the organization's revoked row back — with its lanes
+   * (R18) and trial rows (R24); a pick already live here `already_connected`; (4) after commit,
+   * each connected pick subscribed to the webhook fields (best effort).
    * Failure modes: 1.9 for route 3. Side effects: the commit of step 3; Meta calls.
    */
   async pickAccounts({
@@ -851,13 +825,12 @@ export class ChannelConnectionService {
         }),
       );
     }
-    // One plan read for the pick (change-plan-gates AP4, P24): the limit (Free's 1 when it reads
-    // `null`, P39) and the trial end.
+    // One plan read for the pick (change-plan-gates AP4, P24): the trial end — no account limit
+    // (change-flowdm-no-limits CC1); the trial step stays until release 2 (CC4).
     const entitlement = await readEntitlementSnapshot({
       entitlementService: this.entitlementService,
       scope,
     });
-    const accountsMax = readChannelAccountsMax(entitlement);
     const isTrialing = entitlement.trialEndsAt !== null && this.trialPort !== undefined;
 
     const committed = await this.commitPick({
@@ -867,7 +840,6 @@ export class ChannelConnectionService {
       candidates,
       assignedById,
       profiles,
-      accountsMax,
       isTrialing,
     }).catch((error: unknown) => {
       throw toPickRaceError(error);
@@ -901,10 +873,6 @@ export class ChannelConnectionService {
       data: {
         channel_connection_id: connection.public_id,
         results,
-        plan_room: serializeChannelAccountPlanRoom({
-          accounts_max: accountsMax,
-          accounts_used: committed.accountsUsed,
-        }),
       },
       connectedAccountPublicIds: connectedAccounts.map((account) => account.publicId),
     };
@@ -1215,9 +1183,9 @@ export class ChannelConnectionService {
   }
 
   /**
-   * The pick's one commit (MC7 step 3): each new pick connected with its lanes; an account brought
-   * back from `revoked` also has its reconnect stops ended and its lanes woken
-   * (fix-reconnect-lane-wake P-D1).
+   * The pick's one commit (MC7 step 3): each new pick connected with its lanes, with no count of the
+   * organization's accounts (change-flowdm-no-limits CC1); an account brought back from `revoked`
+   * also has its reconnect stops ended and its lanes woken (fix-reconnect-lane-wake P-D1).
    */
   private async commitPick({
     scope,
@@ -1226,7 +1194,6 @@ export class ChannelConnectionService {
     candidates,
     assignedById,
     profiles,
-    accountsMax,
     isTrialing,
   }: {
     scope: OrganizationPrincipalDatabaseScope;
@@ -1235,14 +1202,12 @@ export class ChannelConnectionService {
     candidates: readonly string[];
     assignedById: ReadonlyMap<string, MetaAssignedInstagramAccount>;
     profiles: ReadonlyMap<string, InstagramAccountProfile | null>;
-    accountsMax: number;
     isTrialing: boolean;
   }): Promise<{
     picked: Map<
       string,
       { result: 'connected' | 'already_connected'; account: ChannelConnectionAccount }
     >;
-    accountsUsed: number;
   }> {
     const { organizationId } = caller;
     return withAppDatabaseContext({
@@ -1275,14 +1240,6 @@ export class ChannelConnectionService {
             .map((account) => account.providerAccountId),
         );
         const toConnect = candidates.filter((identifier) => !liveHere.has(identifier));
-        const liveCount = await this.accountPort.countLiveAccounts({ scope, organizationId });
-        if (liveCount + toConnect.length > accountsMax) {
-          throw buildPlanRefusal({
-            reason: 'plan_account_limit',
-            limit: accountsMax,
-            used: liveCount,
-          });
-        }
         if (isTrialing && toConnect.length > 0) {
           await this.trialPort?.assertAccountsMayTrial({ providerAccountIds: toConnect });
         }
@@ -1327,7 +1284,7 @@ export class ChannelConnectionService {
             providerAccountIds: toConnect,
           });
         }
-        return { picked, accountsUsed: liveCount + toConnect.length };
+        return { picked };
       },
     });
   }
@@ -1532,16 +1489,6 @@ export class ChannelConnectionService {
       if (changed) marked.push(account.publicId);
     }
     return marked;
-  }
-
-  /**
-   * The plan's `channel_accounts_max` — one entitlement resolve, `limit()` (change-plan-gates AP1),
-   * Free's 1 when it reads `null` (no plan in the catalog, P39).
-   */
-  private async readAccountsMax(scope: OrganizationPrincipalDatabaseScope): Promise<number> {
-    return readChannelAccountsMax(
-      await readEntitlementSnapshot({ entitlementService: this.entitlementService, scope }),
-    );
   }
 
   /** MC6: a connection a reconnect moved every account away from is revoked with its token. */

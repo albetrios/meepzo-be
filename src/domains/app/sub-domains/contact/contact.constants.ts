@@ -34,10 +34,17 @@ export const CONTACT_TAG_CHANGE_MAX_COUNT = 20;
 /** How many contact ids one bulk action names at most (CT7, P66). */
 export const CONTACT_BULK_ACTION_IDS_MAX_COUNT = 500;
 
-/** The most contacts one bulk action reaches; past it `422 contact_bulk_too_many` (CT7). */
+/**
+ * The most contacts one bulk action reaches; past it `422 contact_bulk_too_many` (CT7) — and the most
+ * ids a bulk delete's snapshot (`app.contact_bulk_actions.selected_contact_ids`, feat-audience
+ * AU-D34) holds. Mirrors `chk_contact_bulk_actions_selected_contact_ids` (migration
+ * `20261209170000_app_contact_bulk_actions_selected_contact_ids.sql`, `cardinality(...) <= 100000`):
+ * raising it needs a migration that replaces that CHECK, or every delete selecting more than the old
+ * cap fails its insert.
+ */
 export const CONTACT_BULK_ACTION_MATCH_MAX_COUNT = 100_000;
 
-/** The pieces the bulk job works in, one short commit each (CT7, plan's `TAG_BULK_PIECE`). */
+/** The pieces the bulk tag and pause actions work in, one short commit each (CT7, plan's `TAG_BULK_PIECE`). */
 export const CONTACT_BULK_ACTION_PIECE_SIZE = 500;
 
 /** The bulk actions route 21 takes (CT7). */
@@ -56,6 +63,48 @@ export const CONTACT_BULK_ACTIONS = [...CONTACT_ROUTE_BULK_ACTIONS, 'rename_tag'
 
 /** One of {@link CONTACT_BULK_ACTIONS}. */
 export type ContactBulkAction = (typeof CONTACT_BULK_ACTIONS)[number];
+
+/**
+ * Every kind a bulk action row stores (feat-audience CB3, CB7, CBC4): route 21's four actions,
+ * `rename_tag`, and `delete` — the bulk erase of `POST /app/contacts/bulk-deletions`, which route 21
+ * never accepts. Mirrors `chk_contact_bulk_actions_action`.
+ */
+export const CONTACT_BULK_ACTION_KINDS = [...CONTACT_BULK_ACTIONS, 'delete'] as const;
+
+/** One of {@link CONTACT_BULK_ACTION_KINDS}. */
+export type ContactBulkActionKind = (typeof CONTACT_BULK_ACTION_KINDS)[number];
+
+/**
+ * The pieces a bulk delete works in (feat-audience CB5, AU-A21): 100 contacts locked `FOR UPDATE`
+ * and erased in one commit — smaller than {@link CONTACT_BULK_ACTION_PIECE_SIZE}, as each erase runs
+ * every registered erasure step.
+ *
+ * @remarks
+ * Rationale: an erase writes many tables (her runs, messages, conversation, comments, recipients),
+ * so 100 keeps one piece's locks and commit short. Consequences of change: larger → longer locks on
+ * the contacts a running automation or route 20 waits for; smaller → more jobs per action. Last
+ * reviewed: 2026-12-09.
+ */
+export const CONTACT_BULK_DELETE_PIECE_SIZE = 100;
+
+/**
+ * How long a bulk delete may wait for its first piece (15 minutes from its row's `started_at`): a
+ * `running` delete row older than this with no piece committed — no cursor, nothing done — is ended
+ * `failed` by the resume duty instead of re-queued, erasing nobody (feat-audience AU-D34).
+ *
+ * @remarks
+ * Rationale: with `RESUME_SWEEPS_ENABLED` off, a first piece that cannot be queued ends its row
+ * `failed` and the owner gets the error (`5xx`) — but if that `failed` write fails too, the row stays
+ * `running` with no cursor; the day the flag is turned on, the duty would re-queue it and erase up to
+ * 100,000 contacts whose owner was told the delete did not happen. 15 minutes is well past the
+ * duty's own 2-minute cutoff (`CONTACT_BULK_ACTION_RESUME_AFTER_SECONDS`), so a normal recovery —
+ * a lost first add with the flag on, re-added on the duty's next round — still resumes; a queue
+ * outage or backlog that outlasts it fails a delete the owner was told is queued (fail closed: she
+ * deletes again). Consequences of change: shorter → more such outages fail a queued delete; longer →
+ * a longer window in which a delete whose owner got the error can still start. A delete that has
+ * committed a piece is never failed by this: it resumes from its cursor. Last reviewed: 2026-12-09.
+ */
+export const CONTACT_BULK_DELETE_START_DEADLINE_SECONDS = 15 * 60;
 
 /**
  * Days a finished bulk action's row (`app.contact_bulk_actions`) is kept after `finished_at`
@@ -109,6 +158,22 @@ export const CONTACT_USERNAME_MAX_LENGTH = 64;
 
 /** The most tags the contact list's `tags` filter takes (routes-final § 2.8). */
 export const CONTACT_LIST_TAGS_FILTER_MAX_COUNT = 10;
+
+/**
+ * The highest follower count a filter or condition names (feat-audience CT6) — the largest Postgres
+ * `integer`, the type of `contacts.followers_count`, so every stored count is within reach.
+ */
+export const CONTACT_FOLLOWERS_COUNT_MAX = 2_147_483_647;
+
+/**
+ * The contact list's `assignee` values (feat-audience CT4): `me` — her conversation is taken by the
+ * caller's active membership; `none` — nobody took it, or she has no conversation. A list and bulk
+ * filter only, never a segment condition (AU-D8: `me` depends on who is looking).
+ */
+export const CONTACT_ASSIGNEE_VALUES = ['me', 'none'] as const;
+
+/** One of {@link CONTACT_ASSIGNEE_VALUES}. */
+export type ContactAssignee = (typeof CONTACT_ASSIGNEE_VALUES)[number];
 
 /**
  * The event kinds that create or touch a contact (routes-final § 2.10): every one moves

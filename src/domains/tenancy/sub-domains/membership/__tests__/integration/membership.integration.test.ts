@@ -29,7 +29,7 @@ import { createTestUser } from '@/tests/factories/user.factory.js';
 import { createTestOrganization } from '@/tests/factories/organization.factory.js';
 import { createTestPlan } from '@/tests/factories/plan.factory.js';
 import { createTestSubscription } from '@/domains/billing/__tests__/factories/subscription.factory.js';
-import { subscriptions } from '@/domains/billing/sub-domains/subscription/subscription.schema.js';
+import { plans } from '@/domains/billing/sub-domains/plan/plan.schema.js';
 import {
   generateTestToken,
   generateTestTokenWithActiveSession,
@@ -47,6 +47,7 @@ import { membership_invitations } from '@/domains/tenancy/sub-domains/membership
 import { memberships } from '@/domains/tenancy/sub-domains/membership/membership.schema.js';
 import { roles } from '@/domains/tenancy/sub-domains/member-roles/member-role.schema.js';
 import { organizations } from '@/domains/tenancy/sub-domains/organization/organization.schema.js';
+import { users } from '@/domains/user/user.schema.js';
 import { hashInvitationToken } from '@/domains/tenancy/sub-domains/membership/membership-invitation/membership-invitation.token.js';
 import { generatePublicId } from '@/shared/utils/identity/public-id.util.js';
 import {
@@ -155,6 +156,99 @@ describe('Membership Sub-Domain — Integration', () => {
         [user.public_id]: true,
         [other.public_id]: false,
       });
+    });
+
+    it("shows each member's last activity on the embedded user, null when never (D12, AC-10)", async () => {
+      const { token, organization, user } = await createAuthorizedContext();
+      const other = await createTestUser();
+      const role = await createRoleWithPermissions({
+        organizationId: organization.id,
+        permissionCodes: [TENANCY_PERMISSIONS.ORGANIZATION_READ],
+      });
+      const otherMembership = await createMembership({
+        userId: other.id,
+        organizationId: organization.id,
+        roleId: role.id,
+      });
+      const lastActiveAt = new Date('2026-12-09T09:30:00.000Z');
+      await getOperatorDatabase()
+        .update(users)
+        .set({ last_active_at: lastActiveAt })
+        .where(eq(users.id, other.id));
+
+      const response = await injectAuthenticated(app, {
+        method: 'GET',
+        url: testApiPath('/tenancy/organization/memberships'),
+        token,
+      });
+      expect(response.statusCode).toBe(200);
+      const items = (
+        response.json() as { data: { user_id: string; user: { last_active_at: string | null } }[] }
+      ).data;
+      expect(
+        Object.fromEntries(items.map((item) => [item.user_id, item.user.last_active_at])),
+      ).toEqual({
+        [user.public_id]: null,
+        [other.public_id]: lastActiveAt.toISOString(),
+      });
+
+      const single = await injectAuthenticated(app, {
+        method: 'GET',
+        url: testApiPath(`/tenancy/organization/memberships/${otherMembership.public_id}`),
+        token,
+      });
+      expect(single.statusCode).toBe(200);
+      expect(
+        (single.json() as { data: { user: { last_active_at: string | null } } }).data.user
+          .last_active_at,
+      ).toBe(lastActiveAt.toISOString());
+    });
+
+    it("shows no last activity for an invitee or an ended member: the time is the user's across organizations (D12)", async () => {
+      const { token, organization } = await createAuthorizedContext();
+      const role = await createRoleWithPermissions({
+        organizationId: organization.id,
+        permissionCodes: [TENANCY_PERMISSIONS.ORGANIZATION_READ],
+      });
+      const invitee = await createTestUser();
+      const ended = await createTestUser();
+      await createMembership({
+        userId: invitee.id,
+        organizationId: organization.id,
+        roleId: role.id,
+        status: 'invited',
+      });
+      const endedMembership = await createMembership({
+        userId: ended.id,
+        organizationId: organization.id,
+        roleId: role.id,
+      });
+      await getOperatorDatabase()
+        .update(memberships)
+        .set({ deleted_at: new Date() })
+        .where(eq(memberships.id, endedMembership.id));
+      const activeElsewhere = new Date('2026-12-09T09:30:00.000Z');
+      for (const person of [invitee, ended]) {
+        await getOperatorDatabase()
+          .update(users)
+          .set({ last_active_at: activeElsewhere })
+          .where(eq(users.id, person.id));
+      }
+
+      const response = await injectAuthenticated(app, {
+        method: 'GET',
+        url: testApiPath('/tenancy/organization/memberships?include_ended=true'),
+        token,
+      });
+      expect(response.statusCode).toBe(200);
+      const byUser = Object.fromEntries(
+        (
+          response.json() as {
+            data: { user_id: string; user: { last_active_at: string | null } }[];
+          }
+        ).data.map((item) => [item.user_id, item.user.last_active_at]),
+      );
+      expect(byUser).toMatchObject({ [invitee.public_id]: null, [ended.public_id]: null });
     });
 
     it('answers a bad status filter as invalid input on the field, not as paging (USERS-M5)', async () => {
@@ -281,36 +375,21 @@ describe('Membership Sub-Domain — Integration', () => {
     });
   });
 
-  describe('POST /api/v1/tenancy/organization/memberships — REQ-4 seat enforcement', () => {
-    // Builds an organization whose owner+admin already holds a seat, optionally with an active subscription on
-    // a plan that grants `includedSeats` seats. Returns the admin token + a grantable member role.
-    async function createSeatLimitedContext(
-      includedSeats: number | null,
-      withSubscription: boolean,
-    ) {
+  describe('POST /api/v1/tenancy/organization/memberships — no seat limit (change-flowdm-no-limits MB1)', () => {
+    // Builds an organization whose owner holds the admin role. Returns the admin token + a grantable
+    // member role.
+    async function createTeamContext() {
       const admin = await createTestUser();
       const organization = await createTestOrganization({ ownerUserId: admin.id });
       const adminRole = await createRoleWithPermissions({
         organizationId: organization.id,
         permissionCodes: MEMBERSHIP_PERMISSIONS,
       });
-      // The owner's membership occupies one seat (ACTIVE).
       await createMembership({
         userId: admin.id,
         organizationId: organization.id,
         roleId: adminRole.id,
       });
-      if (withSubscription) {
-        const plan = await createTestPlan({ includedSeats });
-        // Local-only subscription so the seat check never touches Stripe.
-        await createTestSubscription({
-          organizationId: organization.id,
-          planId: plan.id,
-          status: 'ACTIVE',
-          provider: null,
-          providerSubscriptionId: null,
-        });
-      }
       const { token: adminToken } = await generateTestTokenWithActiveSession(app, admin.public_id, {
         organizationPublicId: organization.public_id,
       });
@@ -328,132 +407,39 @@ describe('Membership Sub-Domain — Integration', () => {
         url: testApiPath('/tenancy/organization/memberships'),
         token: adminToken,
         headers: { 'x-idempotency-key': `idem-${randomUUID()}` },
-        payload: { emails: [`seat-${randomUUID()}@test.com`], role_ids: [memberRolePublicId] },
+        payload: { emails: [`member-${randomUUID()}@test.com`], role_ids: [memberRolePublicId] },
       });
     }
 
-    async function createIncompleteSubscriptionContext() {
-      await createTestPlan({ priceMonthly: '0.00', priceYearly: '0.00', includedSeats: 1 });
-      const context = await createSeatLimitedContext(5, true);
+    it('still invites into a plan whose stored included_seats is 1 — no code reads it', async () => {
+      // Release 1 keeps the column (D12): a stale value must not cap the team. The owner already
+      // holds the "one seat", so a seat check would have refused this invite.
+      const { organization, adminToken, memberRole } = await createTeamContext();
+      const plan = await createTestPlan();
       await getOperatorDatabase()
-        .update(subscriptions)
-        .set({ status: 'INCOMPLETE' })
-        .where(eq(subscriptions.organization_id, context.organization.id));
-      return context;
-    }
-
-    it('denies an incomplete subscription invite without writes, then allows it after local fixture activation', async () => {
-      const { organization, adminToken, memberRole } = await createIncompleteSubscriptionContext();
-      const denied = await inviteMember(adminToken, memberRole.public_id);
-      expect(denied.statusCode).toBe(409);
-      expect((denied.json() as { error: { reason?: string } }).error.reason).toBe(
-        'seat_limit_reached',
-      );
-      const [membershipCount] = await getOperatorDatabase()
-        .select({ count: count() })
-        .from(memberships)
-        .where(eq(memberships.organization_id, organization.id));
-      expect(membershipCount!.count).toBe(1);
-      const invitations = await getOperatorDatabase().select().from(membership_invitations);
-      expect(invitations).toHaveLength(0);
-
-      // This is a local database fixture transition, separate from Stripe reconciliation.
-      await getOperatorDatabase()
-        .update(subscriptions)
-        .set({ status: 'ACTIVE' })
-        .where(eq(subscriptions.organization_id, organization.id));
-      const allowed = await inviteMember(adminToken, memberRole.public_id);
-      expect(allowed.statusCode).toBe(200);
-      const createdId = (allowed.json() as { data: { results: { membership_id: string }[] } }).data
-        .results[0]!.membership_id;
-      const [created] = await getOperatorDatabase()
-        .select()
-        .from(memberships)
-        .where(eq(memberships.public_id, createdId));
-      expect(created!.organization_id).toBe(organization.id);
-      expect(created!.status).toBe('invited');
-      expect(await getOperatorDatabase().select().from(membership_invitations)).toHaveLength(1);
-    });
-
-    it('preserves a suspended member under incomplete billing, then reactivates that member after local fixture activation', async () => {
-      const { organization, adminToken, memberRole } = await createIncompleteSubscriptionContext();
-      const member = await createTestUser();
-      const suspended = await createMembership({
-        userId: member.id,
+        .update(plans)
+        .set({ included_seats: 1 })
+        .where(eq(plans.id, plan.id));
+      await createTestSubscription({
         organizationId: organization.id,
-        roleId: memberRole.id,
-        status: 'suspended',
+        planId: plan.id,
+        status: 'ACTIVE',
+        provider: null,
+        providerSubscriptionId: null,
       });
-      const reactivate = () =>
-        injectAuthenticated(app, {
-          method: 'PATCH',
-          url: testApiPath(`/tenancy/organization/memberships/${suspended.public_id}`),
-          token: adminToken,
-          headers: { 'x-idempotency-key': `idem-${randomUUID()}` },
-          payload: { status: 'active' },
-        });
-      const denied = await reactivate();
-      expect(denied.statusCode).toBe(409);
-      expect((denied.json() as { error: { reason?: string } }).error.reason).toBe(
-        'seat_limit_reached',
-      );
-      const [unchanged] = await getOperatorDatabase()
-        .select()
-        .from(memberships)
-        .where(eq(memberships.id, suspended.id));
-      expect(unchanged!.status).toBe('suspended');
-
-      // The same owned fixture gains its paid allowance only after activation.
-      await getOperatorDatabase()
-        .update(subscriptions)
-        .set({ status: 'ACTIVE' })
-        .where(eq(subscriptions.organization_id, organization.id));
-      const allowed = await reactivate();
-      expect(allowed.statusCode).toBe(200);
-      const [changed] = await getOperatorDatabase()
-        .select()
-        .from(memberships)
-        .where(eq(memberships.id, suspended.id));
-      expect(changed!.status).toBe('active');
+      const response = await inviteMember(adminToken, memberRole.public_id);
+      expect(response.statusCode, response.body).toBe(200);
+      const [line] = (response.json() as { data: { results: { result: string }[] } }).data.results;
+      expect(line!.result).toBe('invited');
     });
 
-    it('keeps the plan seat limit after seat sync records the billed quantity', async () => {
-      const { organization, adminToken, memberRole } = await createSeatLimitedContext(5, true);
-      expect((await inviteMember(adminToken, memberRole.public_id)).statusCode).toBe(200);
-
-      // The seat-sync worker's write: the billed quantity follows the member count.
-      await app.billingDomain.subscriptionService.syncSeatQuantityForOrganization({
-        organization_public_id: organization.public_id,
-      });
-      const [synced] = await getOperatorDatabase()
-        .select({ seats: subscriptions.seats })
-        .from(subscriptions)
-        .where(eq(subscriptions.organization_id, organization.id));
-      expect(synced!.seats).toBe(2);
-
-      // The synced quantity is not an allowance: the 5-seat plan still admits a third member.
-      expect((await inviteMember(adminToken, memberRole.public_id)).statusCode).toBe(200);
-    });
-
-    // Undoing a removal puts the member back in a seat, so it passes the same seat check as an add.
-    async function removeThenRestore({
-      organizationId,
-      adminToken,
-      memberRoleId,
-      fillTheFreedSeat,
-      memberRolePublicId,
-    }: {
-      organizationId: number;
-      adminToken: string;
-      memberRoleId: number;
-      fillTheFreedSeat: boolean;
-      memberRolePublicId: string;
-    }) {
+    it('restores a removed member', async () => {
+      const { organization, adminToken, memberRole } = await createTeamContext();
       const member = await createTestUser();
       const membership = await createMembership({
         userId: member.id,
-        organizationId,
-        roleId: memberRoleId,
+        organizationId: organization.id,
+        roleId: memberRole.id,
       });
       const removed = await injectAuthenticated(app, {
         method: 'DELETE',
@@ -463,187 +449,14 @@ describe('Membership Sub-Domain — Integration', () => {
         token: adminToken,
       });
       expect(removed.statusCode, removed.body).toBe(204);
-      if (fillTheFreedSeat) {
-        expect((await inviteMember(adminToken, memberRolePublicId)).statusCode).toBe(200);
-      }
-      return injectAuthenticated(app, {
+      const response = await injectAuthenticated(app, {
         method: 'POST',
         url: testApiPath(`/tenancy/organization/memberships/${membership.public_id}/restore`),
         token: adminToken,
         headers: { 'x-idempotency-key': `idem-${randomUUID()}` },
         payload: {},
       });
-    }
-
-    it('returns 409 seat_limit_reached when restoring a removed member onto a full plan', async () => {
-      // Plan grants 2 seats: the owner and a member. The member is removed, the freed seat is taken
-      // by an invite, and undoing the removal would make three on a two-seat plan.
-      const { organization, adminToken, memberRole } = await createSeatLimitedContext(2, true);
-      const response = await removeThenRestore({
-        organizationId: organization.id,
-        adminToken,
-        memberRoleId: memberRole.id,
-        memberRolePublicId: memberRole.public_id,
-        fillTheFreedSeat: true,
-      });
-      expect(response.statusCode, response.body).toBe(409);
-      expect((response.json() as { error: { reason?: string } }).error.reason).toBe(
-        'seat_limit_reached',
-      );
-    });
-
-    it('restores a removed member while the plan still has the seat', async () => {
-      const { organization, adminToken, memberRole } = await createSeatLimitedContext(2, true);
-      const response = await removeThenRestore({
-        organizationId: organization.id,
-        adminToken,
-        memberRoleId: memberRole.id,
-        memberRolePublicId: memberRole.public_id,
-        fillTheFreedSeat: false,
-      });
       expect(response.statusCode, response.body).toBe(200);
-    });
-
-    it.each(['INCOMPLETE', 'PAUSED'] as const)(
-      'holds an organization whose subscription is %s to the Free ceiling, not its plan',
-      async (status) => {
-        // A 25-seat plan whose first payment never landed (INCOMPLETE) or that is paused has not
-        // earned its seats: the cheapest active plan — a one-seat Free plan — is the ceiling, and the
-        // owner already fills it.
-        const { organization, adminToken, memberRole } = await createSeatLimitedContext(
-          null,
-          false,
-        );
-        await createTestPlan({ includedSeats: 1, priceMonthly: '0.00', priceYearly: '0.00' });
-        const paidPlan = await createTestPlan({ includedSeats: 25 });
-        await createTestSubscription({
-          organizationId: organization.id,
-          planId: paidPlan.id,
-          status,
-          provider: null,
-          providerSubscriptionId: null,
-        });
-        const response = await inviteMember(adminToken, memberRole.public_id);
-        expect(response.statusCode, response.body).toBe(409);
-        expect((response.json() as { error: { reason?: string } }).error.reason).toBe(
-          'seat_limit_reached',
-        );
-      },
-    );
-
-    it('returns 409 seat_limit_reached when the plan seat limit is already filled', async () => {
-      // Plan grants 1 seat; the owner already occupies it, so the next add must be rejected.
-      const { adminToken, memberRole } = await createSeatLimitedContext(1, true);
-      const response = await inviteMember(adminToken, memberRole.public_id);
-      expect(response.statusCode).toBe(409);
-      const body = response.json() as { error: { reason?: string } };
-      expect(body.error.reason).toBe('seat_limit_reached');
-      // The plan refusal contract (P269): the one seat, held by the owner.
-      expect(body.error).toMatchObject({ limit: 1, used: 1, upgrade_required: true });
-      // change-plan-gates SE2: the body the entitlement module's refusal builder answers is the one
-      // membership built itself before — every field, its value and its order.
-      expect(body.error).toEqual({
-        type: 'request_error',
-        code: 'conflict',
-        reason: 'seat_limit_reached',
-        detail:
-          "Your plan's seat limit (1) has been reached. Upgrade your plan or remove a member before adding another.",
-        limit: 1,
-        used: 1,
-        upgrade_required: true,
-        documentation_url: expect.stringMatching(/\/errors\/conflict$/),
-      });
-      expect(Object.keys(body.error)).toEqual([
-        'type',
-        'code',
-        'reason',
-        'detail',
-        'limit',
-        'used',
-        'upgrade_required',
-        'documentation_url',
-      ]);
-    });
-
-    it('allows the add when the plan still has free seats', async () => {
-      // Plan grants 5 seats; only the owner is using one, so adding a member succeeds.
-      const { adminToken, memberRole } = await createSeatLimitedContext(5, true);
-      const response = await inviteMember(adminToken, memberRole.public_id);
-      expect(response.statusCode).toBe(200);
-    });
-
-    it('allows the add when no billing is configured at all (empty plan catalog → unlimited)', async () => {
-      // No subscription AND no plan catalog → the Free-tier ceiling resolves to null (unlimited), so
-      // a deployment with no plans seeded imposes no cap. F3 only bites once a catalog exists.
-      const { adminToken, memberRole } = await createSeatLimitedContext(null, false);
-      const response = await inviteMember(adminToken, memberRole.public_id);
-      expect(response.statusCode).toBe(200);
-    });
-
-    it('caps an unsubscribed organization at the Free-tier ceiling when a plan catalog exists (F3)', async () => {
-      // A plan catalog exists (cheapest active plan grants 1 seat) but the organization has NO subscription.
-      // Its entitlement falls to the Free-tier ceiling, so the owner's seat fills it and the next add
-      // is rejected — "no members until you subscribe".
-      const { adminToken, memberRole } = await createSeatLimitedContext(null, false);
-      await createTestPlan({ includedSeats: 1 });
-      const response = await inviteMember(adminToken, memberRole.public_id);
-      expect(response.statusCode).toBe(409);
-      expect((response.json() as { error: { reason?: string } }).error.reason).toBe(
-        'seat_limit_reached',
-      );
-    });
-
-    it('counts an outstanding INVITED membership against the seat limit', async () => {
-      // Plan grants 2 seats: owner (1) + one invite (1) = full; a second invite must 409.
-      const { adminToken, memberRole } = await createSeatLimitedContext(2, true);
-      const first = await inviteMember(adminToken, memberRole.public_id);
-      expect(first.statusCode).toBe(200);
-      const second = await inviteMember(adminToken, memberRole.public_id);
-      expect(second.statusCode).toBe(409);
-      expect((second.json() as { error: { reason?: string } }).error.reason).toBe(
-        'seat_limit_reached',
-      );
-    });
-
-    // F1: a SUSPENDED membership is not counted toward the seat cap, so reactivating it
-    // (SUSPENDED -> ACTIVE via PATCH) re-consumes a seat and must pass the same seat check as add.
-    async function reactivateSuspendedMember(
-      organizationId: number,
-      adminToken: string,
-      memberRoleId: number,
-    ) {
-      const member = await createTestUser();
-      const suspended = await createMembership({
-        userId: member.id,
-        organizationId,
-        roleId: memberRoleId,
-        status: 'suspended',
-      });
-      return injectAuthenticated(app, {
-        method: 'PATCH',
-        url: testApiPath(`/tenancy/organization/memberships/${suspended.public_id}`),
-        token: adminToken,
-        headers: { 'x-idempotency-key': `idem-${randomUUID()}` },
-        payload: { status: 'active' },
-      });
-    }
-
-    it('returns 409 seat_limit_reached when reactivating a SUSPENDED member would exceed the cap (F1)', async () => {
-      // Plan grants 1 seat; the owner occupies it. The SUSPENDED member does not count, but
-      // reactivating it would make 2 ACTIVE on a 1-seat plan — must be rejected.
-      const { organization, adminToken, memberRole } = await createSeatLimitedContext(1, true);
-      const response = await reactivateSuspendedMember(organization.id, adminToken, memberRole.id);
-      expect(response.statusCode).toBe(409);
-      expect((response.json() as { error: { reason?: string } }).error.reason).toBe(
-        'seat_limit_reached',
-      );
-    });
-
-    it('allows reactivating a SUSPENDED member when the plan still has a free seat (F1)', async () => {
-      // Plan grants 5 seats; only the owner is active, so reactivation fits under the cap.
-      const { organization, adminToken, memberRole } = await createSeatLimitedContext(5, true);
-      const response = await reactivateSuspendedMember(organization.id, adminToken, memberRole.id);
-      expect(response.statusCode).toBe(200);
     });
   });
 
@@ -826,6 +639,109 @@ describe('Membership Sub-Domain — Integration', () => {
         .from(memberships)
         .where(eq(memberships.id, membership!.id));
       expect(row!.role_id).toBe(toRole.id);
+    });
+
+    // change-billing-and-team D11: a member cannot change their own roles; the owner is exempt.
+    async function createNonOwnerAdminContext() {
+      const {
+        organization,
+        token: ownerToken,
+        membership: ownerMembership,
+      } = await createAuthorizedContext();
+      const admin = await createTestUser({ email: `self-admin-${randomUUID()}@test.com` });
+      const adminRole = await createRoleWithPermissions({
+        organizationId: organization.id,
+        permissionCodes: MEMBERSHIP_PERMISSIONS,
+      });
+      const adminMembership = await createMembership({
+        userId: admin.id,
+        organizationId: organization.id,
+        roleId: adminRole.id,
+      });
+      const adminToken = await generateTestToken({
+        userId: admin.public_id,
+        organizationPublicId: organization.public_id,
+        stepUp: true,
+      });
+      // A role with no codes, so the grant guard always passes and only the own-role rule decides.
+      const emptyRole = await createRoleWithPermissions({
+        organizationId: organization.id,
+        permissionCodes: [],
+      });
+      return {
+        organization,
+        ownerToken,
+        ownerMembership,
+        adminToken,
+        adminRole,
+        adminMembership,
+        emptyRole,
+      };
+    }
+
+    it('refuses a member changing their own roles with 403 own_role_fixed (D11)', async () => {
+      const { adminToken, adminRole, adminMembership, emptyRole } =
+        await createNonOwnerAdminContext();
+
+      const response = await injectAuthenticated(app, {
+        method: 'PATCH',
+        url: testApiPath(`/tenancy/organization/memberships/${adminMembership.public_id}`),
+        token: adminToken,
+        payload: { role_ids: [emptyRole.public_id] },
+      });
+      expect(response.statusCode).toBe(403);
+      expect((response.json() as { error: { reason?: string } }).error.reason).toBe(
+        'own_role_fixed',
+      );
+
+      const [row] = await getOperatorDatabase()
+        .select()
+        .from(memberships)
+        .where(eq(memberships.id, adminMembership.id));
+      expect(row!.role_id).toBe(adminRole.id);
+    });
+
+    it('lets a member send their current roles back with a profile edit (D11)', async () => {
+      const { adminToken, adminRole, adminMembership } = await createNonOwnerAdminContext();
+
+      const response = await injectAuthenticated(app, {
+        method: 'PATCH',
+        url: testApiPath(`/tenancy/organization/memberships/${adminMembership.public_id}`),
+        token: adminToken,
+        payload: { role_ids: [adminRole.public_id], tone: 'mint' },
+      });
+      expect(response.statusCode).toBe(200);
+      const body = response.json() as { data: { role_ids: string[]; tone: string } };
+      expect(body.data.role_ids).toEqual([adminRole.public_id]);
+      expect(body.data.tone).toBe('mint');
+    });
+
+    it("lets the owner set their own extra roles and another admin's roles change (D11)", async () => {
+      const { ownerToken, ownerMembership, adminMembership, emptyRole } =
+        await createNonOwnerAdminContext();
+      const ownerMainRole = await getOperatorDatabase()
+        .select({ public_id: roles.public_id })
+        .from(roles)
+        .where(eq(roles.id, ownerMembership.role_id));
+
+      const ownExtra = await injectAuthenticated(app, {
+        method: 'PATCH',
+        url: testApiPath(`/tenancy/organization/memberships/${ownerMembership.public_id}`),
+        token: ownerToken,
+        payload: { role_ids: [ownerMainRole[0]!.public_id, emptyRole.public_id] },
+      });
+      expect(ownExtra.statusCode).toBe(200);
+
+      const otherMember = await injectAuthenticated(app, {
+        method: 'PATCH',
+        url: testApiPath(`/tenancy/organization/memberships/${adminMembership.public_id}`),
+        token: ownerToken,
+        payload: { role_ids: [emptyRole.public_id] },
+      });
+      expect(otherMember.statusCode).toBe(200);
+      expect((otherMember.json() as { data: { role_ids: string[] } }).data.role_ids).toEqual([
+        emptyRole.public_id,
+      ]);
     });
   });
 

@@ -5,6 +5,7 @@ import {
   withAppDatabaseContext,
 } from '@/infrastructure/database/contexts/database-context.js';
 import { resolveBroadcastAutomationsOrCancel } from '@/domains/app/sub-domains/broadcast/broadcast-automation-check.service.js';
+import { BroadcastSegmentConditionService } from '@/domains/app/sub-domains/broadcast/broadcast-segment/broadcast-segment-condition.service.js';
 import { broadcasts } from '@/domains/app/sub-domains/broadcast/broadcast.schema.js';
 import type { SegmentConditions } from '@/domains/app/sub-domains/broadcast/broadcast-segment/broadcast-segment.dto.js';
 import { insertAutomation } from '@/domains/app/sub-domains/automation/__tests__/factories/automation.factory.js';
@@ -75,6 +76,7 @@ describe('resolveBroadcastAutomationsOrCancel — clicked_link ids', () => {
         resolveBroadcastAutomationsOrCancel({
           databaseHandle,
           scope: scope(),
+          conditionService: new BroadcastSegmentConditionService(),
           organizationId: organization.id,
           channelAccountId: account.channel_account_id,
           broadcastId,
@@ -97,7 +99,7 @@ describe('resolveBroadcastAutomationsOrCancel — clicked_link ids', () => {
       ],
     };
     const sending = await insertBroadcast({ conditions, status: 'sending', mode: 'now' });
-    expect(await resolve(sending.id, conditions)).toEqual(
+    expect((await resolve(sending.id, conditions))?.automationIds).toEqual(
       new Map([
         [automation.public_id, automation.id],
         [earlier.public_id, earlier.id],

@@ -17,7 +17,6 @@ import {
 import { NOTIFICATION_WEEKLY_SUMMARY_SWEEP_JOB_NAME } from '@/domains/notify/sub-domains/notification/workers/notification-weekly-summary.constants.js';
 import { NOTIFICATION_QUEUE_NAME } from '@/domains/notify/sub-domains/notification/queues/notification.queue.js';
 import { INSTAGRAM_OWNER_PROBLEM_EMAIL_JOB_NAME } from '@/domains/app/sub-domains/instagram-sending/workers/instagram-owner-problem-email.constants.js';
-import { MESSAGE_MONTH_NOTICE_CHECK_JOB_NAME } from '@/domains/app/sub-domains/instagram-sending/workers/message-month-notice-check.constants.js';
 import { INSTAGRAM_CONVERSATION_WINDOW_CHECK_JOB_NAME } from '@/domains/app/sub-domains/instagram-conversation/workers/instagram-conversation-window-check.constants.js';
 import {
   HEALTH_EVALUATION_SWEEP_CRON,
@@ -48,9 +47,6 @@ import {
   DEFAULT_DLQ_AUTO_RETRY_CRON,
 } from '@/infrastructure/queue/dlq/dlq-auto-retry.constants.js';
 import { STRIPE_WEBHOOK_EVENT_RECLAIM_QUEUE_NAME } from '@/domains/billing/sub-domains/stripe-webhook/workers/stripe-webhook-event-reclaim.constants.js';
-import { SUBSCRIPTION_SEAT_RECONCILE_JOB_NAME } from '@/domains/billing/sub-domains/subscription/workers/subscription-seat-reconcile.constants.js';
-import { SUBSCRIPTION_SEAT_SYNC_QUEUE_NAME } from '@/domains/billing/sub-domains/subscription/queues/subscription-seat-sync.queue.js';
-import { BILLING_SEAT_SYNC_ENABLED } from '@/domains/billing/sub-domains/subscription/subscription.constants.js';
 import { SUBSCRIPTION_PLAN_STATE_CHECK_QUEUE_NAME } from '@/domains/billing/sub-domains/subscription/queues/subscription-plan-state-check.queue.js';
 import {
   SUBSCRIPTION_PLAN_STATE_CHECK_CRON,
@@ -191,7 +187,7 @@ const DEFAULT_WEBHOOK_TOMBSTONE_RETENTION_CRON = '47 5 * * *';
 const DEFAULT_WEBHOOK_DELIVERY_ATTEMPT_RETENTION_CRON = '40 3 * * *';
 const DEFAULT_ORGANIZATION_NOTIFICATION_POLICY_TOMBSTONE_RETENTION_CRON = '48 5 * * *';
 const DEFAULT_MEMBERSHIP_TOMBSTONE_RETENTION_CRON = '50 5 * * *';
-/** Daily: invited memberships whose invite expired more than 7 days ago free their seat (launch D84). */
+/** Daily: invited memberships whose invite expired more than 7 days ago end (launch D84). */
 const DEFAULT_MEMBERSHIP_INVITATION_EXPIRY_CRON = '10 4 * * *';
 const DEFAULT_MEMBER_ROLE_TOMBSTONE_RETENTION_CRON = '51 5 * * *';
 const DEFAULT_ORGANIZATION_API_KEY_TOMBSTONE_RETENTION_CRON = '52 5 * * *';
@@ -211,8 +207,6 @@ const DEFAULT_STRIPE_WEBHOOK_EVENT_CATCHUP_CRON = '*/15 * * * *';
 const DEFAULT_WEBHOOK_DELIVERY_RECLAIM_CRON = '*/5 * * * *';
 /** Every five minutes, like the other lost-enqueue sweeps: a user is waiting for the export. */
 const DEFAULT_USER_DATA_EXPORT_RECLAIM_CRON = '*/5 * * * *';
-/** Hourly: lost seat-sync enqueues and lapsed dunning entitlements. */
-const DEFAULT_SUBSCRIPTION_SEAT_RECONCILE_CRON = '17 * * * *';
 /**
  * Every minute (feat-instagram-dm-sending WH17, worker-changes WC-12): the Instagram accounts whose
  * events still wait a minute after they arrived go back to intake, and the `failed` events whose
@@ -243,9 +237,8 @@ const DEFAULT_AUTOMATION_BACKFILL_WATCH_CRON = '*/10 * * * *';
  * task per account with a live waiting "my next post" automation — Meta sends no new-post event.
  */
 const DEFAULT_AUTOMATION_NEXT_POST_LINKING_CRON = '*/15 * * * *';
-/** Every minute (WC-56, WC-57, P94): the owners' problem emails and the month notices' backup check. */
+/** Every minute (WC-57, P94): the owners' problem emails. */
 const DEFAULT_INSTAGRAM_OWNER_PROBLEM_EMAIL_CRON = '* * * * *';
-const DEFAULT_MESSAGE_MONTH_NOTICE_CHECK_CRON = '* * * * *';
 /** The team inbox's window-closing check (feat-instagram-inbox WC-9): every five minutes. */
 const DEFAULT_INSTAGRAM_CONVERSATION_WINDOW_CHECK_CRON = '*/5 * * * *';
 /** Hourly (UN12): the weekly summary's sweep finds the organizations whose Monday 09:00 it is. */
@@ -527,20 +520,6 @@ function getRecoverySweepScheduledJobs(timezone: string | undefined): ScheduledJ
           env.STRIPE_WEBHOOK_EVENT_CATCHUP_CRON ?? DEFAULT_STRIPE_WEBHOOK_EVENT_CATCHUP_CRON,
       },
     }),
-    // Off with the seat sync (BL9, WC-65 — feat-instagram-dm-sending R52): members are unlimited.
-    ...(BILLING_SEAT_SYNC_ENABLED
-      ? [
-          withSchedulerTimezone({
-            timezone,
-            job: {
-              queueName: SUBSCRIPTION_SEAT_SYNC_QUEUE_NAME,
-              schedulerId: 'subscription-seat-reconcile',
-              jobName: SUBSCRIPTION_SEAT_RECONCILE_JOB_NAME,
-              cronPattern: DEFAULT_SUBSCRIPTION_SEAT_RECONCILE_CRON,
-            },
-          }),
-        ]
-      : []),
     // feat-instagram-dm-sending BL17 (WC-59): the plan-state check sweeps every 15 minutes — a
     // grace that ended, the trial notices, a subscription on a switched-off plan row.
     withSchedulerTimezone({
@@ -658,15 +637,16 @@ function getInstagramIntakeSweepScheduledJobs(timezone: string | undefined): Sch
 }
 
 /**
- * The notices' scheduled runs (feat-instagram-dm-sending WC-56–WC-58, ROUTE row R53): the owners'
- * problem emails and the month notices' backup check every minute on the intake queue, and the
+ * The notices' scheduled runs (feat-instagram-dm-sending WC-57, WC-58, ROUTE row R53): the owners'
+ * problem emails every minute on the intake queue, and the
  * weekly summary's hourly sweep on the notification queue — in the order {@link getScheduledJobs} registers
  * them.
  */
 function getNoticeScheduledJobs(timezone: string | undefined): ScheduledJob[] {
   return [
-    // The owners' problem emails and the month notices' backup check ride the same queue (R53),
-    // each its own every-minute run (WC-57, WC-56).
+    // The owners' problem emails ride the intake queue (R53), every minute (WC-57). The month
+    // notices' backup check is gone (change-flowdm-no-limits IS4); its scheduler is removed from
+    // Redis at boot by `reconcileOrphanSchedulers`.
     withSchedulerTimezone({
       timezone,
       job: {
@@ -674,15 +654,6 @@ function getNoticeScheduledJobs(timezone: string | undefined): ScheduledJob[] {
         schedulerId: 'instagram-owner-problem-email',
         jobName: INSTAGRAM_OWNER_PROBLEM_EMAIL_JOB_NAME,
         cronPattern: DEFAULT_INSTAGRAM_OWNER_PROBLEM_EMAIL_CRON,
-      },
-    }),
-    withSchedulerTimezone({
-      timezone,
-      job: {
-        queueName: INSTAGRAM_WEBHOOK_QUEUE_NAME,
-        schedulerId: 'message-month-notice-check',
-        jobName: MESSAGE_MONTH_NOTICE_CHECK_JOB_NAME,
-        cronPattern: DEFAULT_MESSAGE_MONTH_NOTICE_CHECK_CRON,
       },
     }),
     // The health evaluation's sweep rides the intake queue too (feat-automation-health HPC3): every

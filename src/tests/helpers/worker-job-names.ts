@@ -165,7 +165,7 @@ function collectRoutedJobNames({
  *   registers (`createWorkerContainers()`), on the task queue whose `callsMeta` matches the
  *   handler's — the task processor runs a job by its handler, so the handler map is its job list;
  *   (4) every `job.name === <constant>` a worker file routes, on the one queue that file names —
- *   a branch for a job nothing schedules today (the seat reconcile while the seat sync is off).
+ *   so a branch counts even for a job nothing schedules today.
  * - **Failure modes:** an add whose job name is a parameter is returned in `unresolved`; the
  *   coverage test accepts it only on the two task queues, whose names come from (3).
  * - **Notes:** the composition root builds services only — no database or Redis connection.

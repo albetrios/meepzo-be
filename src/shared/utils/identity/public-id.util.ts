@@ -26,6 +26,12 @@ export const PUBLIC_ID_PREFIXES = {
   notification: 'ntf',
   webhook: 'whk',
   plan: 'pln',
+  /**
+   * One price of one plan in one currency for one interval (`billing.plan_prices`,
+   * change-billing-and-team routes-final § 1.3) — never on the wire: the plan read lists prices
+   * without ids.
+   */
+  planPrice: 'pprc',
   subscription: 'sub',
   upload: 'upl',
   userDataExport: 'exp',
@@ -101,12 +107,22 @@ export const PUBLIC_ID_PREFIXES = {
    */
   broadcast: 'brc',
   /**
-   * One organization's exception to its plan — a feature switch or a limit
+   * One organization's exception to its plan — a feature switch
    * (`billing.organization_entitlement_overrides`, plan-gating close P270).
    */
   organizationEntitlementOverride: 'ovr',
   /** One health problem episode (`app.health_problems`, feat-automation-health HP1). */
   healthProblem: 'hlpr',
+  /**
+   * One custom property a channel account defines for its contacts (`app.contact_properties`,
+   * feat-audience CP1, AU-D22).
+   */
+  contactProperty: 'cprop',
+  /**
+   * One contact CSV export a member asked for (`app.contact_exports`, feat-audience CE1–CE7,
+   * AU-D22).
+   */
+  contactExport: 'cexp',
 } as const;
 
 /** Entity keys of {@link PUBLIC_ID_PREFIXES}. */
@@ -125,6 +141,7 @@ export const PUBLIC_ID_REGEX = /^[a-z]{2,5}_[a-z0-9]{21}$/;
 
 /** Builds the strict per-entity pattern (e.g. `^org_[a-z0-9]{21}$`) for validators and docs. */
 export function publicIdPatternFor(entity: PublicIdEntity): RegExp {
+  // nosemgrep: javascript.lang.security.audit.detect-non-literal-regexp.detect-non-literal-regexp — the prefix comes from the code constant PUBLIC_ID_PREFIXES, never input; linear pattern
   return new RegExp(`^${PUBLIC_ID_PREFIXES[entity]}_[a-z0-9]{21}$`);
 }
 
@@ -178,6 +195,7 @@ export const PARAM_NAME_TO_ENTITY = {
   session_id: 'authSession',
   mfa_method_id: 'authMethod',
   credential_id: 'webauthnCredential',
+  trusted_device_id: 'trustedDevice',
   notification_id: 'notification',
   webhook_id: 'webhook',
   plan_id: 'plan',
@@ -193,6 +211,8 @@ export const PARAM_NAME_TO_ENTITY = {
   segment_id: 'segment',
   saved_reply_id: 'savedReply',
   contact_tag_id: 'contactTag',
+  contact_property_id: 'contactProperty',
+  contact_export_id: 'contactExport',
   broadcast_id: 'broadcast',
   instagram_conversation_id: 'instagramConversation',
   instagram_conversation_message_id: 'instagramConversationMessage',

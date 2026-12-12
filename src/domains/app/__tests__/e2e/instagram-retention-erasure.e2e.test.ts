@@ -83,12 +83,14 @@ import {
   historyAutomations,
   liveAutomation,
   mockInstagramConversation,
+  nicknameOf,
   personalValuesOf,
   processInstagramEvents,
   readAppRowsOfOrganization,
   readRowsOfContact,
   runOf,
   say,
+  writeCustomPropertyHistory,
   writeHistory,
   writeSegmentHistory,
   writeBroadcastHistory,
@@ -334,7 +336,7 @@ describe('Instagram retention and erasure flow (e2e)', () => {
   }
 
   describe('DELETE /app/contacts/{contact_id} — a contact delete (AC-12.8–AC-12.10)', () => {
-    it('cancels the open runs and clears every personal copy in the schema; the ids and everyone else stay (AC-12.8)', async () => {
+    it('cancels the open runs and clears every personal copy in the schema — whether the account follows her and her custom property values included (feat-audience CT12, CP12); the ids and everyone else stay (AC-12.8)', async () => {
       const team = await connectInstagramTeam(app);
       mockInstagramConversation({ instagramAppUserId: team.profile.id, people: [JORDAN, MORGAN] });
       const automations = await historyAutomations({ team });
@@ -351,6 +353,19 @@ describe('Instagram retention and erasure flow (e2e)', () => {
           person,
         });
       }
+      await writeCustomPropertyHistory({ app, team, people: [JORDAN, MORGAN] });
+      // Her profile read stored that the account follows her (feat-audience R8), and the team set her
+      // custom property value (R7): both hers, both to go with her.
+      for (const history of [jordan, morgan]) {
+        expect((await readContactRow(history.contact.id))?.is_followed_by_account).toBe(true);
+      }
+      const propertyValuesOf = async (contactId: number) =>
+        (
+          (await readAppRowsOfOrganization(team.organization.id)).contact_property_values ?? []
+        ).filter((row) => row.contact_id === contactId);
+      expect(await propertyValuesOf(jordan.contact.id)).toEqual([
+        expect.objectContaining({ value_text: nicknameOf(JORDAN) }),
+      ]);
       const copies = JSON.stringify(await readRowsOfContact({ team, contact: jordan.contact }));
       for (const value of personalValuesOf(JORDAN)) expect(copies).toContain(value);
       const logsBefore = await readCommentLogRows(team.organization.id);
@@ -401,12 +416,21 @@ describe('Instagram retention and erasure flow (e2e)', () => {
         'Tag of jordan',
         `Comment by ${JORDAN.username}`,
         `Mention by ${JORDAN.username}`,
+        nicknameOf(JORDAN),
       ]) {
         expect(left).not.toContain(value);
       }
       // Her comment and mention keep their place; Morgan's keep her text (IC5, IM5).
       expect(left).toContain(`Comment by ${MORGAN.username}`);
       expect(left).toContain(`Mention by ${MORGAN.username}`);
+      // Whether the account follows her is cleared and her property values deleted
+      // (`app.contact_property_values`); Morgan keeps both (feat-audience CT12, CP12).
+      expect((await readContactRow(jordan.contact.id))?.is_followed_by_account).toBeNull();
+      expect(await propertyValuesOf(jordan.contact.id)).toEqual([]);
+      expect((await readContactRow(morgan.contact.id))?.is_followed_by_account).toBe(true);
+      expect(await propertyValuesOf(morgan.contact.id)).toEqual([
+        expect.objectContaining({ value_text: nicknameOf(MORGAN) }),
+      ]);
       expect(await readRowsOfContact({ team, contact: morgan.contact })).toEqual(morganBefore);
       const audit = await readStagedAuditRows({
         organizationPublicId: team.organization.public_id,
@@ -763,6 +787,9 @@ describe('Instagram retention and erasure flow (e2e)', () => {
     'contact_bulk_actions',
     'channel_connection_checks',
     'health_problems',
+    // feat-audience WC-7: an export lives 24 hours — the app clean-up removes the row and its file
+    // under the global retention scope long before the tombstone window ends (its own test).
+    'contact_exports',
   ]);
 
   describe('an organization delete (AC-12.12)', () => {
@@ -776,6 +803,7 @@ describe('Instagram retention and erasure flow (e2e)', () => {
         });
         const automations = await historyAutomations({ team });
         await writeHistory({ app, team, person, automations });
+        await writeCustomPropertyHistory({ app, team, people: [person] });
         await writeSendingHistory(team.organization.id);
         await writeSegmentHistory(team.organization.id);
         await writeBroadcastHistory(team.organization.id);

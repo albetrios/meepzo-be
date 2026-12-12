@@ -137,14 +137,15 @@ not listed operates on the active organization regardless of type.
 | `POST /billing/payment-methods/setup`                       | **422**                             | 200 team · **422** personal | 200                       |
 | `POST /billing/subscriptions`                               | **422**                             | 200 team · **422** personal | 200                       |
 | `POST /billing/subscriptions/{subscription_id}/change-plan` | **422**                             | 200 team · **422** personal | 200                       |
+| `GET /billing/subscriptions/{subscription_id}/change-plan/preview` | **422**                      | 200 team · **422** personal | 200                       |
 | `POST /billing/subscriptions/{subscription_id}/cancel`      | **422**                             | 200 team · **422** personal | 200                       |
 | `POST /billing/subscriptions/{subscription_id}/resume`      | **422**                             | 200 team · **422** personal | 200                       |
 
 The 422s come from the organization-type guard: `personalOrganizationNoMembers`
 (invitations / memberships), `personalOrganizationNoRoles` (roles),
 `personalOrganizationImmutable` (delete / transfer-ownership),
-`personalOrganizationNoBilling` (payment-method setup and subscription create / change-plan /
-cancel / resume — a personal organization cannot manage billing). The restore 404 is not the guard:
+`personalOrganizationNoBilling` (payment-method setup and subscription create / change-plan and
+its preview / cancel / resume — a personal organization cannot manage billing). The restore 404 is not the guard:
 a personal workspace has no removed member to restore. All other routes — auth,
 `/users/*`, the rest of `/tenancy/organization/*` (settings, logo, api-keys, audit-logs,
 notification-policies, membership / role reads, leave), the rest of `/billing/*` (plan
@@ -171,7 +172,7 @@ The active organization is a signed JWT claim (`org`), not a header or path para
 
 | Endpoint                                                            | Effect                                                                                                                            |
 | ------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------- |
-| `POST /auth/login` (and email verification-code / OAuth / WebAuthn) | mints the token with the default-organization `org` claim (the login default above)                                               |
+| Sign-in (email verification-code / OAuth / WebAuthn / MFA login)    | mints the token with the default-organization `org` claim (the login default above)                                               |
 | `POST /auth/refresh`                                                | re-mints with the resolved `org` claim                                                                                            |
 | `POST /auth/switch-to-personal`                                     | no body; self-heals (provisions the personal organization if missing when personal is enabled), then re-mints + re-binds the session to it |
 | `POST /auth/switch-to-organization { organization_id }`             | membership-validated (403 if not a member, 400 missing id); re-mints + re-binds; remembers it as the login default                |

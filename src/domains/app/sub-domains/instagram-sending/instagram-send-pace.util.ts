@@ -161,8 +161,8 @@ export function replyBoxMilliseconds({
 
 /**
  * The reply line a public reply uses (plan §29.2 rule 7, D57): one of the automation's lines at
- * random, never its last one when it has two or more; only the first on a plan without PRO.
- * Answers the line's number (1-based).
+ * random, never its last one when it has two or more; only the first on a plan without
+ * `multiple_public_reply_lines` (change-flowdm-no-limits IS10). Answers the line's number (1-based).
  *
  * @remarks
  * Pure.

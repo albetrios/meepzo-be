@@ -16,7 +16,7 @@
  *   - ROLE: super_admin / admin — needs an elevated token the scenarios do not hold
  *   - TOKEN: internal/ops credentials
  *   - PUBLIC infrastructure routes (OAuth, email sign-in, WebAuthn, Stripe webhook, Meta's
- *     Instagram callbacks, health, password reset) that are not realistic load targets
+ *     Instagram callbacks, health) that are not realistic load targets
  *
  * Usage:
  *   node tooling/ci/check-load-coverage.mjs                 # exits non-zero below --threshold
@@ -53,8 +53,6 @@ const PUBLIC_INFRASTRUCTURE_PATHS = [
   '/auth/email/login',
   '/auth/email/confirm',
   '/auth/mfa/login',
-  '/auth/password/forgot',
-  '/auth/password/reset',
   '/auth/webauthn',
   '/auth/refresh',
   '/billing/webhook',

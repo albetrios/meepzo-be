@@ -137,6 +137,21 @@ describe('Security: billing privilege separation', () => {
       expect(response.statusCode).toBe(403);
     });
 
+    it("is refused (403) on GET /billing/subscriptions/:subscription_id/change-plan/preview — the preview takes change-plan's gate (change-billing-and-team D9)", async () => {
+      const { subscription, readOnlyToken } = await createReadOnlyMemberContext();
+      const newPlan = await createTestPlan({ name: 'Privilege Preview Plan' });
+
+      const response = await injectAuthenticated(app, {
+        method: 'GET',
+        url: testApiPath(
+          `/billing/subscriptions/${subscription.public_id}/change-plan/preview?plan_id=${newPlan.public_id}`,
+        ),
+        token: readOnlyToken,
+      });
+
+      expect(response.statusCode).toBe(403);
+    });
+
     it('is refused (403) on POST /billing/subscriptions/:subscription_id/cancel', async () => {
       const { subscription, readOnlyToken } = await createReadOnlyMemberContext();
 

@@ -26,30 +26,35 @@ through a resolver that sees deleted organizations.
 
 ### Auth
 
+Rows written before the password routes were removed may also carry `auth.password.change` and
+`auth.password.reset` (history, read only — nothing writes them now).
+
 | Action | Resource type | When |
 | ------ | ------------- | ---- |
-| `auth.login` | `session` | Successful login on any surface — email code, WebAuthn, OAuth, MFA second factor (`metadata.source`) |
+| `auth.login` | `session` | Successful login on any surface — email code, WebAuthn, OAuth, MFA second factor (`metadata.source`; a `password` source is history, from the removed password login) |
 | `auth.login_failure` | `session` | Failed login on any surface — anonymous actor (see [Actors](#actors)) |
 | `auth.logout` | `session` | Bearer logout |
 | `auth.organization.switch` | `session` | Active organization switched (`metadata.target`) |
 | `auth.session.revoke` | `session` | One session revoked |
 | `auth.session.revoke_all` | `session` | All sessions revoked |
-| `auth.password.change` | `user` | Password changed by the signed-in person (`POST /auth/password/change`; the routes are off unless `PASSWORD_ROUTES_ENABLED`) |
-| `auth.password.reset` | `user` | Password reset completed with a reset token (`WARNING`, attributed to the user; off unless `PASSWORD_ROUTES_ENABLED`) |
 | `auth.step_up` | `user` | Step-up re-authentication passed (`metadata.factor`) |
 | `auth.auth_method.create` | `auth_method` | Sign-in method linked |
 | `auth.auth_method.delete` | `auth_method` | Sign-in method removed |
 | `auth.oauth.link` | `auth_method` | A Google or Apple account linked to the signed-in person by the OAuth link mode (`WARNING`, `metadata.provider`, `metadata.auth_method_id`) |
 | `auth.trusted_device.create` | `trusted_device` | "Trust this device for 30 days" ticked on a right 2FA code (`POST /auth/mfa/login`, `metadata.trusted_device_ids`) |
-| `auth.trusted_device.revoke` | `trusted_device` | Trusted devices ended early, one row per action (`metadata.trusted_device_ids`, `metadata.reason`: `over_limit` — an 11th ended the oldest, `mfa_off` — the last 2FA factor removed, `sign_out_everywhere_else`) |
+| `auth.trusted_device.revoke` | `trusted_device` | Trusted devices ended early, one row per action (`metadata.trusted_device_ids`, `metadata.reason`: `over_limit` — an 11th ended the oldest, `mfa_off` — the last 2FA factor removed, `sign_out_everywhere_else`, `revoked_by_user` — the person revoked one on `DELETE /auth/me/trusted-devices/{trusted_device_id}`, `email_changed` — the person moved their sign-in address and every other device ended, change-sign-in EM11) |
 | `auth.mfa.enroll_init` | `mfa_method` | MFA enrollment started |
 | `auth.mfa.enroll_confirm` | `mfa_method` | MFA enrollment confirmed — recovery codes issued |
+| `auth.mfa.recovery_codes_regenerate` | `mfa_method` | MFA recovery codes replaced (`POST /auth/me/mfa/recovery-codes`, change-sign-in MF5): every earlier unused code stopped working and 10 new ones were issued (`WARNING`, like `auth.mfa.recovery_code_used`; `metadata.mfa_method_id`; never a code) |
 | `auth.mfa.delete` | `mfa_method` | MFA method removed |
 | `auth.mfa.step_up` | `mfa_method` | MFA step-up passed (`metadata.factor`: `mfa`, or `provisional_mfa` for a factor still provisional — A-1) |
 | `auth.mfa.step_up_failure` | `mfa_method` | MFA step-up failed |
 | `auth.mfa.recovery_code_used` | `mfa_method` | Login completed with an MFA recovery code (`WARNING`) |
-| `auth.webauthn.register` | `webauthn_credential` | Passkey registered |
+| `auth.webauthn.register` | `webauthn_credential` | Passkey registered (`metadata.settled`: `true` when added under an authenticator-app or passkey re-sign-in, `false` otherwise — under an email-code or a not-yet-settled re-sign-in, or a session with no readable window — and it settles 72 hours later) |
+| `auth.webauthn.rename` | `webauthn_credential` | Passkey renamed (`metadata.credential_id`; the name itself is not logged — it is the person's own text) |
 | `auth.webauthn.revoke` | `webauthn_credential` | Passkey revoked |
+| `auth.webauthn.step_up` | `webauthn_credential` | Passkey re-sign-in passed (`metadata.factor`: `passkey`, or `provisional_passkey` for a passkey not settled yet; `metadata.credential_id`) |
+| `auth.webauthn.step_up_failure` | `webauthn_credential` | Passkey re-sign-in failed — a bad or spent challenge, or an assertion that does not verify (`INFO`, like `auth.mfa.step_up_failure`) |
 | `auth.permission.denied` | `route` | A role, organization-permission, API-key-scope or organization-MFA check refused the request (`WARNING`) |
 | `auth.super_admin.token_issued` | `session` | A `super_admin` access token was minted (`WARNING`) |
 
@@ -79,7 +84,7 @@ through a resolver that sees deleted organizations.
 | `tenancy.notification_policy.create` | `notification_policy` | Notification policy created |
 | `tenancy.notification_policy.update` | `notification_policy` | Notification policy changed |
 | `tenancy.notification_policy.delete` | `notification_policy` | Notification policy deleted |
-| `organization.api_key.create` | `organization_api_key` | API key minted (`WARNING`) |
+| `organization.api_key.create` | `organization_api_key` | API key minted (`WARNING`; `metadata.scopes_defaulted` — `true` when `scopes` was left out and the key got everything the creator can grant) |
 | `organization.api_key.update` | `organization_api_key` | API key renamed, re-scoped or re-activated |
 | `organization.api_key.revoke` | `organization_api_key` | API key revoked (`WARNING`) |
 | `organization.api_key.rotate` | `organization_api_key` | API key secret rotated (`WARNING`) |
@@ -89,8 +94,7 @@ through a resolver that sees deleted organizations.
 | Action | Resource type | When |
 | ------ | ------------- | ---- |
 | `billing.subscription.create` | `subscription` | Subscription started (`metadata.plan_public_id`) |
-| `billing.subscription.trial_start` | `subscription` | The 7-day no-card trial started (WARNING; `metadata.plan_public_id`, `channel_account_count` — the Instagram accounts it covers) |
-| `billing.subscription.change_plan` | `subscription` | Plan changed (`metadata.plan_public_id` is the plan now; `is_scheduled` — a move down waiting for the period end; `scheduled_change_at`; `kept_channel_account_count`) |
+| `billing.subscription.change_plan` | `subscription` | Plan changed (`metadata.plan_public_id` is the plan now; `is_scheduled` — a move down waiting for the period end; `scheduled_change_at`) |
 | `billing.subscription.cancel` | `subscription` | Cancellation requested |
 | `billing.subscription.resume` | `subscription` | Cancellation withdrawn |
 | `billing.plan_state.changed` | `subscription` | A plan-state change no user made — Stripe's webhook or the plan-state check (grace end, trial end, a scheduled move); no actor (`metadata.source` `stripe` with `stripe_event_id`, or `system` with `change_key`; `change`, `previous` / `current` `{state, plan_public_id}`) — one row per change (P366, P367) |
@@ -119,7 +123,6 @@ A webhook URL is recorded as its origin only — the path and query can carry th
 | `app.channel_account.disconnect` | `channel_account` | One channel account disconnected (route 8) — revoked, its lanes stopped; the connection's token erased with its last account (`WARNING`, `metadata.channel_account_public_id`, `metadata.old_value` / `metadata.new_value` — `{ connection_status }`) — after the commit, best-effort; replaces the launch's `app.instagram_account.disconnect` |
 | `app.channel_account.pause` | `channel_account` | The owner paused the account's sending (route 9) (`INFO`, `metadata.channel_account_public_id`, `metadata.old_value` / `metadata.new_value` — `{ is_paused }`) |
 | `app.channel_account.resume` | `channel_account` | The owner's pause cleared (route 10) (`INFO`, as pause) |
-| `app.channel_account.activate` | `channel_account` | A "not in your plan" account made active (route 11) (`WARNING`, `metadata.channel_account_public_id`, `metadata.stopped_channel_account_public_id` — the account swapped out, or `null`, `metadata.old_value` / `metadata.new_value` — `{ plan_stop_reason }`) |
 | `app.channel_connection.deauthorize` | `channel_connection` | Meta's deauthorize callback (route 16, `…/channel-connections/meta/deauthorize`) — the app was removed; in this organization the accounts the signed id reached (the account of that id, else every account of that business's connections) were revoked, and a connection's token erased with its last account (`WARNING`, anonymous actor, `metadata.source = 'meta'`, `metadata.match` — `provider_account` or `provider_business`, `metadata.channel_account_public_ids`, `metadata.revoked_channel_connection_public_ids` — on a business match) — one row per organization changed, after its commit, best-effort; none when nothing was left to do; replaces the launch's `app.instagram_account.deauthorize`. With `META_CALLBACK_VERIFY_ENABLED` (fix-dm-engine-hardening R20, CC1) nothing is revoked at the callback: `metadata.match` may also be `provider_user` (the person who made the connection, matched first), the id lists are empty and `metadata.queued_check_count` says how many token checks wait — the paced check revokes only a connection Meta says is invalid; an unmatched id's paced checks of every live connection write no row |
 | `app.channel_connection.data_deletion` | `channel_connection` | Meta's data-deletion callback (route 17) — as the deauthorize, plus the accounts' profiles and stored posts erased in this organization (`WARNING`, anonymous actor, `metadata.source = 'meta'`, `metadata.match`, `metadata.channel_account_public_ids`, `metadata.revoked_channel_connection_public_ids`, `metadata.confirmation_code` — the code Meta got, the request's only record, `metadata.erased_post_count`) — one row per organization changed, after its commit, best-effort; none when nothing was left to do; replaces the launch's `app.instagram_account.data_deletion`. With `META_CALLBACK_VERIFY_ENABLED` (R20, CC2): the checks as the deauthorize, plus `metadata.erased_person_connection_count` — the connections whose Meta person id (`provider_user_id`) the request erased; the business's profiles and posts go only when a check confirms its token invalid |
 | `app.instagram_webhook_event.replayed` | `instagram_webhook_event` | The operator replay of webhook events (`pnpm ops:instagram-webhook:replay`, fix-dm-engine-hardening R15, WH4): this organization's **skipped** events (except `erased` / `unsent`) that still held their masked payload and its **failed** events sent back to intake (never a processed one) (`WARNING`, anonymous actor, `metadata.source = 'operator'`, `metadata.reason`, `metadata.channel_account_public_id`, `metadata.received_from` / `received_to`, `metadata.listed_count`, `metadata.replayed_count`) — one row per run, best-effort |
@@ -132,6 +135,9 @@ A webhook URL is recorded as its origin only — the path and query can carry th
 | `app.contact_tag.update` | `contact_tag` | A tag was renamed or recoloured (`INFO`, `metadata.contact_tag_public_id`, `target_contact_tag_public_id`, `changed_fields` — names only — and `matched_count`, the contacts the rename job touches) — after commit, best-effort (feat-notifications-links-tags-and-inbox R5) |
 | `app.contact_tag.merge` | `contact_tag` | Tags were merged into one (`WARNING`, `metadata.source_contact_tag_public_ids`, `target_contact_tag_public_id`, `matched_count`) — after commit, best-effort |
 | `app.contact_tag.delete` | `contact_tag` | A tag was deleted and its removal from contacts queued (`WARNING`, `metadata.contact_tag_public_id`) — after commit, best-effort |
+| `app.contact.bulk_delete` | `contact` | A bulk erase of one account's contacts was queued — `POST /app/contacts/bulk-deletions` (`WARNING`, `metadata.channel_account_public_id`, `matched_count` and `selection` `ids` or `filter`) — one entry per request after the job is queued, never one per contact (feat-audience CB8) |
+| `app.contact_export.create` | `contact_export` | A member started a contact CSV export — `POST /app/contact-exports` (`INFO`, `metadata.contact_export_public_id`, `channel_account_public_id` and `selection` `ids`, `filter` or `account`) — after the request commits, best-effort; none when the route answers the member's running export of that account (feat-audience CEC6) |
+| `app.contact_export.url_minted` | `contact_export` | A fresh 15-minute download link to a completed export was minted on `GET /app/contact-exports/{contact_export_id}` (`INFO`, `metadata.contact_export_public_id`) — on every read that mints one, like `user.data_export.url_minted` (feat-audience CE6) |
 | `app.instagram_message.retry` | `contact` · `automation` | The owner pressed "Retry failed messages" on a contact (route 26) or an automation (route 37) (`INFO`, `metadata.contact_public_id` or `automation_public_id`, `failed_count`, `retried_count`, `not_retryable`, `is_queued`) — counts only (SN18) |
 | `app.automation.create` | `automation` | Automation created — also the frontend's Duplicate (`INFO`, `metadata.automation_public_id`) — recorded after the create commits, best-effort |
 | `app.automation.update` | `automation` | Automation edited or turned on or off (`INFO`, `metadata.automation_public_id`, `metadata.changed_fields` — names only, never values; `expected_updated_at` is not a change) |
@@ -174,6 +180,9 @@ No Instagram account row ever holds the Instagram token or the authorization cod
 | `user.settings.analytics_consent.update` | `user_settings` | The person gave an analytics answer while signed in (a receipt — the browser's cookie decides what runs); `metadata` holds the decision, its policy version and when — the proof of consent (launch D85, change-cookie-consent CC2) |
 | `user.self.delete` | `user` | Account deleted by its owner (`WARNING`) |
 | `user.email.confirm` | `user` | The person confirmed their email with the emailed link (`POST /auth/email/confirm`, feat-instagram-dm-sending UN7); the actor is the person the token belonged to |
+| `user.email.change_request` | `user` | The person asked to move their sign-in address (`POST /auth/me/email-change`, change-sign-in EM11); metadata holds no address and never whether the address was taken |
+| `user.email.change` | `user` | The person confirmed the move with the code sent to the new address (`POST /auth/me/email-change/confirm`; `WARNING` — the sign-in address moved); no address in metadata |
+| `user.email.change_cancel` | `user` | The person cancelled a pending move (`DELETE /auth/me/email-change`); written only when a pending change was ended — a cancel with nothing pending writes nothing |
 | `user.data_export.request` | `user_data_export` | Personal-data export requested |
 | `user.data_export.url_minted` | `user_data_export` | Export download link issued |
 | `user.admin.update` | `user` | A super admin changed a user |

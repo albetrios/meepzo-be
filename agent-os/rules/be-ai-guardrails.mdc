@@ -36,6 +36,6 @@ pre-flight, so still treat the file-level rules below as hard policy.
   dependency rules).
 
 ## Environment
-- Repo needs **Node >= 24** (`.nvmrc` 24.21.0) and **pnpm >= 12.8.1**. If
+- Repo needs **Node >= 24** (`.nvmrc` 24.23.0) and **pnpm >= 12.8.1**. If
   `pnpm install` fails with an engines error, switch Node first. Gates:
   `pnpm validate`, `pnpm ci:local`.

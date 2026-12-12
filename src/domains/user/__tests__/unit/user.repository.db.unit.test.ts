@@ -1,5 +1,9 @@
 import { describe, it, expect, beforeEach } from 'vitest';
+import { eq } from 'drizzle-orm';
 import { cleanupDatabase } from '@/tests/helpers/test-database.js';
+import { getOperatorDatabase } from '@/tests/helpers/operator-database.js';
+import { users } from '@/domains/user/user.schema.js';
+import { LAST_ACTIVE_WRITE_INTERVAL_SECONDS } from '@/domains/user/user.service.js';
 import { createTestUser } from '@/tests/factories/user.factory.js';
 import { UserRepository } from '@/domains/user/user.repository.js';
 import { generatePublicId } from '@/shared/utils/identity/public-id.util.js';
@@ -83,6 +87,51 @@ describe('UserRepository (database)', () => {
     const stillLive = await repository.findByPublicId(user.public_id);
     expect(stillLive?.public_id).toBe(user.public_id);
     expect(stillLive?.deleted_at).toBeNull();
+  });
+
+  it('recordLastActive writes the time at most once per window and leaves updated_at alone (D12)', async () => {
+    const user = await createTestUser({ email: 'last-active@example.com' });
+    const readStored = async () => {
+      const [row] = await getOperatorDatabase()
+        .select({ last_active_at: users.last_active_at, updated_at: users.updated_at })
+        .from(users)
+        .where(eq(users.id, user.id));
+      return row!;
+    };
+
+    // Never active → written.
+    expect(
+      await repository.recordLastActive(user.public_id, LAST_ACTIVE_WRITE_INTERVAL_SECONDS),
+    ).toBe(true);
+    const written = await readStored();
+    expect(written.last_active_at).not.toBeNull();
+    expect(written.updated_at).toEqual(user.updated_at);
+
+    // Inside the window → the guarded update matches no row; the time stays.
+    expect(
+      await repository.recordLastActive(user.public_id, LAST_ACTIVE_WRITE_INTERVAL_SECONDS),
+    ).toBe(false);
+    expect((await readStored()).last_active_at).toEqual(written.last_active_at);
+
+    // Older than the window → written again.
+    const longAgo = new Date(Date.now() - (LAST_ACTIVE_WRITE_INTERVAL_SECONDS + 60) * 1_000);
+    await getOperatorDatabase()
+      .update(users)
+      .set({ last_active_at: longAgo })
+      .where(eq(users.id, user.id));
+    expect(
+      await repository.recordLastActive(user.public_id, LAST_ACTIVE_WRITE_INTERVAL_SECONDS),
+    ).toBe(true);
+    expect((await readStored()).last_active_at!.getTime()).toBeGreaterThan(longAgo.getTime());
+
+    // A deleted user is never written.
+    await getOperatorDatabase()
+      .update(users)
+      .set({ deleted_at: new Date(), last_active_at: longAgo })
+      .where(eq(users.id, user.id));
+    expect(
+      await repository.recordLastActive(user.public_id, LAST_ACTIVE_WRITE_INTERVAL_SECONDS),
+    ).toBe(false);
   });
 
   it('insertOAuthUser inserts oauth user with the supplied public_id', async () => {

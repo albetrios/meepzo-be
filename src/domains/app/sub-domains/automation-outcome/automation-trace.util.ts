@@ -29,7 +29,6 @@ const FIX_OF_REASON: Readonly<Record<string, string>> = {
   access_off: 'allow_message_access',
   account_not_shared: 'reconnect',
   conversation_owned_elsewhere: 'check_conversation_routing',
-  plan_limit: 'upgrade_plan',
   plan_feature_off: 'upgrade_plan',
 };
 

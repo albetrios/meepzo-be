@@ -1,11 +1,24 @@
 import { describe, it, expect, beforeAll, afterAll, beforeEach } from 'vitest';
 import type { FastifyInstance } from 'fastify';
+import { eq } from 'drizzle-orm';
 import { testApiPath } from '@/tests/helpers/test-api-prefix.helper.js';
 import { createTestApp } from '@/tests/helpers/test-app.js';
-import { injectUnauthenticated } from '@/tests/helpers/test-http-inject.helper.js';
+import {
+  injectAuthenticated,
+  injectUnauthenticated,
+} from '@/tests/helpers/test-http-inject.helper.js';
 import { cleanupDatabase } from '@/tests/helpers/test-database.js';
 import { createTestUser } from '@/tests/factories/user.factory.js';
-import { VERIFICATION_CODE_MAX_VERIFY_ATTEMPTS } from '@/domains/auth/sub-domains/auth-method/verification-code.js';
+import {
+  EMAIL_CODE_WRONG_TRIES_PER_DAY,
+  VERIFICATION_CODE_MAX_VERIFY_ATTEMPTS,
+} from '@/domains/auth/sub-domains/auth-method/verification-code.js';
+import { verification_tokens } from '@/domains/auth/sub-domains/auth-method/verification-token/verification-token.schema.js';
+import { users } from '@/domains/user/user.schema.js';
+import { getOperatorDatabase } from '@/tests/helpers/operator-database.js';
+import { generateTestTokenAndSession } from '@/tests/helpers/test-auth.js';
+import { seedRecentStepUpForTestUser } from '@/tests/helpers/test-step-up.helper.js';
+import { captureNextVerificationCode } from '@/tests/helpers/verification-code.helper.js';
 
 /**
  * Online brute-force resistance for the passwordless email-code login.
@@ -110,5 +123,116 @@ describe('Security: email-code login online brute-force cap', () => {
     expect((bystanderResponse.json() as { error?: { reason?: string } }).error?.reason).toBe(
       'code_wrong',
     );
+  });
+
+  it('the email-change confirm allows 5 tries per person; after them even the right code is refused (change-sign-in EM5, EM6)', async () => {
+    const person = await createTestUser({ isEmailVerified: true });
+    const { token, sessionPublicId } = await generateTestTokenAndSession({
+      userId: person.public_id,
+    });
+    await seedRecentStepUpForTestUser(person.public_id, sessionPublicId, 'email_code');
+    const newEmail = 'brute-change-target@example.com';
+    const codePromise = captureNextVerificationCode(newEmail);
+    const asked = await injectAuthenticated(app, {
+      method: 'POST',
+      url: testApiPath('/auth/me/email-change'),
+      token,
+      payload: { email: newEmail },
+    });
+    expect(asked.statusCode, asked.body).toBe(200);
+    const liveCode = await codePromise;
+    const wrongCode = liveCode === '000000' ? '111111' : '000000';
+
+    function confirm(code: string) {
+      return injectAuthenticated(app, {
+        method: 'POST',
+        url: testApiPath('/auth/me/email-change/confirm'),
+        token,
+        payload: { code },
+      });
+    }
+
+    const answers: Array<{ status: number; reason: unknown; tries_left: unknown }> = [];
+    for (let attempt = 0; attempt < VERIFICATION_CODE_MAX_VERIFY_ATTEMPTS; attempt += 1) {
+      const response = await confirm(wrongCode);
+      const error = (response.json() as { error?: Record<string, unknown> }).error ?? {};
+      answers.push({
+        status: response.statusCode,
+        reason: error.reason,
+        tries_left: error.tries_left,
+      });
+    }
+    expect(answers.every((answer) => answer.status === 401)).toBe(true);
+    expect(answers.slice(0, -1).map((answer) => answer.tries_left)).toEqual([4, 3, 2, 1]);
+    expect(answers.at(-1)?.reason).toBe('code_used_up');
+    // The budget is spent: the right code no longer moves the address.
+    const right = await confirm(liveCode);
+    expect(right.statusCode).toBe(401);
+    expect((right.json() as { error?: { reason?: string } }).error?.reason).toBe('code_used_up');
+  });
+
+  it('wrong email-change confirms across repeated new requests stop at the new address’s day limit (change-sign-in D-CL1)', async () => {
+    const person = await createTestUser({ isEmailVerified: true });
+    const { token, sessionPublicId } = await generateTestTokenAndSession({
+      userId: person.public_id,
+    });
+    await seedRecentStepUpForTestUser(person.public_id, sessionPublicId, 'email_code');
+    const newEmail = 'brute-change-day-target@example.com';
+
+    /** A new request at once (the 60 s wait ended) — it restores the person's 5 tries. */
+    async function askAgain(): Promise<string> {
+      await getOperatorDatabase()
+        .update(verification_tokens)
+        .set({ created_at: new Date(Date.now() - 61_000) })
+        .where(eq(verification_tokens.user_id, person.id));
+      const codePromise = captureNextVerificationCode(newEmail);
+      const asked = await injectAuthenticated(app, {
+        method: 'POST',
+        url: testApiPath('/auth/me/email-change'),
+        token,
+        payload: { email: newEmail },
+      });
+      expect(asked.statusCode, asked.body).toBe(200);
+      return codePromise;
+    }
+
+    function confirm(code: string) {
+      return injectAuthenticated(app, {
+        method: 'POST',
+        url: testApiPath('/auth/me/email-change/confirm'),
+        token,
+        payload: { code },
+      });
+    }
+
+    // Before D-CL1 every new request handed out 5 more guesses with no daily bound. Now each
+    // request's 5 wrong tries also count on the new address's sign-in day counter (20).
+    const requests = EMAIL_CODE_WRONG_TRIES_PER_DAY / VERIFICATION_CODE_MAX_VERIFY_ATTEMPTS;
+    for (let request = 0; request < requests; request += 1) {
+      const liveCode = await askAgain();
+      const wrongCode = liveCode === '000000' ? '111111' : '000000';
+      for (let attempt = 0; attempt < VERIFICATION_CODE_MAX_VERIFY_ATTEMPTS; attempt += 1) {
+        const response = await confirm(wrongCode);
+        expect(response.statusCode, response.body).toBe(401);
+      }
+    }
+
+    // The day limit holds across a new request: even the right code is refused, as the sign-in is.
+    const liveCode = await askAgain();
+    const refused = await confirm(liveCode);
+    expect(refused.statusCode, refused.body).toBe(429);
+    const error = (refused.json() as { error?: Record<string, unknown> }).error ?? {};
+    expect(error.reason).toBe('code_day_limit');
+    expect(Number(error.retry_after_seconds)).toBeGreaterThan(0);
+    expect(refused.headers['retry-after']).toBeDefined();
+    const [row] = await getOperatorDatabase()
+      .select({ email: users.email })
+      .from(users)
+      .where(eq(users.id, person.id));
+    expect(row?.email).toBe(person.email);
+    // The counter is the sign-in's: the public sign-in for that address is at its limit too.
+    const signIn = await attemptLogin(newEmail, liveCode);
+    expect(signIn.statusCode).toBe(429);
+    expect((signIn.json() as { error?: { reason?: string } }).error?.reason).toBe('code_day_limit');
   });
 });

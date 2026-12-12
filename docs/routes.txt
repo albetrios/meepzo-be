@@ -1,6 +1,6 @@
 ================================================================================
   ROUTE CATALOG — Meepzo Backend
-  Total routes: 260
+  Total routes: 273
 ================================================================================
 
 Legend:
@@ -13,7 +13,7 @@ Legend:
 
 ================================================================================
   DOMAIN: APP (/api/v1/app)
-  Routes: 112
+  Routes: 119
 ================================================================================
 
   — Sub Domains —
@@ -43,6 +43,13 @@ Legend:
   DELETE /api/v1/app/broadcasts/:broadcast_id                     204  -    team  PERM: automation:delete
   POST   /api/v1/app/broadcasts/:broadcast_id/cancel              200  req  team  PERM: automation:update
   POST   /api/v1/app/broadcasts/:broadcast_id/send                200  req  team  PERM: automation:update
+  POST   /api/v1/app/contact-exports                              200  req  team  PERM: contact:export
+  GET    /api/v1/app/contact-exports/:contact_export_id           200  -    team  PERM: contact:export
+  GET    /api/v1/app/contact-properties                           200  -    team  PERM: contact:read
+  POST   /api/v1/app/contact-properties                           200  req  team  PERM: contact:update
+  GET    /api/v1/app/contact-properties/:contact_property_id      200  -    team  PERM: contact:read
+  PATCH  /api/v1/app/contact-properties/:contact_property_id      200  -    team  PERM: contact:update
+  DELETE /api/v1/app/contact-properties/:contact_property_id      204  -    team  PERM: contact:update
   GET    /api/v1/app/contact-tags                                 200  -    team  PERM: contact:read
   PATCH  /api/v1/app/contact-tags/:contact_tag_id                 200  -    team  PERM: contact:update
   DELETE /api/v1/app/contact-tags/:contact_tag_id                 204  -    team  PERM: contact:update
@@ -57,22 +64,22 @@ Legend:
   GET    /api/v1/app/contacts/:contact_id/failed-messages/summary  200  -    team  PERM: contact:read
   GET    /api/v1/app/contacts/:contact_id/trace                   200  -    team  PERM: contact:read
   POST   /api/v1/app/contacts/bulk-actions                        200  req  team  PERM: contact:update
+  POST   /api/v1/app/contacts/bulk-deletions                      200  req  team  PERM: contact:delete
   GET    /api/v1/app/health/problems                              200  -    team  PERM: automation:read
   GET    /api/v1/app/saved-replies                                200  -    team  PERM: contact:read
   POST   /api/v1/app/saved-replies                                200  req  team  PERM: contact:update
   GET    /api/v1/app/saved-replies/:saved_reply_id                200  -    team  PERM: contact:read
   PATCH  /api/v1/app/saved-replies/:saved_reply_id                200  -    team  PERM: contact:update
   DELETE /api/v1/app/saved-replies/:saved_reply_id                204  -    team  PERM: contact:update
-  GET    /api/v1/app/segments                                     200  -    team  PERM: automation:read
-  POST   /api/v1/app/segments                                     200  req  team  PERM: automation:create
-  GET    /api/v1/app/segments/:segment_id                         200  -    team  PERM: automation:read
-  PATCH  /api/v1/app/segments/:segment_id                         200  -    team  PERM: automation:update
-  DELETE /api/v1/app/segments/:segment_id                         204  -    team  PERM: automation:delete
-  POST   /api/v1/app/segments/audience-count                      200  req  team  PERM: automation:read
+  GET    /api/v1/app/segments                                     200  -    team  PERM: contact:read
+  POST   /api/v1/app/segments                                     200  req  team  PERM: contact:update
+  GET    /api/v1/app/segments/:segment_id                         200  -    team  PERM: contact:read
+  PATCH  /api/v1/app/segments/:segment_id                         200  -    team  PERM: contact:update
+  DELETE /api/v1/app/segments/:segment_id                         204  -    team  PERM: contact:update
+  POST   /api/v1/app/segments/audience-count                      200  req  team  PERM: contact:read
   GET    /api/v1/app/social/channel-accounts                      200  -    team  PERM: channel-account:read
   GET    /api/v1/app/social/channel-accounts/:channel_account_id  200  -    team  PERM: channel-account:read
   DELETE /api/v1/app/social/channel-accounts/:channel_account_id  204  -    team  PERM: channel-account:manage
-  POST   /api/v1/app/social/channel-accounts/:channel_account_id/activate  200  req  team  PERM: channel-account:manage
   GET    /api/v1/app/social/channel-accounts/:channel_account_id/capabilities  200  -    team  PERM: channel-account:read
   POST   /api/v1/app/social/channel-accounts/:channel_account_id/pause  200  -    team  PERM: channel-account:manage
   POST   /api/v1/app/social/channel-accounts/:channel_account_id/resume  200  -    team  PERM: channel-account:manage
@@ -139,38 +146,43 @@ Legend:
 
 ================================================================================
   DOMAIN: AUTH (/api/v1/auth)
-  Routes: 35
+  Routes: 40
 ================================================================================
 
   POST   /api/v1/auth/email/confirm                               200  -    both  PUBLIC
   POST   /api/v1/auth/email/login                                 200  -    both  PUBLIC
   POST   /api/v1/auth/email/send-code                             200  -    both  PUBLIC
-  POST   /api/v1/auth/login                                       200  -    both  PUBLIC
   POST   /api/v1/auth/logout                                      200  -    both  TOKEN: access-token
   GET    /api/v1/auth/me/auth-methods                             200  -    both  AUTH
   POST   /api/v1/auth/me/auth-methods                             200  -    both  AUTH
   DELETE /api/v1/auth/me/auth-methods/:auth_method_id             204  -    both  AUTH
   GET    /api/v1/auth/me/context                                  200  -    both  AUTH
+  POST   /api/v1/auth/me/email-change                             200  -    both  AUTH
+  DELETE /api/v1/auth/me/email-change                             204  -    both  AUTH
+  POST   /api/v1/auth/me/email-change/confirm                     200  -    both  AUTH
   GET    /api/v1/auth/me/mfa                                      200  -    both  AUTH
   DELETE /api/v1/auth/me/mfa/:mfa_method_id                       204  -    both  AUTH
   POST   /api/v1/auth/me/mfa/enroll                               200  -    both  AUTH
   POST   /api/v1/auth/me/mfa/enroll/confirm                       200  -    both  AUTH
+  POST   /api/v1/auth/me/mfa/recovery-codes                       200  -    both  AUTH
   POST   /api/v1/auth/me/mfa/verify                               200  -    both  AUTH
   GET    /api/v1/auth/me/sessions                                 200  -    both  AUTH
   DELETE /api/v1/auth/me/sessions                                 204  -    both  AUTH
   DELETE /api/v1/auth/me/sessions/:session_id                     204  -    both  AUTH
+  GET    /api/v1/auth/me/trusted-devices                          200  -    both  AUTH
+  DELETE /api/v1/auth/me/trusted-devices/:trusted_device_id       204  -    both  AUTH
   GET    /api/v1/auth/me/webauthn/credentials                     200  -    both  AUTH
+  PATCH  /api/v1/auth/me/webauthn/credentials/:credential_id      200  -    both  AUTH
   DELETE /api/v1/auth/me/webauthn/credentials/:credential_id      204  -    both  AUTH
   POST   /api/v1/auth/me/webauthn/register/options                200  -    both  AUTH
   POST   /api/v1/auth/me/webauthn/register/verify                 200  -    both  AUTH
+  POST   /api/v1/auth/me/webauthn/step-up/options                 200  -    both  AUTH
+  POST   /api/v1/auth/me/webauthn/step-up/verify                  200  -    both  AUTH
   POST   /api/v1/auth/mfa/login                                   200  -    both  PUBLIC
   GET    /api/v1/auth/oauth/:provider                             200  -    both  PUBLIC
   GET    /api/v1/auth/oauth/:provider/callback                    200  -    both  PUBLIC
   POST   /api/v1/auth/oauth/apple/callback                        303  -    both  PUBLIC
   GET    /api/v1/auth/oauth/providers                             200  -    both  PUBLIC
-  POST   /api/v1/auth/password/change                             200  -    both  AUTH
-  POST   /api/v1/auth/password/forgot                             200  -    both  PUBLIC
-  POST   /api/v1/auth/password/reset                              200  -    both  PUBLIC
   POST   /api/v1/auth/refresh                                     200  -    both  TOKEN: session-cookie
   POST   /api/v1/auth/step-up                                     200  -    both  AUTH
   POST   /api/v1/auth/switch-to-organization                      200  -    both  AUTH
@@ -180,7 +192,7 @@ Legend:
 
 ================================================================================
   DOMAIN: BILLING (/api/v1/billing)
-  Routes: 19
+  Routes: 20
 ================================================================================
 
   — Sub Domains —
@@ -200,6 +212,7 @@ Legend:
   GET    /api/v1/billing/subscriptions/:subscription_id           200  -    both  PERM: subscription:read
   POST   /api/v1/billing/subscriptions/:subscription_id/cancel    200  req  team  PERM: subscription:manage
   POST   /api/v1/billing/subscriptions/:subscription_id/change-plan  200  req  team  PERM: subscription:manage
+  GET    /api/v1/billing/subscriptions/:subscription_id/change-plan/preview  200  -    team  PERM: subscription:manage
   GET    /api/v1/billing/subscriptions/:subscription_id/payment-setup  200  -    both  PERM: subscription:read
   POST   /api/v1/billing/subscriptions/:subscription_id/resume    200  req  team  PERM: subscription:manage
   POST   /api/v1/billing/webhook                                  200  -    both  PUBLIC
@@ -358,16 +371,16 @@ Legend:
   SUMMARY
 ================================================================================
 
-  Total routes    : 260
-  Public          : 24
-  Authenticated   : 55
+  Total routes    : 273
+  Public          : 21
+  Authenticated   : 63
   Role-guarded    : 12
-  Perm-guarded    : 164
+  Perm-guarded    : 172
   Token-guarded   : 5
-  Team-only (O)   : 120
+  Team-only (O)   : 128
 
 ================================================================================
-  IDEMPOTENCY-REQUIRED WRITES (40) — X-Idempotency-Key required
+  IDEMPOTENCY-REQUIRED WRITES (42) — X-Idempotency-Key required
 ================================================================================
 
   Routes flagged I = req reject a missing or reused key (422); every other write
@@ -381,13 +394,15 @@ Legend:
     POST /api/v1/app/broadcasts
     POST /api/v1/app/broadcasts/:broadcast_id/cancel
     POST /api/v1/app/broadcasts/:broadcast_id/send
+    POST /api/v1/app/contact-exports
+    POST /api/v1/app/contact-properties
     POST /api/v1/app/contact-tags/merge
     POST /api/v1/app/contacts/:contact_id/failed-messages/retry
     POST /api/v1/app/contacts/bulk-actions
+    POST /api/v1/app/contacts/bulk-deletions
     POST /api/v1/app/saved-replies
     POST /api/v1/app/segments
     POST /api/v1/app/segments/audience-count
-    POST /api/v1/app/social/channel-accounts/:channel_account_id/activate
     POST /api/v1/app/social/channel-connections/:channel_connection_id/accounts
     POST /api/v1/app/social/channel-connections/:provider/callback
     POST /api/v1/app/social/instagram/accounts/:channel_account_id/comments/:instagram_comment_id/replies
@@ -442,9 +457,9 @@ Legend:
   App:
     automation:create             automation:delete             automation:read
     automation:update             channel-account:manage        channel-account:read
-    contact:delete                contact:read                  contact:update
-    instagram-account:manage      instagram-account:read        instagram-comment:manage
-    instagram-webhook-event:read
+    contact:delete                contact:export                contact:read
+    contact:update                instagram-account:manage      instagram-account:read
+    instagram-comment:manage      instagram-webhook-event:read
 
   Global Roles:
     super_admin                   user

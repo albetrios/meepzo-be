@@ -155,7 +155,7 @@ export class InstagramSendLaneRepository {
 
   /**
    * Each `stopped` or `sleeping` lane without an error stop gets a new turn now (route 10's resume,
-   * route 11's activated account, route 12's limit change, MC6's reconnect) — the fast lane `ready`
+   * a plan stop that ends, route 12's limit change, MC6's reconnect) — the fast lane `ready`
    * with no next run ({@link WOKEN_NEXT_RUN_AT}). A `working` lane keeps its turn; a lane with an
    * error stop stays stopped (AC-2.3).
    */
@@ -464,34 +464,6 @@ export class InstagramSendLaneRepository {
         ),
       );
     return Number(rows[0]?.total ?? 0);
-  }
-
-  /**
-   * How many send lanes the organization has (four per account, made at the pick) — the most claims
-   * of the organization that can be in flight at once, each holding its own lane row (SN3, SN8 — the
-   * hard month cap's margin, owner 2026-11-26).
-   */
-  async countOrganizationLanes(organizationId: number): Promise<number> {
-    const rows = await this.db()
-      .select({ total: sql<number>`count(*)::int` })
-      .from(instagram_send_lanes)
-      .where(eq(instagram_send_lanes.organization_id, organizationId));
-    return Number(rows[0]?.total ?? 0);
-  }
-
-  /**
-   * Locks every send lane row of the organization, in id order (`FOR UPDATE`) — a claim near the
-   * month limit waits here for every claim in flight to commit, and holds back new ones until its own
-   * commit (the hard month cap, owner 2026-11-26). Answers how many rows it locked.
-   */
-  async lockOrganizationLanes(organizationId: number): Promise<number> {
-    const rows = await this.db()
-      .select({ id: instagram_send_lanes.id })
-      .from(instagram_send_lanes)
-      .where(eq(instagram_send_lanes.organization_id, organizationId))
-      .orderBy(asc(instagram_send_lanes.id))
-      .for('update');
-    return rows.length;
   }
 
   /**

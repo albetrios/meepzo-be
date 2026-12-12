@@ -1,6 +1,5 @@
 import type { FastifyInstance } from 'fastify';
 import type { OrganizationService } from '@/domains/tenancy/sub-domains/organization/organization.service.js';
-import type { MembershipSeatUsagePort } from './sub-domains/subscription/subscription.service.js';
 import { PlanRepository } from './sub-domains/plan/plan.repository.js';
 import { SubscriptionRepository } from './sub-domains/subscription/subscription.repository.js';
 import { PlanService } from './sub-domains/plan/plan.service.js';
@@ -21,8 +20,9 @@ export type BillingContainer = {
   planService: PlanService;
   subscriptionService: SubscriptionService;
   /**
-   * The one-trial rules (feat-instagram-dm-sending BL7) — also the trial port the app's pick takes
-   * (`ChannelConnectionTrialPort`, routes-final § 8.10).
+   * The trial port the app's pick takes (`ChannelConnectionTrialPort`, feat-instagram-dm-sending
+   * routes-final § 8.10, BL7) — for a trial started before release 1 only: no new trial starts
+   * (change-flowdm-no-limits SB5, CC4).
    */
   subscriptionTrialService: SubscriptionTrialService;
   stripeWebhookService: StripeWebhookService;
@@ -36,20 +36,16 @@ export type BillingContainer = {
  * organization lookups during checkout and webhook processing.
  *
  * @remarks
- * REQ-4: `membershipSeatUsage` (tenancy's membership service) is passed in so the subscription
- * service can compute `seats_used`. It is optional because the dedicated stripe-webhook worker
- * container builds its own `SubscriptionService` without it (the webhook path never returns the
- * public seat-counted shape). The HTTP / worker composition roots always supply it. The accounts
- * port (routes-final § 8.10) is the app's, built after billing, so the composition roots pass it to
+ * Billing reads nothing of tenancy's members: the seat counts left the answers and Stripe bills
+ * quantity 1 (change-flowdm-no-limits SB2–SB4). The accounts port (routes-final § 8.10) is the
+ * app's, built after billing, so the composition roots pass it to
  * `subscriptionService.wireChannelAccounts` once the app container exists; the trial service goes the
  * other way, into the app container as its pick's trial port.
  */
 export function createBillingContainer({
   organizationService,
-  membershipSeatUsage,
 }: {
   organizationService: OrganizationService;
-  membershipSeatUsage?: MembershipSeatUsagePort | undefined;
 }): BillingContainer {
   const planRepository = new PlanRepository();
   const subscriptionRepository = new SubscriptionRepository();
@@ -65,14 +61,11 @@ export function createBillingContainer({
     planService,
     subscriptionRepository,
     paymentProvider,
-    membershipSeatUsage,
-    subscriptionTrialService,
   );
   const entitlementService = new EntitlementService({
     organizationService,
     overrideRepository: new EntitlementOverrideRepository(),
     planAccessService: subscriptionService,
-    membershipSeatUsage,
   });
 
   const stripeWebhookEventRepository = new StripeWebhookEventRepository();
@@ -101,7 +94,6 @@ export function registerBillingContainer(application: FastifyInstance): void {
     'billingDomain',
     createBillingContainer({
       organizationService: application.tenancyDomain.organizationService,
-      membershipSeatUsage: application.tenancyDomain.membershipService,
     }),
   );
 }

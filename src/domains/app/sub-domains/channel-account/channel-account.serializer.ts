@@ -6,7 +6,6 @@ import { MILLISECONDS_PER_DAY } from '@/shared/constants/ttl.constants.js';
 import type { ChannelAccountRow } from './channel-account.repository.js';
 import {
   CHANNEL_ACCOUNT_NEW_ACCOUNT_LIMIT_DAYS,
-  CHANNEL_ACCOUNT_PLAN_STOP_REASON,
   type ChannelAccountChannel,
   type ChannelAccountPlanStopReason,
   type ChannelAccountStatus,
@@ -20,11 +19,6 @@ import type {
 /** A timestamp as ISO 8601, `null` kept. */
 function toIsoOrNull(value: Date | null): string | null {
   return value === null ? null : value.toISOString();
-}
-
-/** `false` while the account is "not in your plan" (`plan_downgrade`, CA3, D57). */
-function isInPlan(account: ChannelAccountRow): boolean {
-  return account.plan_stop_reason !== CHANNEL_ACCOUNT_PLAN_STOP_REASON.PLAN_DOWNGRADE;
 }
 
 /**
@@ -61,7 +55,6 @@ export function serializeChannelAccountSummary({
     channel_connection_id: channel_connection_public_id,
     is_paused: account.paused_at !== null,
     is_suspended: account.suspended_at !== null,
-    is_in_plan: isInPlan(account),
     is_automation_enabled: account.is_automation_enabled,
     has_sending_stop:
       account.paused_at !== null ||
@@ -75,11 +68,12 @@ export function serializeChannelAccountSummary({
 }
 
 /**
- * The Channel account object of routes 7, 9–11 (routes-final § 1B.6).
+ * The Channel account object of routes 7, 9 and 10 (routes-final § 1B.6).
  *
  * @remarks
- * - **Algorithm:** names every key; `is_paused` / `is_suspended` / `is_in_plan` from the row;
- *   `new_account_limit_ends_at` is `connected_at` + 7 days while that is still ahead (D5);
+ * - **Algorithm:** names every key; `is_paused` / `is_suspended` from the row (no `is_in_plan` —
+ *   change-flowdm-no-limits CA5); `new_account_limit_ends_at` is `connected_at` + 7 days while that
+ *   is still ahead (D5);
  *   `active_stop` is the lane service's answer the caller read in the same unit.
  * - **Failure modes:** none — a pure mapping. **Side effects:** none.
  * - **Notes:** never a token; the launch's `access_expires_at` and `scopes` are gone (1B.6).
@@ -114,7 +108,6 @@ export function serializeChannelAccount({
     is_paused: account.paused_at !== null,
     paused_at: toIsoOrNull(account.paused_at),
     is_suspended: account.suspended_at !== null,
-    is_in_plan: isInPlan(account),
     plan_stop_reason: account.plan_stop_reason as ChannelAccountPlanStopReason | null,
     plan_stopped_at: toIsoOrNull(account.plan_stopped_at),
     active_stop,

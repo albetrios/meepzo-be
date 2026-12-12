@@ -2,7 +2,7 @@ import type { OrganizationPrincipalDatabaseScope } from '@/infrastructure/databa
 import type { ChannelFeature } from '@/domains/app/sub-domains/channel-account/channel-account-capabilities.constants.js';
 import type { ChannelFeatureCheckResult } from '@/domains/app/sub-domains/channel-account/channel-account.types.js';
 import type { SegmentSortField } from './broadcast-segment.constants.js';
-import type { SegmentConditions } from './broadcast-segment.dto.js';
+import type { SegmentConditions } from './broadcast-segment-condition.dto.js';
 
 /** Route 77's query as the service reads it (7.B.8). */
 export interface SegmentListQuery {
@@ -78,16 +78,23 @@ export interface SegmentAudienceCountOutput {
   matched: number | null;
   /** Of those, the ones whose chat is open now (24 hours less 15 minutes); `null` while counting. */
   can_receive_now: number | null;
+  /**
+   * Of `can_receive_now`, the ones who hold an open automation run — what a `now` build with
+   * `skip_in_automation` on would skip (feat-audience BS5); `null` while counting.
+   */
+  skipped_in_automation: number | null;
   /** `true` when the count went to the background (BC14) — ask again. */
   is_counting: boolean;
   /** When the numbers were counted; `null` while counting. */
   counted_at: string | null;
 }
 
-/** The audience numbers one count finds (BC13). */
+/** The audience numbers one count finds (BC13; feat-audience BS5 — `skippedInAutomation`). */
 export interface SegmentAudienceCount {
   matched: number;
   canReceiveNow: number;
+  /** The part of `canReceiveNow` holding an open automation run. */
+  skippedInAutomation: number;
   countedAt: Date;
 }
 

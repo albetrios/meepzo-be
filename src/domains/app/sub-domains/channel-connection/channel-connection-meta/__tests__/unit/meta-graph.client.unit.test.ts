@@ -445,11 +445,14 @@ describe('Graph reads (token in the Authorization header, never the URL)', () =>
     ).resolves.toBeNull();
   });
 
-  it("reads a person's profile and follow status in one call", async () => {
+  it("reads a person's profile and both follow answers in one call — the field list ends with is_business_follow_user (feat-audience CT11)", async () => {
     graphWithAccountToken()
       .get(`${VERSION_PATH}/5550001`)
       .query(
-        withProof({ fields: 'name,username,profile_pic,follower_count,is_user_follow_business' }),
+        withProof({
+          fields:
+            'name,username,profile_pic,follower_count,is_user_follow_business,is_business_follow_user',
+        }),
       )
       .reply(200, {
         name: 'Asha',
@@ -457,6 +460,7 @@ describe('Graph reads (token in the Authorization header, never the URL)', () =>
         profile_pic: 'https://scontent.cdninstagram.com/asha.jpg',
         follower_count: 310,
         is_user_follow_business: true,
+        is_business_follow_user: false,
         id: '5550001',
       });
 
@@ -471,8 +475,43 @@ describe('Graph reads (token in the Authorization header, never the URL)', () =>
       profilePictureUrl: 'https://scontent.cdninstagram.com/asha.jpg',
       followerCount: 310,
       isUserFollowingBusiness: true,
+      // `false` stays `false` — the account does not follow her, which is not "unknown".
+      isBusinessFollowingUser: false,
     });
   });
+
+  it.each([
+    ['absent', {}],
+    ['a string', { is_business_follow_user: 'true' }],
+    ['a number', { is_business_follow_user: 1 }],
+    ['null', { is_business_follow_user: null }],
+  ])(
+    'reads is_business_follow_user %s as null — only a boolean is mapped (feat-audience CT11)',
+    async (_label, answer) => {
+      graphWithAccountToken()
+        .get(`${VERSION_PATH}/5550002`)
+        .query(
+          withProof({
+            fields:
+              'name,username,profile_pic,follower_count,is_user_follow_business,is_business_follow_user',
+          }),
+        )
+        .reply(200, {
+          username: 'ravi.m',
+          is_user_follow_business: false,
+          id: '5550002',
+          ...answer,
+        });
+
+      const profile = await readInstagramUserProfile({
+        encryptedAccessToken: encryptedAccountToken,
+        instagramScopedUserId: '5550002',
+      });
+
+      expect(profile.isBusinessFollowingUser).toBeNull();
+      expect(profile.isUserFollowingBusiness).toBe(false);
+    },
+  );
 });
 
 describe('webhook subscription', () => {

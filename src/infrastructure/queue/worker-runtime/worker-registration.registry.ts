@@ -72,13 +72,6 @@ import { createStripeWebhookEventReclaimWorker } from '@/domains/billing/sub-dom
 import { STRIPE_WEBHOOK_EVENT_RECLAIM_QUEUE_NAME } from '@/domains/billing/sub-domains/stripe-webhook/workers/stripe-webhook-event-reclaim.constants.js';
 import { createStripeWebhookEventCatchupWorker } from '@/domains/billing/sub-domains/stripe-webhook/workers/stripe-webhook-event-catchup.worker.js';
 import { STRIPE_WEBHOOK_EVENT_CATCHUP_QUEUE_NAME } from '@/domains/billing/sub-domains/stripe-webhook/workers/stripe-webhook-event-catchup.constants.js';
-import {
-  createSubscriptionSeatSyncWorker,
-  getSubscriptionSeatSyncConcurrency,
-  type SubscriptionSeatSyncWorkerBillingContainer,
-} from '@/domains/billing/sub-domains/subscription/workers/subscription-seat-sync.worker.js';
-import { SUBSCRIPTION_SEAT_SYNC_QUEUE_NAME } from '@/domains/billing/sub-domains/subscription/queues/subscription-seat-sync.queue.js';
-import { BILLING_SEAT_SYNC_ENABLED } from '@/domains/billing/sub-domains/subscription/subscription.constants.js';
 import { createSubscriptionPlanStateCheckWorker } from '@/domains/billing/sub-domains/subscription/workers/subscription-plan-state-check.worker.js';
 import { SUBSCRIPTION_PLAN_STATE_CHECK_QUEUE_NAME } from '@/domains/billing/sub-domains/subscription/queues/subscription-plan-state-check.queue.js';
 import { createInstagramSendingRepairWorker } from '@/domains/app/sub-domains/instagram-sending/workers/instagram-sending-repair.worker.js';
@@ -170,7 +163,7 @@ export type WorkerQueueRegistrationDefinition = {
   /**
    * `true` when this worker is driven by a repeatable cron in `scheduler.ts`.
    * `false` for event-driven workers (`mail`, `webhook-delivery`, `notification`,
-   * `user-data-export`, `stripe-webhook`, `subscription-seat-sync`) and worker-without-cron orphans.
+   * `user-data-export`, `stripe-webhook`) and worker-without-cron orphans.
    *
    * Cross-checked against `scheduler.ts` at startup
    * (`auditSchedulerRegistryConsistency()`); mismatches are logged.
@@ -200,13 +193,12 @@ export type WorkerQueueRegistrationDefinition = {
 };
 
 /**
- * The send claim's two plan checks (change-plan-gates JG2, P12): every message a job sends or starts
- * meets the month's `message_month_limit` and the account's plan stop (`channel_accounts_max`) at the
- * claim — the job itself reads no plan.
+ * The send claim's plan declaration (change-plan-gates JG2, P12; change-flowdm-no-limits IS11):
+ * open — sending has no plan limit. The month is counted, never limited, and no plan caps the
+ * accounts; every message a job sends or starts still meets the account's plan stop at the claim
+ * (`plan_ended` while read-only) — the job itself reads no plan.
  */
-const SEND_CLAIM_PLAN_GATE: PlanGateDeclaration = {
-  gates: ['limit:message_month_limit', 'limit:channel_accounts_max'],
-};
+const SEND_CLAIM_PLAN_GATE: PlanGateDeclaration = { open: PLAN_GATE_OPEN_REASON.SENDING };
 
 /**
  * Default retention/cron worker: Postgres-bound, single concurrency, maintenance criticality,
@@ -272,7 +264,7 @@ const WORKER_QUEUE_REGISTRATION_DEFINITIONS: WorkerQueueRegistrationDefinition[]
     queueName: WEBHOOK_DELIVERY_QUEUE_NAME,
     jobPlanGates: {
       'deliver-webhook': {
-        open: 'delivers an event the organization subscribed to — no plan switch or limit covers outbound webhooks',
+        open: 'delivers an event the organization subscribed to — no plan switch covers outbound webhooks',
       },
     },
     family: 'webhook',
@@ -451,33 +443,6 @@ const WORKER_QUEUE_REGISTRATION_DEFINITIONS: WorkerQueueRegistrationDefinition[]
         workerContainers.tenancyDomain.organizationService,
       ),
   }),
-  {
-    // REQ-4: reconciles the Stripe subscription quantity to the organization member count, out-of-band so a
-    // Stripe outage never fails member management. Event-driven (enqueued on member add/remove +
-    // change-plan), plus the hourly `reconcile-subscription-seats` job (lost enqueues, lapsed dunning
-    // entitlements). Stripe-gated like the rest of the family; the service phases the Stripe call
-    // outside its DB context so no checkout is held during external IO. Switched off by
-    // `BILLING_SEAT_SYNC_ENABLED` (BL9, WC-65): nothing is enqueued and the reconcile is not
-    // scheduled; the worker stays to drain jobs an older release left, one at a time (R48: so it
-    // holds 1 of the worker's Postgres budget, not the family's 4).
-    queueName: SUBSCRIPTION_SEAT_SYNC_QUEUE_NAME,
-    jobPlanGates: {
-      'sync-subscription-seats': { open: PLAN_GATE_OPEN_REASON.PAYING },
-      'reconcile-subscription-seats': { open: PLAN_GATE_OPEN_REASON.PAYING },
-    },
-    family: 'stripe',
-    logLabel: 'subscription seat sync worker',
-    usesPostgres: true,
-    scheduled: BILLING_SEAT_SYNC_ENABLED,
-    criticality: 'throughput',
-    holdsConnectionDuringExternalIo: false,
-    resolvePostgresConcurrency: () => getSubscriptionSeatSyncConcurrency(),
-    isEnabled: () => isStripeConfigured(),
-    create: (workerContainers) =>
-      createSubscriptionSeatSyncWorker(
-        workerContainers.billingDomain as SubscriptionSeatSyncWorkerBillingContainer,
-      ),
-  },
   retentionDefinition({
     queueName: STRIPE_WEBHOOK_EVENT_RETENTION_QUEUE_NAME,
     jobPlanGates: {
@@ -524,6 +489,8 @@ const WORKER_QUEUE_REGISTRATION_DEFINITIONS: WorkerQueueRegistrationDefinition[]
       'watch-automation-backfill-reads': { open: JOB_PLAN_GATE_OPEN_REASON.RECOVERY },
       'sweep-next-post-linking': { open: JOB_PLAN_GATE_OPEN_REASON.FAN_OUT },
       'check-owner-problem-emails': { open: JOB_PLAN_GATE_OPEN_REASON.NOTICE },
+      // Release 1 only (change-flowdm-no-limits NT3, D34): a job left from the removed scheduler is
+      // answered `{ skipped: true }`; release 2 removes the name.
       'check-month-limit-notices': { open: JOB_PLAN_GATE_OPEN_REASON.NOTICE },
       'check-conversation-window-closing': { open: JOB_PLAN_GATE_OPEN_REASON.NOTICE },
       // feat-automation-health HPC3: one evaluation task per organization — each declares its gate.
@@ -576,8 +543,6 @@ const WORKER_QUEUE_REGISTRATION_DEFINITIONS: WorkerQueueRegistrationDefinition[]
           readLateCommentTime: createInstagramLateCommentTimeReader({
             instagramSendAccessService: appDomain.instagramSendAccessService,
           }),
-          // The month notices' backup check (WC-56, R53) rides this queue.
-          monthNotice: appDomain.messageMonthNoticeService,
         },
       });
     },
@@ -670,6 +635,8 @@ const WORKER_QUEUE_REGISTRATION_DEFINITIONS: WorkerQueueRegistrationDefinition[]
     queueName: INSTAGRAM_DATABASE_TASKS_QUEUE_NAME,
     jobPlanGates: {
       'contact-bulk-action': { open: PLAN_GATE_OPEN_REASON.CONTACT },
+      // A contact CSV export build (feat-audience WC-5, CE11) — the team's own data, every plan.
+      'contact-export': { open: PLAN_GATE_OPEN_REASON.CONTACT },
       'segment-count': { gates: ['feature:segments'] },
       'broadcast-audience': SEND_CLAIM_PLAN_GATE,
       'retry-failed': SEND_CLAIM_PLAN_GATE,

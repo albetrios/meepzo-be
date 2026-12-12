@@ -60,6 +60,16 @@ describe('domain containers — boot composition root', () => {
     );
   });
 
+  it("wires the auth session service's place lookup into OrganizationService at boot (change-billing-and-team D3)", () => {
+    const containers = createDomainContainers();
+    type WiredOrganizationService = { placeLookup: unknown };
+    const organizationService = containers.tenancyDomain
+      .organizationService as unknown as WiredOrganizationService;
+
+    // The one IP-to-place lookup sign-in uses — never a second file read, never the unwired default.
+    expect(organizationService.placeLookup).toBe(containers.authDomain.authSessionService);
+  });
+
   it('createWorkerContainers and createDomainContainers expose the same domain keys', () => {
     const workerRoot = createWorkerContainers();
     const apiRoot = createDomainContainers();

@@ -17,8 +17,9 @@ import { sqlLiteralList } from '@/infrastructure/database/utils/sql-literal.util
 import { organizations } from '@/domains/tenancy/sub-domains/organization/organization.schema.js';
 import { channel_accounts } from '@/domains/app/sub-domains/channel-account/channel-account.schema.js';
 import {
-  CONTACT_BULK_ACTIONS,
-  type ContactBulkAction,
+  CONTACT_BULK_ACTION_KINDS,
+  CONTACT_BULK_ACTION_MATCH_MAX_COUNT,
+  type ContactBulkActionKind,
   CONTACT_TAG_MAX_LENGTH,
 } from '@/domains/app/sub-domains/contact/contact.constants.js';
 import {
@@ -28,15 +29,20 @@ import {
 } from './contact-bulk-action.types.js';
 
 /**
- * `app.contact_bulk_actions` — one bulk contact change of route 21, the row its pieces resume
- * from (fix-dm-engine-hardening R11, routes-final § 4 CT1–CT2, D16, D21, D23).
+ * `app.contact_bulk_actions` — one bulk contact change of route 21, or one bulk delete of
+ * `POST /app/contacts/bulk-deletions` (feat-audience CB3, CB7), the row its pieces resume from
+ * (fix-dm-engine-hardening R11, routes-final § 4 CT1–CT2, D16, D21, D23).
  *
  * @remarks
- * - **Writers:** with `RESUME_SWEEPS_ENABLED`, route 21 inserts it in its commit (`running`); each
+ * - **Writers:** with `RESUME_SWEEPS_ENABLED`, route 21 inserts it in its commit (`running`); the
+ *   bulk-deletions route always does, with `selected_contact_ids` — the ids its pieces erase,
+ *   snapshotted at the click (feat-audience AU-D34); each
  *   piece moves `cursor`, `done_count` and `last_piece_at` in the commit of its contacts, the last
  *   piece sets `done` with `finished_at`; the resume duty re-enqueues a `running` row whose last
  *   piece is older than 2 minutes, and marks the row `failed` when its organization is suspended
- *   or being erased (K12).
+ *   or being erased (K12), or when it is a delete that never started (no cursor, nothing done)
+ *   within `CONTACT_BULK_DELETE_START_DEADLINE_SECONDS` (15 minutes). Ending a row `done` or
+ *   `failed` clears its snapshot (`selected_contact_ids` `NULL`) in the same statement.
  * - **Keys:** `token` (the random handle its jobs carry — no bigserial in a job) is unique; the
  *   account is `(organization_id, channel_account_id)` `CASCADE`, as is the organization. No
  *   public id: never returned (D29 kept the route's answer).
@@ -56,13 +62,22 @@ export const contact_bulk_actions = appSchema
       channel_account_id: bigint('channel_account_id', { mode: 'number' }).notNull(),
       /** The random handle the action's jobs carry (`contact-bulk-<token>-…` job ids). */
       token: varchar('token', { length: 32 }).notNull(),
-      action: varchar('action', { length: 20 }).$type<ContactBulkAction>().notNull(),
-      /** The tag of `add_tag` / `remove_tag`, the old name of `rename_tag`; `null` for the pause actions. */
+      /** One of {@link CONTACT_BULK_ACTION_KINDS} — route 21's actions, `delete`, or `rename_tag`. */
+      action: varchar('action', { length: 20 }).$type<ContactBulkActionKind>().notNull(),
+      /** The tag of `add_tag` / `remove_tag`, the old name of `rename_tag`; `null` for the pause actions and `delete`. */
       tag: varchar('tag', { length: CONTACT_TAG_MAX_LENGTH }),
       /** The new name of `rename_tag` (A4 CG6); `null` for every other action. */
       target_tag: varchar('target_tag', { length: CONTACT_TAG_MAX_LENGTH }),
-      /** The ids or the filter, as the job carries them. */
+      /** The ids or the filter, as the job carries them; a delete's also its click time. */
       selection: jsonb('selection').$type<ContactBulkActionSelection>().notNull(),
+      /**
+       * A delete's snapshot (feat-audience AU-D34): the internal ids of the live contacts the
+       * selection matched at the click, ascending, at most {@link CONTACT_BULK_ACTION_MATCH_MAX_COUNT}
+       * — the only contacts its pieces erase. `null` for the tag and pause actions, for a delete
+       * written before migration `20261209170000` (its pieces then fail it, erasing nobody), and once
+       * a delete ends `done` or `failed` (cleared by the statement that ends it).
+       */
+      selected_contact_ids: bigint('selected_contact_ids', { mode: 'number' }).array(),
       /** The acting user (the pause names her); `null` when none. */
       actor_user_public_id: varchar('actor_user_public_id', { length: 28 }),
       status: varchar('status', { length: 10 })
@@ -101,11 +116,11 @@ export const contact_bulk_actions = appSchema
       check('chk_contact_bulk_actions_token', sql`${table.token} ~ '^[a-z0-9]{8,32}$'`),
       check(
         'chk_contact_bulk_actions_action',
-        sql`${table.action} IN (${sqlLiteralList(CONTACT_BULK_ACTIONS)})`,
+        sql`${table.action} IN (${sqlLiteralList(CONTACT_BULK_ACTION_KINDS)})`,
       ),
       check(
         'chk_contact_bulk_actions_tag',
-        sql`(${table.tag} IS NULL) = (${table.action} IN ('pause_automations', 'resume_automations'))
+        sql`(${table.tag} IS NULL) = (${table.action} IN ('pause_automations', 'resume_automations', 'delete'))
           AND (${table.tag} IS NULL OR char_length(${table.tag}) BETWEEN 1 AND 50)`,
       ),
       check(
@@ -114,6 +129,13 @@ export const contact_bulk_actions = appSchema
           AND (${table.target_tag} IS NULL OR char_length(${table.target_tag}) BETWEEN 1 AND 50)`,
       ),
       check('chk_contact_bulk_actions_selection', sql`jsonb_typeof(${table.selection}) = 'object'`),
+      // Only a delete keeps a snapshot, of at most the bulk cap's ids (feat-audience AU-D34).
+      check(
+        'chk_contact_bulk_actions_selected_contact_ids',
+        sql`${table.selected_contact_ids} IS NULL
+          OR (${table.action} = 'delete'
+            AND cardinality(${table.selected_contact_ids}) <= ${sql.raw(String(CONTACT_BULK_ACTION_MATCH_MAX_COUNT))})`,
+      ),
       check(
         'chk_contact_bulk_actions_status',
         sql`${table.status} IN (${sqlLiteralList(CONTACT_BULK_ACTION_STATUSES)})`,

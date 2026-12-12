@@ -14,7 +14,9 @@ export const billingRouteResponses: Record<string, ResponseDefinition> = {
         description: 'For individuals and small projects',
         price_monthly: '0.00',
         price_yearly: null,
+        price_yearly_per_month: null,
         billing_cycles: ['monthly'],
+        prices: [],
       },
       schemas.planExample,
       {
@@ -24,6 +26,11 @@ export const billingRouteResponses: Record<string, ResponseDefinition> = {
         description: 'For large organizations with custom needs',
         price_monthly: '99.00',
         price_yearly: '990.00',
+        price_yearly_per_month: '82.50',
+        prices: [
+          { currency: 'USD', billing_cycle: 'monthly', amount: '99.00', amount_per_month: '99.00' },
+          { currency: 'USD', billing_cycle: 'yearly', amount: '990.00', amount_per_month: '82.50' },
+        ],
       },
     ]),
     example: null,
@@ -58,6 +65,11 @@ export const billingRouteResponses: Record<string, ResponseDefinition> = {
       ...schemas.subscriptionExample,
       plan_id: 'pln_ent456',
     }),
+    example: null,
+  },
+  'GET /api/v1/billing/subscriptions/{subscription_id}/change-plan/preview': {
+    statusCode: 200,
+    schema: wrapSuccess(schemas.changePlanPreviewSchema, schemas.changePlanPreviewExample),
     example: null,
   },
   'POST /api/v1/billing/subscriptions/{subscription_id}/cancel': {

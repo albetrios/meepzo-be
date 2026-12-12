@@ -9,28 +9,24 @@ import {
   assertTeamOrganizationForRead,
 } from '@/domains/tenancy/sub-domains/organization/organization-capability.js';
 import { channelFeatureRefusalError } from '@/domains/app/sub-domains/channel-account/channel-account-error.util.js';
-import { automationNotFoundError } from '@/domains/app/sub-domains/automation/automation.service.js';
-import { broadcastNotFoundError } from '@/domains/app/sub-domains/broadcast/broadcast.service.js';
 import {
   NotFoundError,
   ServiceUnavailableError,
   fieldValidationError,
-  type ValidationError,
 } from '@/shared/errors/index.js';
 import { getPostgresErrorCode } from '@/shared/utils/infrastructure/postgres-error.util.js';
 import { isPostgresStatementTimeoutError } from '@/shared/utils/infrastructure/timeout-error.util.js';
 import { assertRecordNotChangedSince } from '@/shared/utils/validation/record-fields.util.js';
 import { env } from '@/shared/config/env.config.js';
 import { logger } from '@/shared/utils/infrastructure/logger.util.js';
-import type { SegmentConditions } from './broadcast-segment.dto.js';
+import type { SegmentConditions } from './broadcast-segment-condition.dto.js';
+import type { BroadcastSegmentConditionService } from './broadcast-segment-condition.service.js';
 import { SEGMENT_BACKGROUND_COUNT_STATEMENT_TIMEOUT_MS } from './broadcast-segment.constants.js';
-import {
-  type BroadcastSegmentRepository,
-  type SegmentChannelAccount,
-  type SegmentRow,
-  type SegmentViewRow,
-  segmentAutomationPublicIds,
-  segmentClickedLinkPublicIds,
+import type {
+  BroadcastSegmentRepository,
+  SegmentChannelAccount,
+  SegmentRow,
+  SegmentViewRow,
 } from './broadcast-segment.repository.js';
 import { serializeSegment, serializeSegmentAudienceCount } from './broadcast-segment.serializer.js';
 import type {
@@ -97,14 +93,6 @@ function channelAccountNotFoundError(): NotFoundError {
   return new NotFoundError('Channel account').withReason('channel_account_not_found');
 }
 
-/** `400` on `conditions` — an automation it names is not this account's (BC12). */
-function foreignConditionIdError(): ValidationError {
-  return fieldValidationError({
-    field: 'conditions',
-    messageKey: 'errors:validation.segmentConditionsForeignId',
-  });
-}
-
 /** An empty first page — the list of an account the organization does not have (as contacts). */
 function emptySegmentPage(limit: number): SegmentPageOutput {
   return { items: [], limit, has_more: false, next_cursor: null, total: 0 };
@@ -141,11 +129,9 @@ function isCountTimeout(error: unknown): boolean {
  *   P76): Free → `403 plan_lacks_feature`; listing (77), reading (79) and deleting (81) stay open, so
  *   a trial's segments stay saved after a move down (D57).
  * - Every automation a tree names (`aut_…`) must be the account's (deleted ones too — their runs
- *   stay), else `400` on `conditions` (BC12). Instagram media ids are kept as given: the comment
- *   logs they are matched against are the account's contacts' own (P309). A `clicked_link`
- *   condition's automation or broadcast (`brc_…`, deleted ones too — their links stay) not the
- *   account's answers `404 automation_not_found` / `broadcast_not_found` instead
- *   (feat-notifications-links-tags-and-inbox BT2, § 5.9).
+ *   stay), else `400` on `conditions` (BC12) — resolved, and the audience SQL built, by the one
+ *   condition service (feat-audience BS2). Instagram media ids are kept as given: the comment
+ *   logs they are matched against are the account's contacts' own (P309).
  * - The count (BC14) runs inline in its own unit under a 2 s statement timeout; past it, the
  *   background count (R46) is asked and the answer says `is_counting: true` — until R46, `503
  *   segment_count_unavailable`.
@@ -163,6 +149,7 @@ export class BroadcastSegmentService {
 
   constructor(
     private readonly segmentRepository: BroadcastSegmentRepository,
+    private readonly conditionService: BroadcastSegmentConditionService,
     private readonly organizationService: OrganizationService,
     private readonly featureCheck: SegmentFeatureCheck,
     private readonly ports: BroadcastSegmentServicePorts = {},
@@ -274,10 +261,12 @@ export class BroadcastSegmentService {
     return withAppDatabaseContext({
       scope: caller.scope,
       callback: async () => {
-        await this.resolveAutomationIds({
+        await this.conditionService.resolveConditionReferences({
           organizationId,
           channelAccountId: account.id,
           conditions: input.conditions,
+          field: 'conditions',
+          clickedLinkMissing: 'not_found',
         });
         const createdByUserId = await this.resolveUserInternalId(caller.userPublicId);
         const row = await this.segmentRepository.insert({
@@ -347,10 +336,12 @@ export class BroadcastSegmentService {
           input.conditions !== undefined &&
           JSON.stringify(input.conditions) !== JSON.stringify(locked.conditions)
         ) {
-          await this.resolveAutomationIds({
+          await this.conditionService.resolveConditionReferences({
             organizationId,
             channelAccountId: locked.channel_account_id,
             conditions: input.conditions,
+            field: 'conditions',
+            clickedLinkMissing: 'not_found',
           });
           values.conditions = input.conditions;
           changedFields.push('conditions');
@@ -417,7 +408,8 @@ export class BroadcastSegmentService {
 
   /**
    * Counts an audience (route 82, BC13, BC14): a saved segment of the account, or unsaved
-   * conditions.
+   * conditions — `matched`, `can_receive_now` and `skipped_in_automation` (feat-audience BS5: the
+   * part of `can_receive_now` holding an open run, whatever a broadcast's flag).
    *
    * @remarks
    * Algorithm: a unit for the team check (`422`), the account (`404 channel_account_not_found`), the
@@ -492,16 +484,20 @@ export class BroadcastSegmentService {
       withAppDatabaseContext({
         scope: caller.scope,
         callback: async () => {
-          const automationIds = await this.resolveAutomationIds({
+          const { references } = await this.conditionService.resolveConditionReferences({
             organizationId,
             channelAccountId: account.id,
             conditions,
+            field: 'conditions',
+            clickedLinkMissing: 'not_found',
           });
           return this.segmentRepository.countAudience({
-            organizationId,
-            channelAccountId: account.id,
-            conditions,
-            automationIds,
+            where: this.conditionService.buildAudienceSql({
+              organizationId,
+              channelAccountId: account.id,
+              conditions,
+              references,
+            }),
           });
         },
       });
@@ -541,8 +537,9 @@ export class BroadcastSegmentService {
    * @remarks
    * Algorithm: one unit in the job's scope — the account read back (gone → nothing), the `segments`
    * switch asked again (a plan moved down since the ask → nothing, P76), the tree's automations
-   * and `clicked_link` broadcasts resolved (one no longer the account's → nothing), the count under
-   * {@link SEGMENT_BACKGROUND_COUNT_STATEMENT_TIMEOUT_MS}; then `store`. Answers the count, or `null`
+   * and custom properties resolved (one no longer the account's → nothing; properties since
+   * feat-audience AU-D30), the count under {@link SEGMENT_BACKGROUND_COUNT_STATEMENT_TIMEOUT_MS};
+   * then `store`. Answers the count, or `null`
    * when nothing was counted. Failure modes: a count past 30 s is logged and answers `null` — the
    * client's next ask counts again (scale review S19: the heavy count never holds a place longer);
    * other database errors propagate. Side effects: none besides `store`.
@@ -585,17 +582,32 @@ export class BroadcastSegmentService {
       count = await withAppDatabaseContext({
         scope,
         callback: async () => {
-          const resolved = await this.findConditionIds({
+          const {
+            references,
+            missingAutomationPublicIds,
+            missingPropertyPublicIds,
+            missingBroadcastPublicIds,
+          } = await this.conditionService.resolveConditionReferences({
             organizationId,
             channelAccountId: account.id,
             conditions,
+            field: null,
           });
-          if (resolved.missing !== null) return null;
+          // An automation, custom property or clicked_link broadcast it names is gone: nothing counted (AU-D30).
+          if (
+            missingAutomationPublicIds.length > 0 ||
+            missingPropertyPublicIds.length > 0 ||
+            missingBroadcastPublicIds.length > 0
+          ) {
+            return null;
+          }
           return this.segmentRepository.countAudience({
-            organizationId,
-            channelAccountId: account.id,
-            conditions,
-            automationIds: resolved.found,
+            where: this.conditionService.buildAudienceSql({
+              organizationId,
+              channelAccountId: account.id,
+              conditions,
+              references,
+            }),
             statementTimeoutMilliseconds: SEGMENT_BACKGROUND_COUNT_STATEMENT_TIMEOUT_MS,
           });
         },
@@ -680,76 +692,6 @@ export class BroadcastSegmentService {
     });
     if (!check.isAllowed)
       throw channelFeatureRefusalError({ reason: check.reason, feature: 'segments' });
-  }
-
-  /**
-   * The tree's automations — and its `clicked_link` broadcasts (BT2) — as internal ids by public id,
-   * every one the account's: else `400` on `conditions` for an `automation` / `came_in` id (BC12),
-   * `404 automation_not_found` / `broadcast_not_found` for a `clicked_link` one (§ 5.9).
-   */
-  private async resolveAutomationIds({
-    organizationId,
-    channelAccountId,
-    conditions,
-  }: {
-    organizationId: number;
-    channelAccountId: number;
-    conditions: SegmentConditions;
-  }): Promise<Map<string, number>> {
-    const { found, missing } = await this.findConditionIds({
-      organizationId,
-      channelAccountId,
-      conditions,
-    });
-    if (missing === 'automation') throw foreignConditionIdError();
-    if (missing === 'clicked_link_automation') throw automationNotFoundError();
-    if (missing === 'clicked_link_broadcast') throw broadcastNotFoundError();
-    return found;
-  }
-
-  /**
-   * The tree's automation and `clicked_link` broadcast ids, resolved against the account (deleted
-   * ones too), in one map; `missing` names the first kind that did not all resolve, else `null`.
-   */
-  private async findConditionIds({
-    organizationId,
-    channelAccountId,
-    conditions,
-  }: {
-    organizationId: number;
-    channelAccountId: number;
-    conditions: SegmentConditions;
-  }): Promise<{
-    found: Map<string, number>;
-    missing: 'automation' | 'clicked_link_automation' | 'clicked_link_broadcast' | null;
-  }> {
-    const publicIds = segmentAutomationPublicIds(conditions);
-    const clickedLink = segmentClickedLinkPublicIds(conditions);
-    const automationIds = await this.segmentRepository.findAccountAutomationIds({
-      organizationId,
-      channelAccountId,
-      automationPublicIds: publicIds,
-    });
-    const broadcastIds =
-      clickedLink.broadcastPublicIds.length === 0
-        ? new Map<string, number>()
-        : await this.segmentRepository.findAccountBroadcastIds({
-            organizationId,
-            channelAccountId,
-            broadcastPublicIds: clickedLink.broadcastPublicIds,
-          });
-    const found = new Map([...automationIds, ...broadcastIds]);
-    const isClickedLinkAutomation = new Set(clickedLink.automationPublicIds);
-    const unresolved = publicIds.filter((publicId) => !automationIds.has(publicId));
-    let missing: 'automation' | 'clicked_link_automation' | 'clicked_link_broadcast' | null = null;
-    if (unresolved.some((publicId) => !isClickedLinkAutomation.has(publicId))) {
-      missing = 'automation';
-    } else if (unresolved.length > 0) {
-      missing = 'clicked_link_automation';
-    } else if (clickedLink.broadcastPublicIds.some((publicId) => !broadcastIds.has(publicId))) {
-      missing = 'clicked_link_broadcast';
-    }
-    return { found, missing };
   }
 
   /** The acting user's internal id, or `null` for an API key. */

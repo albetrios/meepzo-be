@@ -14,7 +14,7 @@ All three share the contract and the per-domain seeders:
 - **`pnpm db:seed:full`** (`full.ts`) — a small fixed demo set plus the cross-domain flows that exercise the API (add user to organization, send invite).
 - **`pnpm db:seed:bulk`** (`bulk.ts`) — scaled volume via profiles, for load/pagination testing and full demo tenants.
 
-Alongside them, **`pnpm db:seed:stripe-catalog`** (`stripe-catalog.ts`, the sync in `stripe-catalog-sync.ts`) prices the paid plans in a Stripe sandbox: their product and monthly and yearly prices, found again by lookup key on a re-run, with the ids recorded on the plans. Test-mode keys only; Free gets no price.
+Alongside them, **`pnpm db:seed:stripe-catalog`** (`stripe-catalog.ts`, the sync in `stripe-catalog-sync.ts`) prices the paid plans in a Stripe sandbox: their product and one Stripe price per active `billing.plan_prices` row, in the row's currency (INR or USD) and interval, found again by lookup key (`<project>:plan:<plan>:<currency>:<interval>`) on a re-run, with the product id recorded on the plan and each price id on its price row. Test-mode keys only; Free gets no price.
 
 ## Contract — `seed-contract.ts`
 

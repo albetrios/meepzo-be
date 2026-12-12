@@ -41,6 +41,14 @@ function mapResolverRowToUserRow(row: Record<string, unknown>): UserRow {
   return { ...(row as UserRow), id: Number((row as { id: unknown }).id) };
 }
 
+/**
+ * `auth.users.email_hash` of an address: the SHA-256 hex of its lower-cased form — one helper for
+ * every write of the address (the OAuth / email-code insert and the email change).
+ */
+function hashUserEmail(email: string): string {
+  return createHash('sha256').update(email.toLowerCase()).digest('hex');
+}
+
 function extractResolverRows(result: unknown): Record<string, unknown>[] {
   return (Array.isArray(result) ? result : ((result as { rows?: unknown[] }).rows ?? [])) as Record<
     string,
@@ -132,17 +140,11 @@ export class UserRepository {
     return rows[0] ? mapResolverRowToUserRow(rows[0]) : null;
   }
 
-  /**
-   * PASSWORD-ROUTES-DISABLED: stores a new Argon2id `password_hash` and stamps
-   * `last_password_change_at` (the password reset and change routes, registered only when
-   * `PASSWORD_ROUTES_ENABLED` is true). Caller runs inside the owner's `withAppDatabaseContext`.
-   */
-  async updatePassword(publicId: string, passwordHash: string) {
+  async updateEmailVerified(publicId: string) {
     const rows = await getRequestDatabase()
       .update(users)
       .set({
-        password_hash: passwordHash,
-        last_password_change_at: new Date(),
+        is_email_verified: true,
         updated_at: databaseNowTimestamp,
       })
       .where(and(eq(users.public_id, publicId), isNull(users.deleted_at)))
@@ -150,10 +152,17 @@ export class UserRepository {
     return rows[0] ?? null;
   }
 
-  async updateEmailVerified(publicId: string) {
+  /**
+   * Moves the person's sign-in address (change-sign-in EM7): `email`, its `email_hash` and
+   * `is_email_verified = true` — the code at the new address proved it. Returns `null` when the row
+   * is gone; a live account already on `email` fails the UPDATE on `idx_users_email_unique`.
+   */
+  async updateEmail(publicId: string, email: string) {
     const rows = await getRequestDatabase()
       .update(users)
       .set({
+        email,
+        email_hash: hashUserEmail(email),
         is_email_verified: true,
         updated_at: databaseNowTimestamp,
       })
@@ -233,13 +242,12 @@ export class UserRepository {
       is_email_verified: boolean;
     },
   ) {
-    const emailHash = createHash('sha256').update(data.email.toLowerCase()).digest('hex');
     const rows = await getRequestDatabase()
       .insert(users)
       .values({
         public_id: publicId,
         email: data.email,
-        email_hash: emailHash,
+        email_hash: hashUserEmail(data.email),
         first_name: data.first_name ?? null,
         last_name: data.last_name ?? null,
         avatar_url: data.avatar_url ?? null,
@@ -369,51 +377,23 @@ export class UserRepository {
   }
 
   /**
-   * PASSWORD-ROUTES-DISABLED: sets the password-login failure counter and lock window (cleared by a
-   * correct password or a reset). Reached only through the password routes (`PASSWORD_ROUTES_ENABLED`).
+   * Stamps the user's `last_active_at` with the database's now, unless the stored time is younger
+   * than `intervalSeconds` (a guarded update: within the window it matches no row). Leaves
+   * `updated_at` alone — activity is not a profile change. Returns whether a row was updated.
    */
-  async updateLoginAttempt(
-    publicId: string,
-    failedLoginCount: number,
-    accountLockedUntil: Date | null,
-  ) {
+  async recordLastActive(publicId: string, intervalSeconds: number): Promise<boolean> {
     const rows = await getRequestDatabase()
       .update(users)
-      .set({
-        failed_login_count: failedLoginCount,
-        account_locked_until: accountLockedUntil,
-        updated_at: databaseNowTimestamp,
-      })
-      .where(and(eq(users.public_id, publicId), isNull(users.deleted_at)))
-      .returning();
-    return rows[0] ?? null;
-  }
-
-  /**
-   * PASSWORD-ROUTES-DISABLED: atomically record one failed password login — increment
-   * `failed_login_count` in SQL (`count + 1`, never a read-modify-write) and, in the same statement,
-   * set the lockout window once the new count reaches `maxAttempts`. Computing both from the live
-   * row value eliminates the lost-update race where two simultaneous failures each read the same
-   * stale count and write back the same `+1`.
-   */
-  async incrementFailedLoginAttempt(
-    publicId: string,
-    options: { maxAttempts: number; lockoutMinutes: number },
-  ) {
-    const rows = await getRequestDatabase()
-      .update(users)
-      .set({
-        failed_login_count: sql`COALESCE(${users.failed_login_count}, 0) + 1`,
-        account_locked_until: sql`CASE
-          WHEN COALESCE(${users.failed_login_count}, 0) + 1 >= ${options.maxAttempts}
-          THEN now() + make_interval(mins => ${options.lockoutMinutes})
-          ELSE ${users.account_locked_until}
-        END`,
-        updated_at: databaseNowTimestamp,
-      })
-      .where(and(eq(users.public_id, publicId), isNull(users.deleted_at)))
-      .returning();
-    return rows[0] ?? null;
+      .set({ last_active_at: databaseNowTimestamp })
+      .where(
+        and(
+          eq(users.public_id, publicId),
+          isNull(users.deleted_at),
+          sql`(${users.last_active_at} IS NULL OR ${users.last_active_at} <= now() - make_interval(secs => ${intervalSeconds}))`,
+        ),
+      )
+      .returning({ id: users.id });
+    return rows.length > 0;
   }
 
   async updateMfaEnabled(publicId: string, enabled: boolean) {

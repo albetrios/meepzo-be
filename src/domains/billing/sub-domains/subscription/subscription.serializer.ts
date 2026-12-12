@@ -1,4 +1,10 @@
-import type { PlanAccess, PlanAccessOutput } from './subscription.types.js';
+import type {
+  ChangePlanPreview,
+  ChangePlanPreviewOutput,
+  PlanAccess,
+  PlanAccessOutput,
+} from './subscription.types.js';
+import { moneyFromCents } from './billing-account.serializer.js';
 
 /** A timestamp as the row carries it: a `Date` or its text form. */
 type RowTimestamp = Date | string;
@@ -21,35 +27,28 @@ interface SubscriptionRow {
   provider: string | null;
   /** Joined `billing.plans.public_id` — surfaced as `plan_id` in the response (sec-re-07). */
   plan_public_id: string | null;
-  /**
-   * REQ-4: total seats available on the subscription — the plan's `included_seats` (or the Free
-   * ceiling while the entitlement is unpaid or lapsed), `null` when the plan grants unlimited seats.
-   * Computed by {@link SubscriptionService} and attached to the row before serialization;
-   * `subscriptions.seats` is only the quantity billed in Stripe and never feeds it.
-   */
-  seats_total: number | null;
-  /**
-   * REQ-4: seats currently consumed — the count of ACTIVE + INVITED memberships in the organization,
-   * resolved cross-domain via the tenancy membership service. Computed by
-   * {@link SubscriptionService}.
-   */
-  seats_used: number;
   /** BL5: the scheduled plan's public id (joined), `null` with no scheduled change. */
   scheduled_plan_public_id?: string | null;
   scheduled_change_at?: RowTimestamp | null;
-  /** BL6: the `cha_…` ids kept active after the move down. */
-  downgrade_keep?: string[] | null;
+  /** The interval the scheduled change moves to (change-billing-and-team D10); `null` reads as `billing_cycle`. */
+  scheduled_billing_cycle?: string | null;
   created_at: RowTimestamp;
   updated_at: RowTimestamp;
 }
 
-/** The move down waiting for the period end (8.B.6), or `null`. */
+/**
+ * The move down waiting for the period end (8.B.6), or `null`: the plan, the interval it moves to
+ * (lowercase on the wire, change-billing-and-team K3, D10 — a change scheduled before the column
+ * moves on the row's own interval) and when. No kept accounts: a move down keeps every account
+ * (change-flowdm-no-limits SB1), so `keep_channel_account_ids` left the answer.
+ */
 function serializeScheduledChange(row: SubscriptionRow) {
   if (!(row.scheduled_plan_public_id && row.scheduled_change_at)) return null;
+  const scheduledBillingCycle = row.scheduled_billing_cycle ?? row.billing_cycle;
   return {
     plan_id: row.scheduled_plan_public_id,
+    billing_cycle: scheduledBillingCycle.toUpperCase() === 'YEARLY' ? 'yearly' : 'monthly',
     change_at: toIsoString(row.scheduled_change_at),
-    keep_channel_account_ids: row.downgrade_keep ?? [],
   };
 }
 
@@ -87,10 +86,7 @@ function serializeOne<T extends SubscriptionRow>(row: T) {
     // Defensive `?? null` keeps the contract stable when an unexpectedly
     // joined row carries `undefined`.
     plan_id: row.plan_public_id ?? null,
-    // REQ-4: seat counters. `seats_total` is null for an unlimited plan; `seats_used` counts
-    // ACTIVE + INVITED memberships so the FE can render "N of M seats used".
-    seats_total: row.seats_total ?? null,
-    seats_used: row.seats_used,
+    // No seat counters: a team has any number of members (change-flowdm-no-limits SB4).
     // feat-instagram-dm-sending 8.B.6: the move down waiting for the period end, and the trial.
     scheduled_change: serializeScheduledChange(row),
     is_trial: row.status === 'TRIALING',
@@ -112,6 +108,25 @@ export const SubscriptionSerializer = {
     return rows.map((row) => serializeOne(row));
   },
 };
+
+/**
+ * Serializes route SB3's change preview (change-billing-and-team routes-final § 3.6): snake_case
+ * keys, the target plan's public id as `plan_id`, an ISO 8601 `takes_effect_at`, and both amounts as
+ * two-place decimal strings in the workspace currency's major unit (K1) — the provider's minor
+ * units never reach the answer.
+ */
+export function serializeChangePlanPreview(preview: ChangePlanPreview): ChangePlanPreviewOutput {
+  return {
+    plan_id: preview.planPublicId,
+    billing_cycle: preview.billingCycle,
+    currency: preview.currency,
+    direction: preview.direction,
+    takes_effect: preview.takesEffect,
+    takes_effect_at: preview.takesEffectAt.toISOString(),
+    amount_due_now: moneyFromCents(preview.amountDueNowInMinorUnits),
+    recurring_amount: Number(preview.recurringAmount).toFixed(2),
+  };
+}
 
 /**
  * Serializes an organization's {@link PlanAccess} into the public `plan_access` body

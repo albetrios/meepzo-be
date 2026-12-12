@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { segmentConditionsSchema } from '@/domains/app/sub-domains/broadcast/broadcast-segment/broadcast-segment.dto.js';
+import { segmentConditionsSchema } from '@/domains/app/sub-domains/broadcast/broadcast-segment/broadcast-segment-condition.dto.js';
 import { SEGMENT_COUNT_CACHE_TTL_SECONDS } from '@/shared/constants/ttl.constants.js';
 
 /**

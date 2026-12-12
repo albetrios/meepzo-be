@@ -295,7 +295,7 @@ export interface AutomationDuplicateInput extends AutomationActionInput {
 
 /**
  * Route 32's input: the action's, plus the plan guard's entitlement snapshot (change-plan-gates
- * RG5, P24) — go-live's month and feature checks read the plan from it, not again.
+ * RG5, P24) — go-live's feature check reads the plan from it, not again.
  */
 export interface AutomationGoLiveInput extends AutomationActionInput {
   /** `request.entitlementSnapshot`; absent (a direct call), go-live resolves once. */
@@ -400,22 +400,17 @@ export interface AutomationAttachmentUploadPort {
 }
 
 /**
- * The month limit at go-live (check 4, D34) — sub-domain 6's month count (`readMonthLimitReached`):
- * the count's numbers when the plan's ceiling is reached, with the day it starts again
- * (change-instagram-ux-polish ML3), else `null`.
+ * A stored post's publish time (feat-automation-triggers AT7, T-D18): `from_post` stores the picked
+ * post's time on save — the channel's own stored posts, never a provider call.
  */
-export interface AutomationMonthLimitPort {
-  readMonthLimitReached(input: {
+export interface AutomationStoredPostPort {
+  readStoredPostPublishedAt(input: {
     scope: OrganizationPrincipalDatabaseScope;
     organizationId: number;
-    /** Go-live's snapshot (K2): the month count reads the ceiling from it. */
-    entitlement?: EntitlementSnapshot | undefined;
-  }): Promise<{
-    limit: number;
-    used: number;
-    /** `YYYY-MM-DD` — the next 1st, or the billing period's end with `BILLING_PERIOD_COUNTERS_ENABLED`. */
-    resetsOn: string;
-  } | null>;
+    channelAccountId: number;
+    /** The provider's post id the automation targets. */
+    mediaId: string;
+  }): Promise<Date | null>;
 }
 
 /**

@@ -1,7 +1,7 @@
 # syntax=docker/dockerfile:1.7
 # BullMQ worker image — build/runtime stages must stay in sync with Dockerfile.
 
-ARG NODE_VERSION=24.21.0
+ARG NODE_VERSION=24.23.0
 ARG PNPM_VERSION=12.8.1
 ARG INSTALL_MCP_OPTIONAL=false
 ARG BUILD_REVISION=unknown

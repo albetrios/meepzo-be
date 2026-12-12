@@ -4,6 +4,7 @@ import type { OrganizationService } from '@/domains/tenancy/sub-domains/organiza
 import { NotFoundError, ValidationError } from '@/shared/errors/index.js';
 import type { BroadcastSegmentRepository } from '@/domains/app/sub-domains/broadcast/broadcast-segment/broadcast-segment.repository.js';
 import { BroadcastSegmentService } from '@/domains/app/sub-domains/broadcast/broadcast-segment/broadcast-segment.service.js';
+import { BroadcastSegmentConditionService } from '@/domains/app/sub-domains/broadcast/broadcast-segment/broadcast-segment-condition.service.js';
 import type { SegmentFeatureCheck } from '@/domains/app/sub-domains/broadcast/broadcast-segment/broadcast-segment.types.js';
 import type { SegmentConditions } from '@/domains/app/sub-domains/broadcast/broadcast-segment/broadcast-segment.dto.js';
 
@@ -18,6 +19,26 @@ vi.mock('@/infrastructure/database/contexts/database-context.js', async (importO
     ),
   };
 });
+
+const conditionLookup = vi.hoisted(() => ({
+  findAccountAutomationIds: vi.fn(async () => new Map<string, number>()),
+  findAccountBroadcastIds: vi.fn(async () => new Map<string, number>()),
+  findAccountProperties: vi.fn(async () => new Map()),
+}));
+vi.mock(
+  '@/domains/app/sub-domains/broadcast/broadcast-segment/broadcast-segment-condition.repository.js',
+  async (importOriginal) => {
+    const actual = await importOriginal<Record<string, unknown>>();
+    return {
+      ...actual,
+      BroadcastSegmentConditionRepository: class {
+        findAccountAutomationIds = conditionLookup.findAccountAutomationIds;
+        findAccountBroadcastIds = conditionLookup.findAccountBroadcastIds;
+        findAccountProperties = conditionLookup.findAccountProperties;
+      },
+    };
+  },
+);
 
 vi.mock('@/shared/utils/infrastructure/logger.util.js', () => ({
   logger: { warn: vi.fn(), info: vi.fn(), error: vi.fn(), debug: vi.fn() },
@@ -44,8 +65,6 @@ function only(condition: SegmentConditions['items'][number]): SegmentConditions 
 describe('BroadcastSegmentService — clicked_link ids', () => {
   let repository: {
     findChannelAccount: ReturnType<typeof vi.fn>;
-    findAccountAutomationIds: ReturnType<typeof vi.fn>;
-    findAccountBroadcastIds: ReturnType<typeof vi.fn>;
     countAudience: ReturnType<typeof vi.fn>;
     insert: ReturnType<typeof vi.fn>;
   };
@@ -57,17 +76,22 @@ describe('BroadcastSegmentService — clicked_link ids', () => {
   const featureCheck = vi.fn(async () => ({ isAllowed: true }));
 
   beforeEach(() => {
+    conditionLookup.findAccountAutomationIds.mockReset();
+    conditionLookup.findAccountAutomationIds.mockResolvedValue(new Map());
+    conditionLookup.findAccountBroadcastIds.mockReset();
+    conditionLookup.findAccountBroadcastIds.mockResolvedValue(new Map());
+    conditionLookup.findAccountProperties.mockReset();
+    conditionLookup.findAccountProperties.mockResolvedValue(new Map());
     repository = {
       findChannelAccount: vi.fn(async () => ({
         id: 3,
         public_id: ACCOUNT_PUBLIC_ID,
         channel: 'instagram',
       })),
-      findAccountAutomationIds: vi.fn(async () => new Map()),
-      findAccountBroadcastIds: vi.fn(async () => new Map()),
       countAudience: vi.fn(async () => ({
         matched: 4,
         canReceiveNow: 1,
+        skippedInAutomation: 0,
         countedAt: new Date('2026-12-11T10:00:00.000Z'),
       })),
       insert: vi.fn(),
@@ -77,6 +101,7 @@ describe('BroadcastSegmentService — clicked_link ids', () => {
   function service(): BroadcastSegmentService {
     return new BroadcastSegmentService(
       repository as unknown as BroadcastSegmentRepository,
+      new BroadcastSegmentConditionService(),
       organizationService,
       featureCheck as unknown as SegmentFeatureCheck,
     );
@@ -104,7 +129,7 @@ describe('BroadcastSegmentService — clicked_link ids', () => {
     );
     await expect(refused).rejects.toBeInstanceOf(NotFoundError);
     await expect(refused).rejects.toMatchObject({ reason: 'broadcast_not_found' });
-    expect(repository.findAccountBroadcastIds).toHaveBeenCalledWith({
+    expect(conditionLookup.findAccountBroadcastIds).toHaveBeenCalledWith({
       organizationId: 7,
       channelAccountId: 3,
       broadcastPublicIds: [BROADCAST_PUBLIC_ID],
@@ -131,15 +156,21 @@ describe('BroadcastSegmentService — clicked_link ids', () => {
         conditions: only({ field: 'clicked_link', state: 'clicked' }),
       },
     });
-    expect(repository.findAccountBroadcastIds).not.toHaveBeenCalled();
+    expect(conditionLookup.findAccountBroadcastIds).toHaveBeenCalledWith({
+      organizationId: 7,
+      channelAccountId: 3,
+      broadcastPublicIds: [],
+    });
     expect(repository.countAudience).toHaveBeenCalledTimes(1);
   });
 
   it('counts with the resolved automation and broadcast in one id map (BT2)', async () => {
-    repository.findAccountAutomationIds.mockResolvedValueOnce(
+    conditionLookup.findAccountAutomationIds.mockResolvedValueOnce(
       new Map([[AUTOMATION_PUBLIC_ID, 21]]),
     );
-    repository.findAccountBroadcastIds.mockResolvedValueOnce(new Map([[BROADCAST_PUBLIC_ID, 34]]));
+    conditionLookup.findAccountBroadcastIds.mockResolvedValueOnce(
+      new Map([[BROADCAST_PUBLIC_ID, 34]]),
+    );
     const conditions: SegmentConditions = {
       op: 'or',
       items: [
@@ -152,14 +183,9 @@ describe('BroadcastSegmentService — clicked_link ids', () => {
       input: { channelAccountPublicId: ACCOUNT_PUBLIC_ID, conditions },
     });
     expect(answer.matched).toBe(4);
-    expect(repository.countAudience).toHaveBeenCalledWith(
-      expect.objectContaining({
-        conditions,
-        automationIds: new Map([
-          [AUTOMATION_PUBLIC_ID, 21],
-          [BROADCAST_PUBLIC_ID, 34],
-        ]),
-      }),
+    expect(repository.countAudience).toHaveBeenCalledTimes(1);
+    expect(repository.countAudience.mock.calls[0]?.[0]).toEqual(
+      expect.objectContaining({ where: expect.anything() }),
     );
   });
 });

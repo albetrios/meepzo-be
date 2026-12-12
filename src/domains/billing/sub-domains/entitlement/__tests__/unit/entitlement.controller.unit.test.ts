@@ -28,8 +28,8 @@ function override(values: Partial<EntitlementOverrideOutput> = {}): EntitlementO
   return {
     id: OVERRIDE_PUBLIC_ID,
     organization_id: TARGET_ORGANIZATION_PUBLIC_ID,
-    key: 'channel_accounts_max',
-    value: 7,
+    key: 'broadcasts',
+    value: true,
     expires_at: null,
     is_active: true,
     reason: 'Support deal',
@@ -153,15 +153,15 @@ describe('createEntitlementController', () => {
   describe('setOverride', () => {
     const body = {
       organization_id: TARGET_ORGANIZATION_PUBLIC_ID,
-      key: 'channel_accounts_max',
-      value: 7,
+      key: 'broadcasts',
+      value: true,
       reason: 'Support deal',
     };
 
     it('validates the body, sets the override, audits the change and answers the override', async () => {
       const change: EntitlementOverrideChange = {
         override: override(),
-        previous: override({ value: 5 }),
+        previous: override({ value: false }),
       };
       service.setOverride.mockResolvedValue(change);
 
@@ -181,9 +181,9 @@ describe('createEntitlementController', () => {
           severity: 'WARNING',
           metadata: {
             entitlement_override_public_id: OVERRIDE_PUBLIC_ID,
-            key: 'channel_accounts_max',
-            value: 7,
-            previous_value: 5,
+            key: 'broadcasts',
+            value: true,
+            previous_value: false,
             expires_at: null,
             reason: 'Support deal',
           },
@@ -198,18 +198,31 @@ describe('createEntitlementController', () => {
       await controller.setOverride(mockRequest({ body }), mockReply() as never);
 
       expect(vi.mocked(recordScopedAuditEvent).mock.calls[0]?.[0].input.metadata).toMatchObject({
-        value: 7,
+        value: true,
         previous_value: null,
       });
     });
 
-    it('is 400 for a value outside the key bounds — neither the service nor the audit runs', async () => {
+    it('is 400 for a value that is not a boolean — neither the service nor the audit runs (change-flowdm-no-limits EN5)', async () => {
       await expect(
-        controller.setOverride(
-          mockRequest({ body: { ...body, value: true } }),
-          mockReply() as never,
-        ),
+        controller.setOverride(mockRequest({ body: { ...body, value: 7 } }), mockReply() as never),
       ).rejects.toBeInstanceOf(ValidationError);
+      expect(service.setOverride).not.toHaveBeenCalled();
+      expect(recordScopedAuditEvent).not.toHaveBeenCalled();
+    });
+
+    it('is 400 for a retired limit key, like any unknown key (change-flowdm-no-limits EN1, EN5)', async () => {
+      for (const retired of [
+        { key: 'channel_accounts_max', value: 3 },
+        { key: 'message_month_limit', value: 5000 },
+      ]) {
+        await expect(
+          controller.setOverride(
+            mockRequest({ body: { ...body, ...retired } }),
+            mockReply() as never,
+          ),
+        ).rejects.toBeInstanceOf(ValidationError);
+      }
       expect(service.setOverride).not.toHaveBeenCalled();
       expect(recordScopedAuditEvent).not.toHaveBeenCalled();
     });
@@ -248,7 +261,7 @@ describe('createEntitlementController', () => {
           metadata: expect.objectContaining({
             entitlement_override_public_id: OVERRIDE_PUBLIC_ID,
             value: null,
-            previous_value: 7,
+            previous_value: true,
           }),
         }),
       });

@@ -2,6 +2,7 @@ import { NotFoundError, UnprocessableEntityError } from '@/shared/errors/index.j
 import type { UserService } from '@/domains/user/user.service.js';
 import {
   NOTIFICATION_KINDS,
+  RETIRED_NOTIFICATION_KIND_NAMES,
   type NotificationKindDefinition,
 } from '@/shared/constants/notification.constants.js';
 import type {
@@ -45,11 +46,14 @@ function requireKindDefinition(kind: string): NotificationKindDefinition {
 /**
  * Expands a per-kind save into the stored rows — one per type of the kind (UN10, P87) — and
  * refuses turning a locked channel off or a channel the kind does not offer on (NT2). A locked
- * channel set on, or a not-offered channel set off, writes nothing.
+ * channel set on, or a not-offered channel set off, writes nothing. A retired kind
+ * (`direct_message_limit`) writes nothing either — dropped for one release
+ * (change-flowdm-no-limits D32).
  */
 function expandKindItemsToRows(items: PutNotificationPreferencesInput['kinds']): PreferenceRow[] {
   const rows: PreferenceRow[] = [];
   for (const item of items) {
+    if ((RETIRED_NOTIFICATION_KIND_NAMES as readonly string[]).includes(item.kind)) continue;
     const definition = requireKindDefinition(item.kind);
     if (!(definition.offeredChannels as readonly string[]).includes(item.channel)) {
       if (item.is_enabled) {
@@ -80,8 +84,9 @@ function expandKindItemsToRows(items: PutNotificationPreferencesInput['kinds']):
  *
  * @remarks
  * - **Algorithm:** `get` reads the person's stored rows inside `withAppDatabaseContext` (user
- *   scope, so RLS limits them to the owner) and folds them into the nine kinds with their
- *   defaults. `put` validates, refuses a locked channel set off or a not-offered channel set on, expands each kind × channel to one
+ *   scope, so RLS limits them to the owner) and folds them into the eight kinds with their
+ *   defaults. `put` validates, drops a retired kind's items (`direct_message_limit`, one release —
+ *   change-flowdm-no-limits D32), refuses a locked channel set off or a not-offered channel set on, expands each kind × channel to one
  *   row per type of the kind, and upserts them in the one transaction of the context, then answers
  *   the whole preferences object.
  * - **Failure modes:** unknown / soft-deleted user → {@link NotFoundError}; invalid body →

@@ -1,4 +1,4 @@
-import type { SegmentConditions } from '@/domains/app/sub-domains/broadcast/broadcast-segment/broadcast-segment.dto.js';
+import type { SegmentConditions } from '@/domains/app/sub-domains/broadcast/broadcast-segment/broadcast-segment-condition.dto.js';
 import type { BroadcastMessages } from './broadcast.dto.js';
 import type { BroadcastOutput } from './broadcast.types.js';
 
@@ -16,6 +16,7 @@ export interface BroadcastSerializableRow {
   finished_at: Date | null;
   cancelled_at: Date | null;
   cancel_reason: string | null;
+  skip_in_automation: boolean;
   matched: number;
   sent: number;
   skipped: number;
@@ -39,7 +40,7 @@ function instantOrNull(value: Date | null): string | null {
 
 /**
  * The Broadcast object (routes-final § 7.A.6): public ids only — never the internal ids, the editor
- * or `deleted_at`; the six numbers grouped in `numbers`.
+ * or `deleted_at`; the six numbers grouped in `numbers`; `skip_in_automation` (feat-audience BC1).
  */
 export function serializeBroadcast({
   broadcast,
@@ -59,6 +60,7 @@ export function serializeBroadcast({
     conditions: broadcast.conditions,
     messages: broadcast.messages,
     start_automation_id: broadcast.start_automation_public_id,
+    skip_in_automation: broadcast.skip_in_automation,
     scheduled_at: instantOrNull(broadcast.scheduled_at),
     ends_at: instantOrNull(broadcast.ends_at),
     started_at: instantOrNull(broadcast.started_at),

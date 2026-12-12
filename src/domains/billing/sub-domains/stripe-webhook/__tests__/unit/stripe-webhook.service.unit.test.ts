@@ -85,7 +85,7 @@ describe('StripeWebhookService', () => {
     // sec-B finding #5: existence check used by the webhook service to distinguish
     // stale-event from race-condition when sync returns null.
     existsByStripeProviderSubscriptionId: vi.fn().mockResolvedValue(false),
-    // Entitlement loss → Free seat allowance once the event commits.
+    // Entitlement loss → logged once the event commits.
     logEntitlementLossAfterCommit: vi.fn().mockResolvedValue(undefined),
   } as unknown as SubscriptionService;
 
@@ -382,9 +382,16 @@ describe('StripeWebhookService', () => {
       expect(infoSpy).not.toHaveBeenCalledWith(expect.anything(), 'stripe.webhook.reclaimed');
     });
 
-    it('REQ-4: reconciles the purchased seat quantity FROM the Stripe subscription item', async () => {
+    it('a quantity-only update emits nothing: the quantity never reaches the sync (change-flowdm-no-limits SW2, SW4)', async () => {
+      await service.handleEvent({ event: buildEvent() });
+      const baselineSync = vi.mocked(subscriptionService.syncFromStripeProviderSubscription).mock
+        .calls[0]?.[0].data;
+      vi.mocked(subscriptionService.syncFromStripeProviderSubscription).mockClear();
+
+      // The same subscription, its item's quantity reset (R7) — the only change.
       await service.handleEvent({
         event: buildEvent({
+          id: 'evt_quantity_only',
           data: {
             object: buildSubscription({
               items: {
@@ -402,23 +409,13 @@ describe('StripeWebhookService', () => {
         }),
       });
 
-      expect(subscriptionService.syncFromStripeProviderSubscription).toHaveBeenCalledWith({
-        provider_subscription_id: 'sub_123',
-        data: expect.objectContaining({ seats: 5 }),
-        stripe_event_created_at: expect.anything(),
-        repositoryOverride: expect.anything(),
-      });
-    });
-
-    it('REQ-4: omits seats (never clobbers to 0) when the Stripe item carries no quantity', async () => {
-      // The default item has no `quantity`; the guard must yield `undefined`, not `0`, so the sync
-      // does not zero out a subscription's seats when Stripe simply omitted the field.
-      await service.handleEvent({ event: buildEvent() });
-
-      const syncCall = vi.mocked(subscriptionService.syncFromStripeProviderSubscription).mock
-        .calls[0];
-      const syncPayload = syncCall?.[0].data as Record<string, unknown> | undefined;
-      expect(syncPayload?.seats).toBeUndefined();
+      const quantityOnlySync = vi.mocked(subscriptionService.syncFromStripeProviderSubscription)
+        .mock.calls[0]?.[0].data;
+      // Nothing of the quantity is written, so the synced customer-visible state equals the stored
+      // one and the emit (which compares exactly that state) sends nothing.
+      expect(quantityOnlySync).toEqual(baselineSync);
+      expect(quantityOnlySync).not.toHaveProperty('seats');
+      expect(quantityOnlySync).not.toHaveProperty('quantity');
     });
 
     it('upper-cases an unmapped status rather than dropping it', async () => {
@@ -622,7 +619,14 @@ describe('StripeWebhookService', () => {
     // checkout flow rebuilt the row). Resolve the new price id to a local
     // plan id and include it in the sync payload.
     it('resolves the local plan id from items.data[0].price.id and includes it in the sync payload (sec-B7)', async () => {
-      vi.mocked(planRepository.findByStripePriceId).mockResolvedValueOnce({ id: 42 } as never);
+      vi.mocked(planRepository.findByStripePriceId).mockResolvedValueOnce({
+        id: 42,
+        matchedPrice: {
+          currency: 'USD',
+          billing_cycle: 'MONTHLY',
+          stripe_price_id: 'price_pro_monthly',
+        },
+      } as never);
 
       await service.handleEvent({
         event: buildEvent({
@@ -646,6 +650,40 @@ describe('StripeWebhookService', () => {
       const [{ data: payload }] = vi.mocked(subscriptionService.syncFromStripeProviderSubscription)
         .mock.calls[0]!;
       expect((payload as { plan_id?: number }).plan_id).toBe(42);
+      expect((payload as { billing_cycle?: string }).billing_cycle).toBe('MONTHLY');
+    });
+
+    it("writes the interval of Stripe's price, in any currency (change-billing-and-team WC-1)", async () => {
+      vi.mocked(planRepository.findByStripePriceId).mockResolvedValueOnce({
+        id: 42,
+        matchedPrice: {
+          currency: 'INR',
+          billing_cycle: 'YEARLY',
+          stripe_price_id: 'price_pro_yearly_inr',
+        },
+      } as never);
+
+      await service.handleEvent({
+        event: buildEvent({
+          data: {
+            object: buildSubscription({
+              items: {
+                data: [
+                  {
+                    current_period_start: periodStartSeconds,
+                    current_period_end: periodEndSeconds,
+                    price: { id: 'price_pro_yearly_inr' },
+                  },
+                ],
+              },
+            }),
+          },
+        }),
+      });
+
+      const [{ data: payload }] = vi.mocked(subscriptionService.syncFromStripeProviderSubscription)
+        .mock.calls[0]!;
+      expect(payload).toMatchObject({ plan_id: 42, billing_cycle: 'YEARLY' });
     });
 
     it('omits plan_id from the sync payload when the price id does not match any catalog row', async () => {
@@ -675,6 +713,8 @@ describe('StripeWebhookService', () => {
       // A drift-tracking metric is fine here; silently clobbering plan_id
       // to NULL would corrupt every cached entitlement.
       expect((payload as Record<string, unknown>).plan_id).toBeUndefined();
+      // …and the interval with it: an unknown price names no interval.
+      expect((payload as Record<string, unknown>).billing_cycle).toBeUndefined();
       // audit-#13: the drift is surfaced as a Sentry alert with the offending ids,
       // not just a log line, so operators can reconcile the catalog.
       expect(vi.mocked(captureMessage)).toHaveBeenCalledWith({
@@ -711,8 +751,11 @@ describe('StripeWebhookService', () => {
       );
       vi.mocked(planRepository.findByStripePriceId).mockResolvedValueOnce({
         id: 42,
-        stripe_price_monthly_id: 'price_pro_monthly',
-        stripe_price_yearly_id: null,
+        matchedPrice: {
+          currency: 'USD',
+          billing_cycle: 'MONTHLY',
+          stripe_price_id: 'price_pro_monthly',
+        },
       } as never);
       vi.mocked(subscriptionService.createFromStripeWebhookEvent).mockResolvedValueOnce({
         id: 99,
@@ -860,8 +903,11 @@ describe('StripeWebhookService', () => {
       );
       vi.mocked(planRepository.findByStripePriceId).mockResolvedValueOnce({
         id: 42,
-        stripe_price_monthly_id: 'price_pro_monthly',
-        stripe_price_yearly_id: null,
+        matchedPrice: {
+          currency: 'USD',
+          billing_cycle: 'MONTHLY',
+          stripe_price_id: 'price_pro_monthly',
+        },
       } as never);
       vi.mocked(
         subscriptionService.insertCanceledTombstoneFromStripeWebhookEvent,
@@ -928,8 +974,11 @@ describe('StripeWebhookService', () => {
         .mockResolvedValueOnce({ id: 88 } as never);
       vi.mocked(planRepository.findByStripePriceId).mockResolvedValueOnce({
         id: 42,
-        stripe_price_monthly_id: 'price_pro_monthly',
-        stripe_price_yearly_id: null,
+        matchedPrice: {
+          currency: 'USD',
+          billing_cycle: 'MONTHLY',
+          stripe_price_id: 'price_pro_monthly',
+        },
       } as never);
       vi.mocked(
         subscriptionService.insertCanceledTombstoneFromStripeWebhookEvent,

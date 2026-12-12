@@ -108,6 +108,7 @@ describe('organization serializers', () => {
       organization_id: 'org-public',
       name: 'CI',
       key_prefix: 'cb_',
+      scopes: ['tenancy:organization:read'],
       last_used_at: lastUsedAt.toISOString(),
       expires_at: null,
       status: 'ACTIVE',

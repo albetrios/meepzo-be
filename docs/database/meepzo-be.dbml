@@ -26,6 +26,9 @@ TableGroup app {
   app.channel_connections
   app.contact_activities
   app.contact_bulk_actions
+  app.contact_exports
+  app.contact_properties
+  app.contact_property_values
   app.contact_tag_count_deltas
   app.contact_tag_counts
   app.contact_tag_events
@@ -87,6 +90,7 @@ TableGroup auth {
 
 TableGroup billing {
   billing.organization_entitlement_overrides
+  billing.plan_prices
   billing.plans
   billing.stripe_subscription_tombstones
   billing.stripe_webhook_events
@@ -432,6 +436,7 @@ Table app.broadcasts {
   scheduled_at timestamptz
   segment_id bigint
   sent int [not null]
+  skip_in_automation boolean [not null]
   skipped int [not null]
   start_automation_id bigint
   started_at timestamptz
@@ -580,6 +585,7 @@ Table app.contact_bulk_actions {
   id bigint [pk, increment]
   last_piece_at timestamptz [not null]
   organization_id bigint [not null]
+  selected_contact_ids bigint
   selection jsonb [not null]
   started_at timestamptz [not null]
   status varchar(10) [not null]
@@ -590,6 +596,81 @@ Table app.contact_bulk_actions {
 
 Note app.contact_bulk_actions {
   'RLS: enabled\nPolicies: contact_bulk_actions_tenant_isolation\nFORCE ROW LEVEL SECURITY'
+}
+
+Table app.contact_exports {
+  AND 
+  attempt_count smallint [not null]
+  byte_size bigint
+  channel_account_id bigint [not null]
+  completed_at timestamptz
+  created_at timestamptz [not null]
+  error_code is
+  expires_at timestamptz [not null]
+  failed_at timestamptz
+  file_name varchar(255)
+  id bigint [pk, increment]
+  is_truncated boolean [not null]
+  OR error
+  organization_id bigint [not null]
+  processing_started_at timestamptz
+  public_id varchar(28) [not null]
+  requested_by_user_id bigint
+  row_count int
+  s3_key varchar(512) [not null]
+  selection jsonb [not null]
+  status <>
+  updated_at timestamptz [not null]
+}
+
+Note app.contact_exports {
+  'RLS: enabled\nPolicies: contact_exports_tenant_isolation\nFORCE ROW LEVEL SECURITY'
+}
+
+Table app.contact_properties {
+  AND 
+  channel_account_id bigint [not null]
+  created_at timestamptz [not null]
+  created_by_user_id bigint
+  id bigint [pk, increment]
+  label varchar(50) [not null]
+  options is
+  OR case
+  organization_id bigint [not null]
+  property_key varchar(40) [not null]
+  property_type varchar(10) [not null]
+  public_id varchar(28) [not null]
+  updated_at timestamptz [not null]
+  updated_by_user_id bigint
+}
+
+Note app.contact_properties {
+  'RLS: enabled\nPolicies: contact_properties_tenant_isolation\nFORCE ROW LEVEL SECURITY'
+}
+
+Table app.contact_property_values {
+  CASE property
+  contact_id bigint [not null]
+  contact_property_id bigint [not null]
+  created_at timestamptz [not null]
+  ELSE false
+  is_yes boolean
+  organization_id bigint [not null]
+  property_type varchar(10) [not null]
+  updated_at timestamptz [not null]
+  updated_by_user_id bigint
+  value_date date
+  value_number numeric(18, 4)
+  value_option varchar(40)
+  value_text varchar(500)
+  WHEN 'one_of' [not null]
+  indexes {
+    (organization_id, contact_id, contact_property_id) [pk]
+  }
+}
+
+Note app.contact_property_values {
+  'RLS: enabled\nPolicies: contact_property_values_tenant_isolation\nFORCE ROW LEVEL SECURITY'
 }
 
 Table app.contact_tag_count_deltas {
@@ -670,6 +751,7 @@ Table app.contacts {
   full_name varchar(255)
   id bigint [pk, increment]
   instagram_user_id varchar(64)
+  is_followed_by_account boolean
   is_following_account boolean
   note text
   opted_out_at timestamptz
@@ -1698,8 +1780,11 @@ Table auth.webauthn_credentials {
   created_at timestamptz [not null]
   credential_id text [not null]
   device_type varchar(32) [not null]
+  enrolled_on_session_public_id varchar(28)
   id bigint [pk, increment, not null]
   last_used_at timestamptz
+  name varchar(100) [not null]
+  provisional_until timestamptz
   public_id varchar(28) [not null]
   public_key text [not null]
   revoked_at timestamptz
@@ -1728,6 +1813,23 @@ Table billing.organization_entitlement_overrides {
 
 Note billing.organization_entitlement_overrides {
   'RLS: enabled\nPolicies: organization_entitlement_overrides_tenant_isolation\nFORCE ROW LEVEL SECURITY'
+}
+
+Table billing.plan_prices {
+  amount numeric(10, 2) [not null]
+  billing_cycle varchar(20) [not null]
+  created_at timestamptz [not null]
+  currency varchar(3) [not null]
+  id bigint [pk, increment]
+  is_active boolean [not null]
+  plan_id bigint [not null]
+  public_id varchar(28) [not null]
+  stripe_price_id varchar(255)
+  updated_at timestamptz [not null]
+}
+
+Note billing.plan_prices {
+  'RLS: enabled\nPolicies: plan_prices_deny_all, plan_prices_app_access\nFORCE ROW LEVEL SECURITY'
 }
 
 Table billing.plans {
@@ -1799,6 +1901,7 @@ Table billing.subscriptions {
   provider_customer_id varchar(255)
   provider_subscription_id varchar(255)
   public_id varchar(28) [not null]
+  scheduled_billing_cycle varchar(20)
   scheduled_change_at timestamptz
   scheduled_plan_id bigint
   seats int

@@ -219,7 +219,6 @@ describe('Flow: a token error, the reconnect, the lanes waking (R60)', () => {
         forgetAttachment: async () => true,
       },
       sendingStateService: domain.sendingStateService,
-      readMonthLimit: (target) => domain.messageMonthCountService.readMonthLimit(target),
       // The real break port, as the app container wires it (MC11, CA4).
       breakPort: {
         markConnectionBroken: (input) =>
@@ -431,7 +430,7 @@ describe('Flow: a token error, the reconnect, the lanes waking (R60)', () => {
     nock.cleanAll();
     team = await createInstagramTeam();
     const plan = await createTestPlan({
-      features: { ...CREATOR_PLAN_FEATURES, channel_accounts_max: 6 },
+      features: CREATOR_PLAN_FEATURES,
       priceMonthly: '29.00',
       priceYearly: '276.00',
     });

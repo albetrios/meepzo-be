@@ -25,6 +25,8 @@
     "broadcastDoneMessage": "{{broadcastName}} terminó: {{sentCount}} enviados, {{skippedCount}} omitidos, {{replyCount}} respuestas.",
     "broadcastStoppedTitle": "Difusión detenida",
     "broadcastStoppedMessage": "{{broadcastName}} se detuvo: se eliminó una automatización de las condiciones de su audiencia. Ábrela para ver quién ya la recibió y envía una nueva.",
+    "broadcastStoppedPropertyGoneTitle": "Difusión detenida",
+    "broadcastStoppedPropertyGoneMessage": "{{broadcastName}} se detuvo: se eliminó una propiedad personalizada de las condiciones de su audiencia. Ábrela para ver quién ya la recibió y envía una nueva.",
     "automationBackfillDoneTitle": "Comentarios anteriores listos",
     "automationBackfillDoneMessage": "{{automationName}} terminó de leer comentarios anteriores: {{found}} encontrados, {{matched}} coincidieron, {{queuedCount}} respuestas en cola.",
     "billingTrialEndingTitle": "Tu prueba termina pronto",
@@ -32,17 +34,12 @@
     "billingPaymentFailedTitle": "Un pago falló",
     "billingPaymentFailedMessage": "Falló un pago de tu plan. Actualiza tu tarjeta antes del {{graceEndsOn}} para que tus automatizaciones sigan funcionando.",
     "billingPlanChoiceRequiredTitle": "Elige un plan",
-    "billingPlanChoiceRequiredMessage": "Tu plan ya no se ofrece. {{organizationName}} funciona con los límites de Free hasta que elijas Creator o Studio.",
+    "billingPlanChoiceRequiredMessage": "Tu plan ya no se ofrece. {{organizationName}} funciona con Free hasta que elijas Creator o Studio.",
     "weeklySummaryAccountLine": "@{{username}}: {{runsStarted}} ejecuciones, {{directMessagesSent}} DM enviados, {{tappedPercent}} % con toque, {{newContacts}} contactos nuevos, {{emailsCollected}} correos y {{phonesCollected}} teléfonos recogidos; automatización principal: {{topAutomation}}.",
     "weeklySummaryMonthLine": "Este mes hasta ahora: {{used}} DM.",
-    "weeklySummaryMonthLimitLine": "Este mes hasta ahora: {{used}} de {{limit}} DM.",
-    "directMessageLimitNearlyTitle": "80 % de los DM de este mes usados",
-    "directMessageLimitNearlyMessage": "Tus automatizaciones enviaron {{used, number}} de {{limit, number}} DM este mes. Al llegar a {{limit, number}}, los DM nuevos se detienen hasta el {{resetsOn}} o una mejora de plan.",
     "planMovedDownQuestionStepsOffTitle": "Cambio a {{planName}}",
     "planMovedDownQuestionStepsOffMessage_one": "Cambio a {{planName}}: los pasos de email y teléfono están apagados en {{count, number}} automatización. Mejora tu plan para volver a encenderlos.",
     "planMovedDownQuestionStepsOffMessage_other": "Cambio a {{planName}}: los pasos de email y teléfono están apagados en {{count, number}} automatizaciones. Mejora tu plan para volver a encenderlos.",
-    "directMessageLimitReachedTitle": "Límite de DM de este mes alcanzado",
-    "directMessageLimitReachedMessage": "Tus automatizaciones enviaron los {{limit, number}} DM de este mes. Los DM nuevos esperan hasta el {{resetsOn}} o una mejora de plan; las respuestas en chats abiertos siguen.",
     "missedCommentsFoundTitle": "Comentarios perdidos encontrados",
     "missedCommentsFoundMessage": "Instagram no nos envió {{count}} comentarios; tus automatizaciones los están respondiendo ahora.",
     "ownerProblemBlockedTitle": "Instagram bloqueó el envío",
@@ -54,7 +51,7 @@
     "ownerProblemPlanEndedTitle": "Tu plan terminó",
     "ownerProblemPlanEndedMessage": "El envío desde @{{username}} se detuvo porque el plan terminó. Elige un plan para empezar de nuevo.",
     "ownerProblemPlanSwitchOffTitle": "Envío desactivado tras el cambio de plan",
-    "ownerProblemPlanSwitchOffMessage": "@{{username}} supera los límites del nuevo plan y dejó de enviar. Elige qué cuentas siguen activas o mejora el plan.",
+    "ownerProblemPlanSwitchOffMessage": "@{{username}} dejó de enviar tras el cambio de plan. Vuelve a enviar por sí solo en unos minutos.",
     "metaAppRemovedConnectionActiveTitle": "La conexión de Instagram sigue activa",
     "metaAppRemovedConnectionActiveMessage": "Alguien quitó la app de su cuenta de Meta. Lo comprobamos con Meta: tu conexión de Instagram sigue funcionando, así que nada cambió.",
     "metaAppRemovedConnectionRevokedTitle": "Conexión de Instagram eliminada",
@@ -96,5 +93,9 @@
     "invalidEmail": "Eso no parece un correo electrónico válido. Escribe tu correo de nuevo.",
     "buttonTemplateText": "¿Qué quieres hacer ahora?",
     "linkButtonTitle": "Visitar enlace"
+  },
+  "passkeys": {
+    "defaultName": "{{browser}} en {{device}}",
+    "defaultNameUnknown": "Llave de acceso"
   }
 }

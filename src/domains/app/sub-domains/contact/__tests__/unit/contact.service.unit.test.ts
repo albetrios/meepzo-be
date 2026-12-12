@@ -10,12 +10,15 @@ import {
   UnprocessableEntityError,
 } from '@/shared/errors/index.js';
 import type {
+  ContactFilterWhere,
   ContactListRow,
   ContactRepository,
   ContactRow,
 } from '@/domains/app/sub-domains/contact/contact.repository.js';
 import { ContactService } from '@/domains/app/sub-domains/contact/contact.service.js';
+import { ContactBulkActionRepository } from '@/domains/app/sub-domains/contact/contact-bulk-action/contact-bulk-action.repository.js';
 import type {
+  ContactAudienceFilterPort,
   ContactAutomationFilterResolver,
   ContactBulkActionQueue,
   ContactErasureStep,
@@ -70,6 +73,9 @@ vi.mock('@/shared/utils/infrastructure/logger.util.js', () => ({
 
 const ORGANIZATION_PUBLIC_ID = 'org_a1b2c3d4e5f6g7h8i9j0k';
 const scope = PRINCIPAL_SCOPE.VERIFIED({ organizationPublicId: ORGANIZATION_PUBLIC_ID });
+
+/** The list's caller (feat-audience CT4): the scope and a signed-in user. */
+const listCaller = { scope, userPublicId: 'usr_owner' };
 const databaseHandle = {} as WorkerDatabaseHandle;
 const now = new Date('2026-11-21T09:00:00.000Z');
 
@@ -87,6 +93,7 @@ function contactRow(overrides: Partial<ContactRow> = {}): ContactRow {
     followers_count: null,
     is_following_account: null,
     follow_checked_at: null,
+    is_followed_by_account: null,
     email: null,
     email_collected_at: null,
     phone: null,
@@ -124,9 +131,11 @@ const emptyListQuery: ContactListQuery = {
   sort: undefined,
   order: undefined,
   tags: [],
+  tagsMatch: undefined,
   hasEmail: undefined,
   hasPhone: undefined,
   isFollowingAccount: undefined,
+  isFollowedByAccount: undefined,
   firstSeenFrom: undefined,
   firstSeenTo: undefined,
   channelAccountPublicId: 'cha_k7x9m2pqr4w8n1v3a1b2c',
@@ -135,7 +144,17 @@ const emptyListQuery: ContactListQuery = {
   isAutomationsPaused: undefined,
   cameInVia: [],
   firstAutomationPublicId: undefined,
+  isInAutomation: undefined,
+  isUnread: undefined,
+  assignee: undefined,
+  isWindowOpen: undefined,
+  followersMin: undefined,
+  followersMax: undefined,
+  conditionsText: undefined,
 };
+
+/** The `WHERE` part the audience filter port stub answers (an opaque marker — the repository is mocked). */
+const FILTER_WHERE = { filterWhere: 'from the port' } as unknown as ContactFilterWhere;
 
 describe('ContactService', () => {
   let organization: { id: number; type: string };
@@ -145,9 +164,12 @@ describe('ContactService', () => {
     erase: ReturnType<typeof vi.fn>;
     findChannelAccountId: ReturnType<typeof vi.fn>;
     findDetailByPublicId: ReturnType<typeof vi.fn>;
+    countAutomationRunsByContact: ReturnType<typeof vi.fn>;
     updateOwnerFields: ReturnType<typeof vi.fn>;
     applyTagCountDeltas: ReturnType<typeof vi.fn>;
     countBulkSelection: ReturnType<typeof vi.fn>;
+    bulkSelectionIdArray: ReturnType<typeof vi.fn>;
+    readDatabaseNow: ReturnType<typeof vi.fn>;
     listTagCounts: ReturnType<typeof vi.fn>;
   };
   let erasureSteps: ContactErasureStep[];
@@ -156,6 +178,7 @@ describe('ContactService', () => {
   let bulkActionQueue: { enqueueContactBulkAction: ReturnType<typeof vi.fn> } | undefined;
   let organizationService: OrganizationService;
   let automationFilterResolver: ReturnType<typeof vi.fn> & ContactAutomationFilterResolver;
+  let audienceFilter: { buildContactFilterSql: ReturnType<typeof vi.fn> };
   let service: ContactService;
 
   beforeEach(() => {
@@ -178,9 +201,14 @@ describe('ContactService', () => {
         instagram_conversation_unread_count: null,
         instagram_conversation_last_message_at: null,
       })),
+      // The detail's `counts.automations_triggered` (feat-audience CT10): no stored run.
+      countAutomationRunsByContact: vi.fn(async () => new Map<number, number>()),
       updateOwnerFields: vi.fn(),
       applyTagCountDeltas: vi.fn(),
       countBulkSelection: vi.fn(async () => 12),
+      // A delete's snapshot expression (an opaque marker — the bulk action repository is spied).
+      bulkSelectionIdArray: vi.fn(() => ({ snapshot: 'from the repository' })),
+      readDatabaseNow: vi.fn(async () => '2026-12-09T08:00:00.000000+00:00'),
       listTagCounts: vi.fn(async () => [{ tag: 'vip', contact_count: 2 }]),
     };
     erasureSteps = [];
@@ -189,6 +217,9 @@ describe('ContactService', () => {
     bulkActionQueue = { enqueueContactBulkAction: vi.fn() };
     automationFilterResolver = vi.fn(async () => 52) as ReturnType<typeof vi.fn> &
       ContactAutomationFilterResolver;
+    audienceFilter = {
+      buildContactFilterSql: vi.fn(async () => ({ isReadable: true, where: FILTER_WHERE })),
+    };
     organizationService = {
       requireOrganizationByPublicId: vi.fn(async () => organization),
       resolveUserInternalIdByPublicId: vi.fn(async () => 12),
@@ -206,6 +237,7 @@ describe('ContactService', () => {
       {
         pauseSteps,
         tagEventRecorder: tagEventRecorder as unknown as ContactTagEventRecorder,
+        audienceFilter: audienceFilter as unknown as ContactAudienceFilterPort,
         ...(bulkActionQueue === undefined
           ? {}
           : { bulkActionQueue: bulkActionQueue as unknown as ContactBulkActionQueue }),
@@ -221,6 +253,8 @@ describe('ContactService', () => {
             ...contactRow(),
             channel_account_public_id: 'cha_k7x9m2pqr4w8n1v3a1b2c',
             first_automation_public_id: null,
+            current_automation_public_id: null,
+            current_automation_name: null,
             cursor_created_at: '2026-11-21T09:00:00.000000Z',
           } satisfies ContactListRow,
         ],
@@ -240,7 +274,10 @@ describe('ContactService', () => {
     ] as const)(
       'sort %s order %s → %s %s (CT6)',
       async (sort, order, expectedSort, expectedOrder) => {
-        await service.listContacts({ scope, query: { ...emptyListQuery, sort, order } });
+        await service.listContacts({
+          caller: listCaller,
+          query: { ...emptyListQuery, sort, order },
+        });
 
         expect(repository.list).toHaveBeenCalledWith({
           organizationId: 7,
@@ -250,7 +287,7 @@ describe('ContactService', () => {
     );
 
     it('serializes every row with its account public id', async () => {
-      const page = await service.listContacts({ scope, query: emptyListQuery });
+      const page = await service.listContacts({ caller: listCaller, query: emptyListQuery });
 
       expect(page.items).toEqual([
         expect.objectContaining({
@@ -262,58 +299,62 @@ describe('ContactService', () => {
       expect(page.total).toBe(1);
     });
 
-    it('passes no automation filter without automation_id, and never asks for one', async () => {
-      await service.listContacts({ scope, query: emptyListQuery });
+    it('builds the filter through the audience filter port at querystring and lists with its WHERE part (CTC4)', async () => {
+      const query = {
+        ...emptyListQuery,
+        automationPublicId: 'aut_k7x9m2pqr4w8n1v3a1b2c',
+        conditionsText: '{"op":"and","items":[{"field":"has_email","value":true}]}',
+      };
 
+      await service.listContacts({ caller: listCaller, query });
+
+      expect(audienceFilter.buildContactFilterSql).toHaveBeenCalledWith({
+        organizationId: 7,
+        channelAccountId: 3,
+        filter: query,
+        field: 'querystring',
+        callerMembershipId: null,
+      });
       expect(automationFilterResolver).not.toHaveBeenCalled();
       expect(repository.list).toHaveBeenCalledWith({
         organizationId: 7,
-        query: expect.objectContaining({ automationId: undefined }),
+        query: expect.objectContaining({ filterWhere: FILTER_WHERE }),
       });
     });
 
-    it('resolves automation_id inside the organization and filters by its internal id (CT5)', async () => {
-      await service.listContacts({
-        scope,
-        query: { ...emptyListQuery, automationPublicId: 'aut_k7x9m2pqr4w8n1v3a1b2c' },
-      });
+    it('never lists unfiltered when the port reads a request filter as unreadable (CB1)', async () => {
+      audienceFilter.buildContactFilterSql.mockResolvedValue({ isReadable: false });
 
-      expect(automationFilterResolver).toHaveBeenCalledWith({
-        scope,
-        organizationId: 7,
-        automationPublicId: 'aut_k7x9m2pqr4w8n1v3a1b2c',
-      });
-      expect(repository.list).toHaveBeenCalledWith({
-        organizationId: 7,
-        query: expect.objectContaining({ automationId: 52 }),
-      });
+      await expect(
+        service.listContacts({ caller: listCaller, query: emptyListQuery }),
+      ).rejects.toThrow('unreadable');
+      expect(repository.list).not.toHaveBeenCalled();
     });
 
-    it('passes null for an unknown automation, so the page is empty (CT5)', async () => {
-      automationFilterResolver.mockResolvedValue(null);
+    it('lets the port refuse a bad tree with its 400, listing nothing (CT1)', async () => {
+      const refusal = new Error('400 at querystring.conditions');
+      audienceFilter.buildContactFilterSql.mockRejectedValue(refusal);
 
-      await service.listContacts({
-        scope,
-        query: { ...emptyListQuery, automationPublicId: 'aut_k7x9m2pqr4w8n1v3a1b2c' },
-      });
-
-      expect(repository.list).toHaveBeenCalledWith({
-        organizationId: 7,
-        query: expect.objectContaining({ automationId: null }),
-      });
+      await expect(
+        service.listContacts({
+          caller: listCaller,
+          query: { ...emptyListQuery, conditionsText: '{nope' },
+        }),
+      ).rejects.toBe(refusal);
+      expect(repository.list).not.toHaveBeenCalled();
     });
 
     it('answers an empty page for an account the organization does not have (CT2)', async () => {
       repository.findChannelAccountId.mockResolvedValue(null);
 
-      const page = await service.listContacts({ scope, query: emptyListQuery });
+      const page = await service.listContacts({ caller: listCaller, query: emptyListQuery });
 
       expect(page).toEqual({ items: [], limit: 25, has_more: false, next_cursor: null, total: 0 });
       expect(repository.list).not.toHaveBeenCalled();
     });
 
     it('lists the named account by its internal id', async () => {
-      await service.listContacts({ scope, query: emptyListQuery });
+      await service.listContacts({ caller: listCaller, query: emptyListQuery });
 
       expect(repository.findChannelAccountId).toHaveBeenCalledWith({
         organizationId: 7,
@@ -329,7 +370,7 @@ describe('ContactService', () => {
       organization.type = 'PERSONAL';
 
       const error = await service
-        .listContacts({ scope, query: emptyListQuery })
+        .listContacts({ caller: listCaller, query: emptyListQuery })
         .catch((caught: unknown) => caught);
 
       expect(error).toBeInstanceOf(NotFoundError);
@@ -509,8 +550,9 @@ describe('ContactService', () => {
 
       expect(result).toEqual({ action: 'add_tag', matched_count: 12, is_queued: true });
       expect(repository.countBulkSelection).toHaveBeenCalledWith(
-        expect.objectContaining({ channelAccountId: 3, cap: 100_001 }),
+        expect.objectContaining({ channelAccountId: 3, cap: 100_001, filter: null }),
       );
+      expect(audienceFilter.buildContactFilterSql).not.toHaveBeenCalled();
       expect(bulkActionQueue?.enqueueContactBulkAction).toHaveBeenCalledWith(
         expect.objectContaining({
           organizationPublicId: ORGANIZATION_PUBLIC_ID,
@@ -522,10 +564,53 @@ describe('ContactService', () => {
       );
     });
 
+    it('counts a filter through the port at body.filter and queues the filter as sent (CB1)', async () => {
+      const filter = {
+        q: 'jordan',
+        tags: 'vip',
+        conditions: '{"op":"and","items":[{"field":"opted_out","value":false}]}',
+      };
+
+      await service.startBulkAction({
+        caller,
+        input: { ...input, contactPublicIds: null, filter },
+      });
+
+      expect(audienceFilter.buildContactFilterSql).toHaveBeenCalledWith(
+        expect.objectContaining({
+          organizationId: 7,
+          channelAccountId: 3,
+          field: 'body.filter',
+          filter: expect.objectContaining({
+            q: 'jordan',
+            tags: ['vip'],
+            conditionsText: filter.conditions,
+          }),
+        }),
+      );
+      expect(repository.countBulkSelection).toHaveBeenCalledWith(
+        expect.objectContaining({ filter: { where: FILTER_WHERE, q: 'jordan' } }),
+      );
+      expect(bulkActionQueue?.enqueueContactBulkAction).toHaveBeenCalledWith(
+        expect.objectContaining({ contactPublicIds: null, filter }),
+      );
+    });
+
     it('refuses more than 100,000 matches with 422 contact_bulk_too_many', async () => {
       repository.countBulkSelection.mockResolvedValue(100_001);
 
       const error = await service.startBulkAction({ caller, input }).catch((caught) => caught);
+
+      expect((error as UnprocessableEntityError).reason).toBe('contact_bulk_too_many');
+      expect(bulkActionQueue?.enqueueContactBulkAction).not.toHaveBeenCalled();
+    });
+
+    it('refuses a bulk delete of more than 100,000 matches with 422 contact_bulk_too_many (RC-6, CB4)', async () => {
+      repository.countBulkSelection.mockResolvedValue(100_001);
+
+      const error = await service
+        .startBulkAction({ caller, input: { ...input, action: 'delete' as const, tag: null } })
+        .catch((caught) => caught);
 
       expect((error as UnprocessableEntityError).reason).toBe('contact_bulk_too_many');
       expect(bulkActionQueue?.enqueueContactBulkAction).not.toHaveBeenCalled();
@@ -547,6 +632,65 @@ describe('ContactService', () => {
       const error = await service.startBulkAction({ caller, input }).catch((caught) => caught);
 
       expect((error as NotFoundError).reason).toBe('channel_account_not_found');
+    });
+
+    describe('a bulk delete whose first piece cannot be queued (flag off, feat-audience AU-D34)', () => {
+      let insertSpy: ReturnType<typeof vi.spyOn>;
+      let markFailedSpy: ReturnType<typeof vi.spyOn>;
+      const deleteInput = { ...input, action: 'delete' as const, tag: null };
+
+      beforeEach(() => {
+        insertSpy = vi
+          .spyOn(ContactBulkActionRepository.prototype, 'insert')
+          .mockResolvedValue({ id: 9, selectedContactCount: 12 });
+        markFailedSpy = vi.spyOn(ContactBulkActionRepository.prototype, 'markFailed');
+      });
+      afterEach(() => {
+        insertSpy.mockRestore();
+        markFailedSpy.mockRestore();
+      });
+
+      it('rethrows the add error and logs app.contact.bulk_action.enqueue_failed with both error names when the failed write throws too', async () => {
+        const enqueueError = new Error('redis down');
+        enqueueError.name = 'QueueAddError';
+        const markFailedError = new Error('connection terminated');
+        markFailedError.name = 'DatabaseWriteError';
+        bulkActionQueue?.enqueueContactBulkAction.mockRejectedValue(enqueueError);
+        markFailedSpy.mockRejectedValue(markFailedError);
+
+        const error = await service
+          .startBulkAction({ caller, input: deleteInput })
+          .catch((caught) => caught);
+
+        // The owner gets the add's error — never the failed write's.
+        expect(error).toBe(enqueueError);
+        expect(markFailedSpy).toHaveBeenCalledWith({ organizationId: 7, bulkActionId: 9 });
+        expect(loggerWarn).toHaveBeenCalledWith(
+          {
+            organizationPublicId: ORGANIZATION_PUBLIC_ID,
+            error_name: 'QueueAddError',
+            mark_failed_error_name: 'DatabaseWriteError',
+          },
+          'app.contact.bulk_action.enqueue_failed',
+        );
+      });
+
+      it('rethrows the add error without a log line when the row ends failed', async () => {
+        const enqueueError = new Error('redis down');
+        bulkActionQueue?.enqueueContactBulkAction.mockRejectedValue(enqueueError);
+        markFailedSpy.mockResolvedValue(true);
+
+        const error = await service
+          .startBulkAction({ caller, input: deleteInput })
+          .catch((caught) => caught);
+
+        expect(error).toBe(enqueueError);
+        expect(markFailedSpy).toHaveBeenCalledWith({ organizationId: 7, bulkActionId: 9 });
+        expect(loggerWarn).not.toHaveBeenCalledWith(
+          expect.anything(),
+          'app.contact.bulk_action.enqueue_failed',
+        );
+      });
     });
   });
 

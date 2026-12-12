@@ -1,10 +1,11 @@
 import { z } from 'zod';
 import {
   CONTACT_BULK_ACTION_IDS_MAX_COUNT,
-  CONTACT_BULK_ACTIONS,
+  CONTACT_BULK_ACTION_KINDS,
 } from '@/domains/app/sub-domains/contact/contact.constants.js';
 import type { ContactBulkActionPieceInput } from '@/domains/app/sub-domains/contact/contact.types.js';
 import { type PublicIdEntity, publicIdPatternFor } from '@/shared/utils/identity/public-id.util.js';
+import { instantSchema } from '@/shared/utils/validation/record-fields.util.js';
 
 /**
  * Job name of one piece of a bulk contact change (WC-36, CT7 — ROUTE row R46) on the
@@ -21,27 +22,19 @@ function publicIdSchema(entity: PublicIdEntity) {
 }
 
 /**
- * The list filters as the job carries them (route 21's `filter`, validated at the route; dates as
- * text). Unknown keys are dropped, not refused.
+ * The list filter as the job carries it (feat-audience CB1): route 21's `filter` verbatim — the wire
+ * shape, snake_case — unchecked here, so a filter that no longer reads reaches the piece, which
+ * re-reads it strictly (`readStoredContactFilter`) and fails the action (CBC3). Checked here, a
+ * stored filter a rollback no longer knows would be dead-lettered before the piece ran and resumed
+ * forever from its row.
  */
-const contactBulkActionFilterJobSchema = z.object({
-  q: z.string().max(200).optional(),
-  tags: z.array(z.string().max(50)).max(10),
-  hasEmail: z.boolean().optional(),
-  hasPhone: z.boolean().optional(),
-  isFollowingAccount: z.boolean().optional(),
-  firstSeenFrom: z.coerce.date().optional(),
-  firstSeenTo: z.coerce.date().optional(),
-  automationPublicId: publicIdSchema('automation').optional(),
-  isOptedOut: z.boolean().optional(),
-  isAutomationsPaused: z.boolean().optional(),
-  cameInVia: z.array(z.string().max(30)).max(20),
-  firstAutomationPublicId: publicIdSchema('automation').optional(),
-});
+const contactBulkActionFilterJobSchema = z.record(z.string(), z.unknown());
 
 /**
- * The `taskInput` of one bulk piece (WC-36): route 21's action and selection, the acting user, the
- * bulk action's random token (its job ids), the piece number and the cursor — public ids only (K8,
+ * The `taskInput` of one bulk piece (WC-36): route 21's action and selection — or the bulk-deletions
+ * route's, kind `delete` with no tag and its click time `selectedAt` (feat-audience CB5, CBC5; a
+ * delete's piece erases its row's snapshot, AU-D34) — the acting user, the bulk action's random token
+ * (its job ids, and a delete's row), the piece number and the cursor — public ids only (K8,
  * be-workers-events).
  */
 export const contactBulkActionTaskInputSchema = z
@@ -49,7 +42,7 @@ export const contactBulkActionTaskInputSchema = z
     bulkActionToken: z.string().regex(/^[a-z0-9]{8,32}$/),
     pieceNumber: z.number().int().min(1),
     channelAccountPublicId: publicIdSchema('channelAccount'),
-    action: z.enum(CONTACT_BULK_ACTIONS),
+    action: z.enum(CONTACT_BULK_ACTION_KINDS),
     tag: z.string().min(1).max(50).nullable(),
     /** `rename_tag`'s new name (CG6) — optional, so a job added before it still parses. */
     targetTag: z.string().min(1).max(50).nullable().optional(),
@@ -59,10 +52,16 @@ export const contactBulkActionTaskInputSchema = z
       .max(CONTACT_BULK_ACTION_IDS_MAX_COUNT)
       .nullable(),
     filter: contactBulkActionFilterJobSchema.nullable(),
+    /** A delete's click time: when its snapshot was taken (AU-A21, AU-D34). */
+    selectedAt: instantSchema.optional(),
     actorUserPublicId: z.string().max(28),
     afterContactPublicId: publicIdSchema('contact').nullable(),
   })
-  .strict();
+  .strict()
+  .refine(
+    (input) => input.action !== 'delete' || (input.tag === null && input.selectedAt !== undefined),
+    { path: ['action'], message: 'a delete carries no tag and needs selectedAt' },
+  );
 
 /** Type inferred from {@link contactBulkActionTaskInputSchema}. */
 export type ContactBulkActionTaskInput = z.infer<typeof contactBulkActionTaskInputSchema>;
@@ -116,34 +115,20 @@ export function contactBulkActionResumeJobKeys({
   };
 }
 
-/** The contact service's piece input from the job's input (the filter's optional fields kept as given). */
+/**
+ * The contact service's piece input from the job's input (the filter passed on verbatim — CB1). A
+ * delete's click time stays on the job: its piece erases its row's snapshot (AU-D34).
+ */
 export function toContactBulkActionPieceInput(
   taskInput: ContactBulkActionTaskInput,
 ): ContactBulkActionPieceInput {
-  const { filter } = taskInput;
   return {
     channelAccountPublicId: taskInput.channelAccountPublicId,
     action: taskInput.action,
     tag: taskInput.tag,
     targetTag: taskInput.targetTag ?? null,
     contactPublicIds: taskInput.contactPublicIds,
-    filter:
-      filter === null
-        ? null
-        : {
-            q: filter.q,
-            tags: filter.tags,
-            hasEmail: filter.hasEmail,
-            hasPhone: filter.hasPhone,
-            isFollowingAccount: filter.isFollowingAccount,
-            firstSeenFrom: filter.firstSeenFrom,
-            firstSeenTo: filter.firstSeenTo,
-            automationPublicId: filter.automationPublicId,
-            isOptedOut: filter.isOptedOut,
-            isAutomationsPaused: filter.isAutomationsPaused,
-            cameInVia: filter.cameInVia,
-            firstAutomationPublicId: filter.firstAutomationPublicId,
-          },
+    filter: taskInput.filter,
     actorUserPublicId: taskInput.actorUserPublicId,
     afterContactPublicId: taskInput.afterContactPublicId,
     bulkActionToken: taskInput.bulkActionToken,

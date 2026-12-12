@@ -24,8 +24,6 @@ export interface InstagramSendingWatchAccount {
   organizationPublicId: string;
   channelAccountId: number;
   channelAccountPublicId: string;
-  /** When the organization's month turns (its time zone) — a `plan_limit` stop's end (plan §12.3). */
-  monthEndsAt: Date;
 }
 
 /** The Meta-side result groups the outage watch counts as bad (plan §33.5: no answer, try later). */
@@ -227,14 +225,11 @@ export class InstagramSendingWatchRepository {
       organization_public_id: string;
       channel_account_id: string;
       channel_account_public_id: string;
-      month_ends_at: Date | string;
     }>(sql`
       SELECT ${channel_accounts.organization_id}::text AS organization_id,
              ${organizations.public_id} AS organization_public_id,
              ${channel_accounts.id}::text AS channel_account_id,
-             ${channel_accounts.public_id} AS channel_account_public_id,
-             ((date_trunc('month', now() AT TIME ZONE ${organizations.timezone}) + interval '1 month')
-               AT TIME ZONE ${organizations.timezone}) AS month_ends_at
+             ${channel_accounts.public_id} AS channel_account_public_id
       FROM ${channel_accounts}
       JOIN ${organizations} ON ${organizations.id} = ${channel_accounts.organization_id}
       WHERE ${channel_accounts.id} > ${afterChannelAccountId}
@@ -249,7 +244,6 @@ export class InstagramSendingWatchRepository {
       organizationPublicId: row.organization_public_id,
       channelAccountId: Number(row.channel_account_id),
       channelAccountPublicId: row.channel_account_public_id,
-      monthEndsAt: new Date(row.month_ends_at),
     }));
   }
 }

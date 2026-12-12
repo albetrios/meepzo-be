@@ -10,6 +10,8 @@ import type { ContactViewRow } from '@/domains/app/sub-domains/contact/contact.r
 
 const ACCOUNT_PUBLIC_ID = 'cha_k7x9m2pqr4w8n1v3a1b2c';
 const AUTOMATION_PUBLIC_ID = 'aut_k7x9m2pqr4w8n1v3a1b2c';
+/** The automation of her newest open run (feat-audience CT8). */
+const CURRENT_AUTOMATION_PUBLIC_ID = 'aut_q2w8e4r6t1y3u5i7o9p0a';
 const firstSeen = new Date('2026-11-20T08:00:00.000Z');
 const lastMessage = new Date('2026-11-21T09:06:20.000Z');
 /** One hour after her last DM — her chat is open. */
@@ -29,6 +31,7 @@ function buildRow(overrides: Partial<ContactViewRow> = {}): ContactViewRow {
     followers_count: 812,
     is_following_account: true,
     follow_checked_at: lastMessage,
+    is_followed_by_account: false,
     email: 'jordan.lee+shop@example.com',
     email_collected_at: lastMessage,
     phone: '+15550100123',
@@ -57,6 +60,8 @@ function buildRow(overrides: Partial<ContactViewRow> = {}): ContactViewRow {
     updated_at: lastMessage,
     channel_account_public_id: ACCOUNT_PUBLIC_ID,
     first_automation_public_id: AUTOMATION_PUBLIC_ID,
+    current_automation_public_id: CURRENT_AUTOMATION_PUBLIC_ID,
+    current_automation_name: 'Spring giveaway',
     ...overrides,
   };
 }
@@ -74,11 +79,13 @@ describe('serializeContact', () => {
       followers_count: 812,
       is_following_account: true,
       follow_checked_at: '2026-11-21T09:06:20.000Z',
+      is_followed_by_account: false,
       email: 'jordan.lee+shop@example.com',
       email_collected_at: '2026-11-21T09:06:20.000Z',
       phone: '+15550100123',
       phone_collected_at: '2026-11-21T09:06:20.000Z',
       tags: ['giveaway', 'vip'],
+      properties: {},
       is_opted_out: false,
       opted_out_at: null,
       is_automations_paused: true,
@@ -97,6 +104,7 @@ describe('serializeContact', () => {
       last_broadcast_at: null,
       is_chat_open: true,
       counts: { link_clicks: 4 },
+      current_automation: { id: CURRENT_AUTOMATION_PUBLIC_ID, name: 'Spring giveaway' },
       created_at: '2026-11-20T08:00:00.000Z',
       updated_at: '2026-11-21T09:06:20.000Z',
     });
@@ -120,6 +128,26 @@ describe('serializeContact', () => {
     ).toBe(false);
   });
 
+  it('current_automation: { id, name } of her newest open run, null without one (feat-audience CT8)', () => {
+    expect(serializeContact({ contact: buildRow(), now }).current_automation).toEqual({
+      id: CURRENT_AUTOMATION_PUBLIC_ID,
+      name: 'Spring giveaway',
+    });
+    const withoutOpenRun = serializeContact({
+      contact: buildRow({ current_automation_public_id: null, current_automation_name: null }),
+      now,
+    });
+    expect(withoutOpenRun).toHaveProperty('current_automation', null);
+  });
+
+  it('is_followed_by_account: true, false, or null when her profile was never read (feat-audience CT11)', () => {
+    for (const value of [true, false, null]) {
+      expect(
+        serializeContact({ contact: buildRow({ is_followed_by_account: value }), now }),
+      ).toHaveProperty('is_followed_by_account', value);
+    }
+  });
+
   it('never returns the internal ids, the note or deleted_at, and copies the tags', () => {
     const row = buildRow();
     const output = serializeContact({ contact: row, now, link_clicks: 0 });
@@ -134,12 +162,14 @@ describe('serializeContact', () => {
 });
 
 describe('serializeContactDetail', () => {
-  it('adds the note, who paused her, the opening message, her first automation and open runs', () => {
+  it('adds the note, who paused her, the opening message, her first automation and open runs, and keeps current_automation', () => {
     const output = serializeContactDetail({
       contact: {
         ...buildRow(),
         first_automation_name: 'Price reply',
         open_run_count: 2,
+        messages_sent: 14,
+        automations_triggered: 5,
         instagram_conversation_public_id: 'igcv_q2w8e4r6t1y3u5i7o9p0a',
         instagram_conversation_state: 'waiting_on_us',
         instagram_conversation_taken_by: 'team_member',
@@ -156,7 +186,8 @@ describe('serializeContactDetail', () => {
       last_opening_message_at: '2026-11-21T09:06:20.000Z',
       first_automation: { id: AUTOMATION_PUBLIC_ID, name: 'Price reply' },
       open_run_count: 2,
-      counts: { link_clicks: 2 },
+      counts: { messages_sent: 14, comments: 3, automations_triggered: 5, link_clicks: 2 },
+      current_automation: { id: CURRENT_AUTOMATION_PUBLIC_ID, name: 'Spring giveaway' },
       instagram_conversation: {
         id: 'igcv_q2w8e4r6t1y3u5i7o9p0a',
         state: 'waiting_on_us',
@@ -167,12 +198,18 @@ describe('serializeContactDetail', () => {
     });
   });
 
-  it('shows no first automation once it is gone', () => {
+  it('shows no first automation once it is gone, and no current automation without an open run', () => {
     const output = serializeContactDetail({
       contact: {
-        ...buildRow({ first_automation_public_id: null }),
+        ...buildRow({
+          first_automation_public_id: null,
+          current_automation_public_id: null,
+          current_automation_name: null,
+        }),
         first_automation_name: null,
         open_run_count: 0,
+        messages_sent: 0,
+        automations_triggered: 0,
         instagram_conversation_public_id: null,
         instagram_conversation_state: null,
         instagram_conversation_taken_by: null,
@@ -184,8 +221,37 @@ describe('serializeContactDetail', () => {
       link_clicks: 0,
     });
     expect(output.first_automation).toBeNull();
+    expect(output.current_automation).toBeNull();
     expect(output.automations_paused_by_user_id).toBeNull();
     expect(output.instagram_conversation).toBeNull();
+  });
+
+  it('counts: the three integers always present — zeros, never null — and comments mirrors comment_count (feat-audience CT10, AU-A23)', () => {
+    const output = serializeContactDetail({
+      contact: {
+        ...buildRow({ comment_count: 0 }),
+        first_automation_name: 'Price reply',
+        open_run_count: 0,
+        messages_sent: 0,
+        automations_triggered: 0,
+        instagram_conversation_public_id: null,
+        instagram_conversation_state: null,
+        instagram_conversation_taken_by: null,
+        instagram_conversation_unread_count: null,
+        instagram_conversation_last_message_at: null,
+      },
+      automations_paused_by_user_public_id: null,
+      now,
+    });
+    expect(output.counts).toEqual({
+      messages_sent: 0,
+      comments: 0,
+      automations_triggered: 0,
+      link_clicks: 0,
+    });
+    expect(output.counts.comments).toBe(output.comment_count);
+    // The Contact (list item) carries link clicks only (BT3).
+    expect(serializeContact({ contact: buildRow(), now }).counts).toEqual({ link_clicks: 0 });
   });
 });
 

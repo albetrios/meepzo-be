@@ -18,7 +18,7 @@ function rowsOf<T>(result: unknown): T[] {
  * That invariant has never been attacked concurrently at the database level. These tests do
  * that directly against the lock primitive and the table it guards, because a cap that only
  * holds when requests arrive one at a time is not a cap — and a caller who can overshoot an
- * API-key or seat cap has escaped a billing and a blast-radius control at once.
+ * API-key or pending-invitation cap has escaped a blast-radius control.
  *
  * Run as the privileged harness role; the concern here is serialization, not RLS.
  */
@@ -106,8 +106,8 @@ describe('Security: per-organization resource caps under concurrency', () => {
     );
 
     // Overshoot here is the interesting failure: it would mean the advisory lock is not
-    // serializing count-then-insert, and every cap built on this primitive — API keys, seats,
-    // roles, webhooks, sessions — leaks under load rather than under attack.
+    // serializing count-then-insert, and every cap built on this primitive — API keys,
+    // invitations, roles, webhooks, sessions — leaks under load rather than under attack.
     expect(Number(stored!.count)).toBe(API_KEY_CAP);
     expect(inserted).toBe(API_KEY_CAP);
     // And the excess must be refused, not silently dropped or errored into a retry storm.

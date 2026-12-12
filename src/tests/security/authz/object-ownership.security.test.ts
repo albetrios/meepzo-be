@@ -1,3 +1,4 @@
+import { randomBytes } from 'node:crypto';
 import { describe, it, expect, beforeAll, afterAll, beforeEach } from 'vitest';
 import type { FastifyInstance } from 'fastify';
 import { eq } from 'drizzle-orm';
@@ -22,6 +23,7 @@ import { notifications } from '@/domains/notify/sub-domains/notification/notific
 import { sessions } from '@/domains/auth/sub-domains/auth-session/auth-session.schema.js';
 import { auth_methods } from '@/domains/auth/sub-domains/auth-method/auth-method.schema.js';
 import { webauthn_credentials } from '@/domains/auth/sub-domains/auth-webauthn/webauthn-credential.schema.js';
+import { trusted_devices } from '@/domains/auth/sub-domains/auth-trusted-device/auth-trusted-device.schema.js';
 
 /**
  * Object-ownership (BOLA) attack matrix — Phase 2 of the in-house authorization
@@ -261,6 +263,64 @@ describe('Security: object-ownership BOLA matrix', () => {
     });
   });
 
+  // change-sign-in TD4: a trusted device of another person is hidden by RLS and the `user_id` filter —
+  // 404 under a strong re-sign-in, and the victim's device stays live.
+  describe('model: user — trusted devices (step-up gated)', () => {
+    async function insertTrustedDevice(userId: number) {
+      const [row] = await database
+        .insert(trusted_devices)
+        .values({
+          public_id: generatePublicId('trustedDevice'),
+          user_id: userId,
+          token_hash: randomBytes(32).toString('hex'),
+          user_agent: 'vitest',
+          expires_at: new Date(Date.now() + 86_400_000),
+        })
+        .returning();
+      return row!;
+    }
+
+    it("attacker (with step-up) DELETE victim's trusted device → 404 and not revoked", async () => {
+      const attacker = await userWithStepUp();
+      const victim = await createTestUser();
+      const victimDevice = await insertTrustedDevice(victim.id);
+      const res = await injectAuthenticated(app, {
+        method: 'DELETE',
+        url: testApiPath(`/auth/me/trusted-devices/${victimDevice.public_id}`),
+        token: attacker.token,
+      });
+      expect(res.statusCode).toBe(404);
+      const [row] = await database
+        .select()
+        .from(trusted_devices)
+        .where(eq(trusted_devices.public_id, victimDevice.public_id));
+      expect(row?.revoked_at).toBeNull();
+    });
+
+    it('baseline: owner (with step-up) DELETE own trusted device → 204', async () => {
+      const owner = await userWithStepUp();
+      const ownDevice = await insertTrustedDevice(owner.user.id);
+      const res = await injectAuthenticated(app, {
+        method: 'DELETE',
+        url: testApiPath(`/auth/me/trusted-devices/${ownDevice.public_id}`),
+        token: owner.token,
+      });
+      expect(res.statusCode).toBe(204);
+    });
+
+    it('step-up gate: without recent step-up, DELETE own trusted device → 403', async () => {
+      const user = await createTestUser();
+      const { token } = await generateTestTokenAndSession({ userId: user.public_id });
+      const ownDevice = await insertTrustedDevice(user.id);
+      const res = await injectAuthenticated(app, {
+        method: 'DELETE',
+        url: testApiPath(`/auth/me/trusted-devices/${ownDevice.public_id}`),
+        token,
+      });
+      expect(res.statusCode).toBe(403);
+    });
+  });
+
   describe('model: user — MFA methods (step-up gated)', () => {
     it("attacker (with step-up) DELETE victim's MFA method → denied and not revoked", async () => {
       const attacker = await userWithStepUp();
@@ -369,6 +429,36 @@ describe('Security: object-ownership BOLA matrix', () => {
       expect(row?.revoked_at).toBeNull();
     });
 
+    // change-sign-in PK4: renaming needs no re-sign-in, so the only gate is ownership — another
+    // person's passkey id answers 404 and the victim's name is unchanged.
+    it("attacker PATCH victim's passkey name → 404 and not renamed", async () => {
+      const attacker = await createTestUser();
+      const attackerToken = await generateTestToken({ userId: attacker.public_id });
+      const victim = await createTestUser();
+      const [victimCredential] = await database
+        .insert(webauthn_credentials)
+        .values({
+          public_id: generatePublicId('webauthnCredential'),
+          user_id: victim.id,
+          credential_id: `raw-${generatePublicId('webauthnCredential')}`,
+          public_key: 'victim-key',
+          name: 'Victim phone',
+        })
+        .returning();
+      const res = await injectAuthenticated(app, {
+        method: 'PATCH',
+        url: testApiPath(`/auth/me/webauthn/credentials/${victimCredential!.public_id}`),
+        token: attackerToken,
+        payload: { name: 'Attacker' },
+      });
+      expect(res.statusCode).toBe(404);
+      const [row] = await database
+        .select()
+        .from(webauthn_credentials)
+        .where(eq(webauthn_credentials.public_id, victimCredential!.public_id));
+      expect(row?.name).toBe('Victim phone');
+    });
+
     it('step-up gate: without recent step-up, DELETE passkey → 403', async () => {
       const user = await createTestUser();
       const token = await generateTestToken({ userId: user.public_id });
@@ -408,6 +498,22 @@ describe('Security: object-ownership BOLA matrix', () => {
         method: 'GET',
         url: testApiPath(
           `/billing/subscriptions/${fixture.subscriptionInB.public_id}/payment-setup`,
+        ),
+        token: tokenScopedToOrgA,
+      });
+      expect(res.statusCode).toBe(404);
+    });
+
+    it("member of organization A GET organization B's subscription change-plan preview → 404", async () => {
+      const fixture = await seedTwoOrganizationsWithSubscriptions();
+      const tokenScopedToOrgA = await generateTestToken({
+        userId: fixture.userA.public_id,
+        organizationPublicId: fixture.organizationA.public_id,
+      });
+      const res = await injectAuthenticated(app, {
+        method: 'GET',
+        url: testApiPath(
+          `/billing/subscriptions/${fixture.subscriptionInB.public_id}/change-plan/preview?plan_id=${fixture.plan.public_id}`,
         ),
         token: tokenScopedToOrgA,
       });

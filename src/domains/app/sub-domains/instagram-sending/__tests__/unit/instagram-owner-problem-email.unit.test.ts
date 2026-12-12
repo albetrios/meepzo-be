@@ -3,7 +3,6 @@ import {
   buildOwnerProblemDedupeKey,
   decideOwnerProblems,
 } from '@/domains/app/sub-domains/instagram-sending/workers/instagram-owner-problem-email.processor.js';
-import { decideMessageMonthLine } from '@/domains/app/sub-domains/instagram-sending/message-month-notice.service.js';
 
 const MINUTE = 60 * 1000;
 const now = new Date('2026-11-25T12:00:00Z');
@@ -20,8 +19,8 @@ function stop(reason: string, startedMinutesAgo: number, endedMinutesAgo: number
   };
 }
 
-/** The owners' problem emails' decision (WC-57, AC-10.6) and the month lines (WC-56) — pure. */
-describe('owner problem emails and month lines (R53)', () => {
+/** The owners' problem emails' decision (WC-57, AC-10.6) — pure; the month lines are gone (change-flowdm-no-limits IS4). */
+describe('owner problem emails (R53)', () => {
   it('tells a block at once, once in 6 hours for every lane row and a second block', () => {
     const told = decideOwnerProblems({
       stops: [stop('blocked', 5), stop('blocked', 5), stop('blocked', 2)],
@@ -84,12 +83,5 @@ describe('owner problem emails and month lines (R53)', () => {
         now,
       }),
     ).toEqual([]);
-  });
-
-  it('decides the highest month line only', () => {
-    expect(decideMessageMonthLine({ used: 799, limit: 1000 })).toBeNull();
-    expect(decideMessageMonthLine({ used: 800, limit: 1000 })).toBe(80);
-    expect(decideMessageMonthLine({ used: 1000, limit: 1000 })).toBe(100);
-    expect(decideMessageMonthLine({ used: 5000, limit: null })).toBeNull();
   });
 });

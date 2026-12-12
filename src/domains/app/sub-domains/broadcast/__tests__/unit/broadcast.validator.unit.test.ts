@@ -153,6 +153,35 @@ describe('broadcast validator (routes-final § 7.A.8, BC8, BC10)', () => {
     });
   });
 
+  it('takes skip_in_automation on create — left out stays undefined (the column default) — and refuses a non-boolean (feat-audience BC1)', () => {
+    const base = { channel_account_id: ACCOUNT_ID, name: 'x' };
+    expect(validateCreateBroadcastBody(base).skipInAutomation).toBeUndefined();
+    expect(validateCreateBroadcastBody({ ...base, skip_in_automation: false })).toMatchObject({
+      skipInAutomation: false,
+    });
+    expect(validateCreateBroadcastBody({ ...base, skip_in_automation: true })).toMatchObject({
+      skipInAutomation: true,
+    });
+    for (const value of ['true', 1, null]) {
+      expect(
+        fieldsOf(() => validateCreateBroadcastBody({ ...base, skip_in_automation: value })),
+      ).toEqual(['skip_in_automation']);
+    }
+  });
+
+  it('counts skip_in_automation alone as the one field an edit needs, and refuses a non-boolean (feat-audience BC1)', () => {
+    expect(validateUpdateBroadcastBody({ skip_in_automation: false })).toMatchObject({
+      skipInAutomation: false,
+    });
+    expect(validateUpdateBroadcastBody({ skip_in_automation: true })).toMatchObject({
+      skipInAutomation: true,
+    });
+    expect(validateUpdateBroadcastBody({ name: 'x' }).skipInAutomation).toBeUndefined();
+    expect(fieldsOf(() => validateUpdateBroadcastBody({ skip_in_automation: 'no' }))).toEqual([
+      'skip_in_automation',
+    ]);
+  });
+
   it('needs one field on an edit; null clears an audience or the button', () => {
     expect(fieldsOf(() => validateUpdateBroadcastBody({}))).not.toEqual([]);
     expect(

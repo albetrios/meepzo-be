@@ -202,7 +202,7 @@ export class InstagramAccountRepository {
 
   /**
    * The Instagram rows of these channel accounts (the 1:1 extension), any status — the channel
-   * account's reads (routes 6–11) and its account port.
+   * account's reads (routes 6–10) and its account port.
    */
   async findByChannelAccountIds({
     organizationId,

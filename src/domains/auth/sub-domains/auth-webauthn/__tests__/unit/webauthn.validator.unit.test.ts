@@ -5,7 +5,19 @@ import {
   validateWebauthnRegisterVerify,
   validateWebauthnAuthenticateVerify,
   validateWebauthnCredentialIdParam,
+  validateWebauthnCredentialRename,
 } from '@/domains/auth/sub-domains/auth-webauthn/webauthn.validator.js';
+
+/** The fields a validator's `ValidationError` names (fails the test when it does not throw one). */
+function refusedFields(validate: () => unknown): string[] {
+  try {
+    validate();
+  } catch (error) {
+    expect(error).toBeInstanceOf(ValidationError);
+    return ((error as ValidationError).errors ?? []).map((item) => item.field);
+  }
+  throw new Error('expected a ValidationError');
+}
 
 describe('webauthn.validator', () => {
   describe('validateWebauthnAuthenticateOptions', () => {
@@ -123,6 +135,61 @@ describe('webauthn.validator', () => {
           extra_field: 'should-fail',
         }),
       ).toThrow(ValidationError);
+    });
+
+    // change-sign-in PK11: an optional name, 1–100 characters after trimming, stored trimmed.
+    it('accepts an optional name and returns it trimmed', () => {
+      const result = validateWebauthnRegisterVerify({
+        challenge_token: minToken,
+        name: '  Work laptop  ',
+        response: validResponse,
+      });
+      expect(result.name).toBe('Work laptop');
+    });
+
+    it('leaves name undefined when it is not sent', () => {
+      const result = validateWebauthnRegisterVerify({
+        challenge_token: minToken,
+        response: validResponse,
+      });
+      expect(result.name).toBeUndefined();
+    });
+
+    it.each([
+      ['blank after trimming', '   '],
+      ['over 100 characters', 'x'.repeat(101)],
+    ])('throws ValidationError on name for a name %s', (_label, name) => {
+      expect(
+        refusedFields(() =>
+          validateWebauthnRegisterVerify({
+            challenge_token: minToken,
+            name,
+            response: validResponse,
+          }),
+        ),
+      ).toEqual(['name']);
+    });
+  });
+
+  describe('validateWebauthnCredentialRename', () => {
+    it('accepts a name of exactly 100 characters after trimming and trims it', () => {
+      const name = 'n'.repeat(100);
+      expect(validateWebauthnCredentialRename({ name: ` ${name} ` })).toEqual({ name });
+    });
+
+    it.each([
+      ['missing', {}],
+      ['blank after trimming', { name: '  ' }],
+      ['over 100 characters', { name: 'n'.repeat(101) }],
+      ['not a string', { name: 7 }],
+    ])('throws ValidationError on name when it is %s', (_label, body) => {
+      expect(refusedFields(() => validateWebauthnCredentialRename(body))).toEqual(['name']);
+    });
+
+    it('throws ValidationError for an unknown key (strict mode)', () => {
+      expect(() => validateWebauthnCredentialRename({ name: 'Phone', extra: true })).toThrow(
+        ValidationError,
+      );
     });
   });
 

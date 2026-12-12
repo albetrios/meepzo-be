@@ -4,14 +4,20 @@ import { pool } from '@/infrastructure/database/connection.js';
 import type { RequestScopedPostgresDatabase } from '@/infrastructure/database/contexts/database-context-runtime.js';
 import { MILLISECONDS_PER_DAY } from '@/shared/constants/ttl.constants.js';
 import { generatePublicId } from '@/shared/utils/identity/public-id.util.js';
+import { BroadcastSegmentRepository } from '@/domains/app/sub-domains/broadcast/broadcast-segment/broadcast-segment.repository.js';
 import {
-  BroadcastSegmentRepository,
+  BroadcastSegmentConditionRepository,
   type SegmentAutomationIds,
-} from '@/domains/app/sub-domains/broadcast/broadcast-segment/broadcast-segment.repository.js';
+} from '@/domains/app/sub-domains/broadcast/broadcast-segment/broadcast-segment-condition.repository.js';
+import { BroadcastSegmentConditionService } from '@/domains/app/sub-domains/broadcast/broadcast-segment/broadcast-segment-condition.service.js';
+import {
+  PRINCIPAL_SCOPE,
+  withAppDatabaseContext,
+} from '@/infrastructure/database/contexts/database-context.js';
 import type {
   SegmentCondition,
   SegmentConditions,
-} from '@/domains/app/sub-domains/broadcast/broadcast-segment/broadcast-segment.dto.js';
+} from '@/domains/app/sub-domains/broadcast/broadcast-segment/broadcast-segment-condition.dto.js';
 import { broadcasts } from '@/domains/app/sub-domains/broadcast/broadcast.schema.js';
 import {
   insertContact,
@@ -48,6 +54,7 @@ describe('BroadcastSegmentRepository clicked_link (database)', () => {
     drizzle({ client: pool }) as unknown as RequestScopedPostgresDatabase,
   );
   let organizationId: number;
+  let organizationPublicId: string;
   let channelAccountId: number;
   let instagramAccountId: number;
   let automation: { id: number; public_id: string };
@@ -82,6 +89,7 @@ describe('BroadcastSegmentRepository clicked_link (database)', () => {
     await cleanupDatabase();
     const organization = await createTestOrganization({ ownerUserId: (await createTestUser()).id });
     organizationId = organization.id;
+    organizationPublicId = organization.public_id;
     const account = await insertInstagramAccount({ organizationId });
     channelAccountId = account.channel_account_id;
     instagramAccountId = account.id;
@@ -151,13 +159,28 @@ describe('BroadcastSegmentRepository clicked_link (database)', () => {
 
   /** How many contacts one condition matches. */
   async function matched(condition: SegmentCondition): Promise<number> {
-    const result = await repository.countAudience({
-      organizationId,
-      channelAccountId,
-      conditions: only(condition),
-      automationIds: conditionIds,
+    const conditions = only(condition);
+    const service = new BroadcastSegmentConditionService();
+    return withAppDatabaseContext({
+      scope: PRINCIPAL_SCOPE.JOB({ organizationPublicId }),
+      callback: async () => {
+        const { references } = await service.resolveConditionReferences({
+          organizationId,
+          channelAccountId,
+          conditions,
+          field: null,
+        });
+        const result = await repository.countAudience({
+          where: service.buildAudienceSql({
+            organizationId,
+            channelAccountId,
+            conditions,
+            references,
+          }),
+        });
+        return result.matched;
+      },
     });
-    return result.matched;
   }
 
   it('clicked, any link: whoever opened one of our links in the last 90 days (A-3)', async () => {
@@ -227,8 +250,8 @@ describe('BroadcastSegmentRepository clicked_link (database)', () => {
   });
 
   it('a clicked_link broadcast the map misses throws instead of matching nobody (B-08)', async () => {
-    await expect(
-      repository.countAudience({
+    expect(() =>
+      new BroadcastSegmentConditionService().buildAudienceSql({
         organizationId,
         channelAccountId,
         conditions: only({
@@ -236,16 +259,16 @@ describe('BroadcastSegmentRepository clicked_link (database)', () => {
           state: 'not_clicked',
           broadcast_id: generatePublicId('broadcast'),
         }),
-        automationIds: conditionIds,
+        references: { automationIds: conditionIds },
       }),
-    ).rejects.toThrow(/did not resolve/);
+    ).toThrow(/did not resolve/);
   });
 
   it("resolves the account's broadcasts, deleted ones too, never another account's", async () => {
     const deleted = await insertBroadcast({ deletedAt: new Date() });
     const otherAccount = await insertInstagramAccount({ organizationId });
     const foreign = await insertBroadcast({ accountId: otherAccount.channel_account_id });
-    const found = await repository.findAccountBroadcastIds({
+    const found = await new BroadcastSegmentConditionRepository().findAccountBroadcastIds({
       organizationId,
       channelAccountId,
       broadcastPublicIds: [broadcast.public_id, deleted.public_id, foreign.public_id],
@@ -257,7 +280,7 @@ describe('BroadcastSegmentRepository clicked_link (database)', () => {
       ]),
     );
     expect(
-      await repository.findAccountBroadcastIds({
+      await new BroadcastSegmentConditionRepository().findAccountBroadcastIds({
         organizationId,
         channelAccountId,
         broadcastPublicIds: [],

@@ -4,9 +4,6 @@ import { PRINCIPAL_SCOPE } from '@/infrastructure/database/contexts/database-con
 import { createTestApp } from '@/tests/helpers/test-app.js';
 import { generatePublicId } from '@/shared/utils/identity/public-id.util.js';
 import { InstagramSendGateService } from '@/domains/app/sub-domains/instagram-sending/instagram-send-gate.service.js';
-import { InstagramSendLaneRepository } from '@/domains/app/sub-domains/instagram-sending/instagram-send-lane.repository.js';
-import { InstagramSendLaneService } from '@/domains/app/sub-domains/instagram-sending/instagram-send-lane.service.js';
-import { InstagramSendStopRepository } from '@/domains/app/sub-domains/instagram-sending/instagram-send-stop.repository.js';
 import { INSTAGRAM_SEND_CORE_SETTINGS } from '@/domains/app/sub-domains/instagram-sending/instagram-sending.constants.js';
 
 /**
@@ -16,12 +13,7 @@ import { INSTAGRAM_SEND_CORE_SETTINGS } from '@/domains/app/sub-domains/instagra
  */
 describe('InstagramSendGateService gate 1 — integration (SN7)', () => {
   let app: FastifyInstance;
-  const gate = new InstagramSendGateService({
-    laneService: new InstagramSendLaneService(
-      new InstagramSendLaneRepository(),
-      new InstagramSendStopRepository(),
-    ),
-  });
+  const gate = new InstagramSendGateService({});
   const scope = PRINCIPAL_SCOPE.JOB({ organizationPublicId: 'org_gateonegateonegateone' });
   const input = {
     scope,

@@ -147,9 +147,9 @@ describe('k6 coverage policy (#67)', () => {
   });
 
   it('subscribes the fe-full-surface organizations with no payment provider configured', () => {
-    // SUBSCRIBE=true gives each new organization a plan with a second seat, so the member steps run.
-    // With no STRIPE_SECRET_KEY the API records that subscription itself (TRIALING); with one, the
-    // subscription waits for payment and keeps the Free plan's single seat.
+    // SUBSCRIBE=true adds the subscribe step (POST /billing/subscriptions) to the nightly. With no
+    // STRIPE_SECRET_KEY the API records that subscription itself; with one, the subscription waits
+    // for payment.
     const workflow = readFileSync(workflowPath, 'utf8');
     const feStep = workflow.slice(
       workflow.indexOf('k6 fe-full-surface'),

@@ -129,12 +129,15 @@ export interface NotificationKindDefinition {
 }
 
 /**
- * The nine notification kinds a person switches per channel, in the settings screen's order
+ * The eight notification kinds a person switches per channel, in the settings screen's order
  * (feat-instagram-dm-sending UN9, D54, P87; the inbox's two last, feat-instagram-inbox CV10). Each type belongs to at most one kind; a type in no
  * kind (`system.*`, `security.alert`, `webhook.delivery_failed`) is not in the grid and always sent.
- * The nine kinds are email only, email on by default (feat-notifications-links-tags-and-inbox NT1,
+ * The eight kinds are email only, email on by default (feat-notifications-links-tags-and-inbox NT1,
  * NT4): no in-app row is written for their types; a stored choice still wins over the default.
- * Preferences are stored one row per type of the kind (`auth.user_notification_preferences`).
+ * Preferences are stored one row per type of the kind (`auth.user_notification_preferences`). The
+ * kind `direct_message_limit` left with the month limit (change-flowdm-no-limits NT1): its type
+ * `billing.usage_threshold` stays in {@link NOTIFICATION_TYPES} in no kind, nothing sends it, and its
+ * stored preference rows are no longer read.
  */
 export const NOTIFICATION_KINDS = [
   {
@@ -154,15 +157,7 @@ export const NOTIFICATION_KINDS = [
       'broadcast.stopped',
     ],
     recipientsRule: NOTIFICATION_RECIPIENTS_RULE.AUTOMATION_EDITORS,
-    defaults: { EMAIL: true, IN_APP: true, WEB_PUSH: false },
-    lockedChannels: [],
-    offeredChannels: EMAIL_ONLY_CHANNELS,
-  },
-  {
-    kind: 'direct_message_limit',
-    types: ['billing.usage_threshold'],
-    recipientsRule: NOTIFICATION_RECIPIENTS_RULE.AUTOMATION_EDITORS,
-    defaults: { EMAIL: true, IN_APP: true, WEB_PUSH: false },
+    defaults: { EMAIL: true, IN_APP: false, WEB_PUSH: false },
     lockedChannels: [],
     offeredChannels: EMAIL_ONLY_CHANNELS,
   },
@@ -170,7 +165,7 @@ export const NOTIFICATION_KINDS = [
     kind: 'contact_details_left',
     types: ['contact.details_left'],
     recipientsRule: NOTIFICATION_RECIPIENTS_RULE.AUTOMATION_EDITORS,
-    defaults: { EMAIL: true, IN_APP: true, WEB_PUSH: false },
+    defaults: { EMAIL: true, IN_APP: false, WEB_PUSH: false },
     lockedChannels: [],
     offeredChannels: EMAIL_ONLY_CHANNELS,
   },
@@ -183,7 +178,7 @@ export const NOTIFICATION_KINDS = [
       'membership.removed',
     ],
     recipientsRule: NOTIFICATION_RECIPIENTS_RULE.MEMBERSHIP_MANAGERS_AND_MEMBER,
-    defaults: { EMAIL: true, IN_APP: true, WEB_PUSH: false },
+    defaults: { EMAIL: true, IN_APP: false, WEB_PUSH: false },
     lockedChannels: [],
     offeredChannels: EMAIL_ONLY_CHANNELS,
   },
@@ -197,7 +192,7 @@ export const NOTIFICATION_KINDS = [
       'billing.plan_choice_required',
     ],
     recipientsRule: NOTIFICATION_RECIPIENTS_RULE.BILLING_MANAGERS,
-    defaults: { EMAIL: true, IN_APP: true, WEB_PUSH: false },
+    defaults: { EMAIL: true, IN_APP: false, WEB_PUSH: false },
     lockedChannels: ['EMAIL'],
     offeredChannels: EMAIL_ONLY_CHANNELS,
   },
@@ -213,7 +208,7 @@ export const NOTIFICATION_KINDS = [
     kind: 'broadcast_or_past_comments_done',
     types: ['broadcast.done', 'automation.backfill_done'],
     recipientsRule: NOTIFICATION_RECIPIENTS_RULE.STARTER_AND_BILLING_MANAGERS,
-    defaults: { EMAIL: true, IN_APP: true, WEB_PUSH: false },
+    defaults: { EMAIL: true, IN_APP: false, WEB_PUSH: false },
     lockedChannels: [],
     offeredChannels: EMAIL_ONLY_CHANNELS,
   },
@@ -223,7 +218,7 @@ export const NOTIFICATION_KINDS = [
     kind: 'instagram_conversation_new_message',
     types: ['instagram.conversation_new_message'],
     recipientsRule: NOTIFICATION_RECIPIENTS_RULE.CONVERSATION_HOLDER_OR_CONTACT_EDITORS,
-    defaults: { EMAIL: true, IN_APP: true, WEB_PUSH: false },
+    defaults: { EMAIL: true, IN_APP: false, WEB_PUSH: false },
     lockedChannels: [],
     offeredChannels: EMAIL_ONLY_CHANNELS,
   },
@@ -232,7 +227,7 @@ export const NOTIFICATION_KINDS = [
     kind: 'instagram_conversation_window_closing',
     types: ['instagram.conversation_window_closing'],
     recipientsRule: NOTIFICATION_RECIPIENTS_RULE.CONVERSATION_HOLDER_OR_CONTACT_EDITORS,
-    defaults: { EMAIL: true, IN_APP: true, WEB_PUSH: false },
+    defaults: { EMAIL: true, IN_APP: false, WEB_PUSH: false },
     lockedChannels: [],
     offeredChannels: EMAIL_ONLY_CHANNELS,
   },
@@ -245,6 +240,17 @@ export type NotificationKind = (typeof NOTIFICATION_KINDS)[number]['kind'];
 export const NOTIFICATION_KIND_NAMES = NOTIFICATION_KINDS.map(
   (definition) => definition.kind,
 ) as unknown as readonly [NotificationKind, ...NotificationKind[]];
+
+/**
+ * Kind names that left {@link NOTIFICATION_KINDS} but a preferences save still accepts and ignores
+ * for one release (change-flowdm-no-limits D32, NT1): an older settings screen may still send
+ * `direct_message_limit`, so the entry is dropped before the save instead of answering `400`.
+ * Release 2 removes this list, and the unknown-kind `400` refuses the name again.
+ */
+export const RETIRED_NOTIFICATION_KIND_NAMES = ['direct_message_limit'] as const;
+
+/** A kind name of {@link RETIRED_NOTIFICATION_KIND_NAMES}. */
+export type RetiredNotificationKind = (typeof RETIRED_NOTIFICATION_KIND_NAMES)[number];
 
 /** The kind a notification type belongs to, or `undefined` for a type outside the grid. */
 export function findNotificationKindForType(type: string): NotificationKindDefinition | undefined {

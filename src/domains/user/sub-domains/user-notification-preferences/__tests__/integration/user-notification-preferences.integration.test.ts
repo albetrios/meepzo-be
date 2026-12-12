@@ -9,6 +9,7 @@ import { cleanupDatabase } from '@/tests/helpers/test-database.js';
 import { createTestUser } from '@/tests/factories/user.factory.js';
 import { generateTestToken } from '@/tests/helpers/test-auth.js';
 import { testApiPath } from '@/tests/helpers/test-api-prefix.helper.js';
+import { operatorQuery } from '@/tests/helpers/operator-database.js';
 
 describe('User Notification Preferences Sub-Domain — Integration', () => {
   let app: FastifyInstance;
@@ -161,7 +162,7 @@ describe('User Notification Preferences Sub-Domain — Integration', () => {
       expect(response.statusCode).toBe(401);
     });
 
-    it('answers the nine kinds with their defaults before any choice: email on, in-app and push off and not offered (NT1, NT3, NT4)', async () => {
+    it('answers the eight kinds with their defaults before any choice: email on, in-app and push off and not offered (NT1, NT3, NT4)', async () => {
       const user = await createTestUser();
       const token = await generateTestToken({ userId: user.public_id });
 
@@ -173,7 +174,8 @@ describe('User Notification Preferences Sub-Domain — Integration', () => {
 
       expect(response.statusCode, response.body).toBe(200);
       const body = response.json() as { data: { kinds: unknown[] } };
-      expect(body.data.kinds).toHaveLength(9);
+      expect(body.data.kinds).toHaveLength(8);
+      expect(channelOf(body, 'direct_message_limit', 'EMAIL')).toBeUndefined();
       expect(channelOf(body, 'contact_details_left', 'EMAIL')).toMatchObject({
         is_enabled: true,
         is_offered: true,
@@ -207,7 +209,7 @@ describe('User Notification Preferences Sub-Domain — Integration', () => {
         url: testApiPath('/users/me/notification-preferences'),
         token,
         payload: {
-          kinds: [{ kind: 'direct_message_limit', channel: 'EMAIL', is_enabled: false }],
+          kinds: [{ kind: 'weekly_summary', channel: 'EMAIL', is_enabled: false }],
         },
       });
       expect(put.statusCode, put.body).toBe(200);
@@ -218,10 +220,42 @@ describe('User Notification Preferences Sub-Domain — Integration', () => {
         token,
       });
       expect(read.statusCode, read.body).toBe(200);
-      expect(channelOf(read.json(), 'direct_message_limit', 'EMAIL')).toMatchObject({
+      expect(channelOf(read.json(), 'weekly_summary', 'EMAIL')).toMatchObject({
         is_enabled: false,
         is_default: false,
       });
+    });
+
+    it('accepts and ignores the retired direct_message_limit for one release: 200, nothing stored for it (change-flowdm-no-limits D32, RC-36)', async () => {
+      const user = await createTestUser();
+      const token = await generateTestToken({ userId: user.public_id });
+      const save = (kinds: Array<{ kind: string; channel: string; is_enabled: boolean }>) =>
+        injectAuthenticated(app, {
+          method: 'PUT',
+          url: testApiPath('/users/me/notification-preferences'),
+          token,
+          payload: { kinds },
+        });
+
+      const alone = await save([
+        { kind: 'direct_message_limit', channel: 'IN_APP', is_enabled: false },
+      ]);
+      expect(alone.statusCode, alone.body).toBe(200);
+      const mixed = await save([
+        { kind: 'direct_message_limit', channel: 'EMAIL', is_enabled: false },
+        { kind: 'weekly_summary', channel: 'EMAIL', is_enabled: false },
+      ]);
+      expect(mixed.statusCode, mixed.body).toBe(200);
+      const body = mixed.json() as { data: { kinds: Array<{ kind: string }> } };
+      expect(body.data.kinds).toHaveLength(8);
+      expect(body.data.kinds.map((entry) => entry.kind)).not.toContain('direct_message_limit');
+      expect(channelOf(body, 'weekly_summary', 'EMAIL')).toMatchObject({
+        is_enabled: false,
+        is_default: false,
+      });
+      const stored = await operatorQuery<{ notification_type: string }[]>`
+        SELECT notification_type FROM auth.user_notification_preferences WHERE user_id = ${user.id}`;
+      expect(stored.map((row) => row.notification_type)).toEqual(['report.weekly_summary']);
     });
   });
 });

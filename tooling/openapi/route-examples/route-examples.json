@@ -53,6 +53,21 @@
       }
     }
   },
+  "DELETE /api/v1/auth/me/email-change": {
+    "responses": {
+      "401": {
+        "error": {
+          "type": "request_error",
+          "code": "unauthorized",
+          "detail": "Missing Authorization header",
+          "documentation_url": "https://example.com/resource"
+        },
+        "meta": {
+          "request_id": "4d8278fa-c66c-4522-9c25-ffacea3e9e96"
+        }
+      }
+    }
+  },
   "DELETE /api/v1/auth/me/mfa/:mfa_method_id": {
     "responses": {
       "400": {
@@ -166,6 +181,49 @@
         },
         "meta": {
           "request_id": "93eb4908-e94a-46bc-997f-79c9cf0bac20"
+        }
+      }
+    }
+  },
+  "DELETE /api/v1/auth/me/trusted-devices/:trusted_device_id": {
+    "responses": {
+      "400": {
+        "error": {
+          "type": "validation_error",
+          "code": "invalid_field",
+          "detail": "Invalid values for fields in request",
+          "documentation_url": "https://example.com/resource",
+          "errors": [
+            {
+              "field": "params.trusted_device_id",
+              "message": "Invalid string: must match pattern /^tdv_[a-z0-9]{21}$/"
+            }
+          ]
+        },
+        "meta": {
+          "request_id": "c6767667-2573-4e76-97c3-505f03617163"
+        }
+      },
+      "403": {
+        "error": {
+          "type": "request_error",
+          "code": "forbidden",
+          "detail": "This action needs a recent confirmation: a passkey, your 2FA code, or an email code when two-factor sign-in is off.",
+          "documentation_url": "https://example.com/resource"
+        },
+        "meta": {
+          "request_id": "ed7eb4bf-8d45-46a0-9365-c9b77e71aac8"
+        }
+      },
+      "404": {
+        "error": {
+          "type": "request_error",
+          "code": "not_found",
+          "detail": "Trusted device not found",
+          "documentation_url": "https://example.com/resource"
+        },
+        "meta": {
+          "request_id": "f6f2ef25-ed07-4289-959d-4c0252e01116"
         }
       }
     }
@@ -812,10 +870,62 @@
       }
     }
   },
+  "GET /api/v1/auth/me/trusted-devices": {
+    "responses": {
+      "200": {
+        "data": [
+          {
+            "id": "tdv_example00000000000000",
+            "browser": null,
+            "device": null,
+            "user_agent": null,
+            "is_current": false,
+            "created_at": "2026-01-01T00:00:00.000Z",
+            "last_used_at": null,
+            "expires_at": "2026-01-01T00:00:00.000Z"
+          },
+          {
+            "id": "tdv_example00000000000000",
+            "browser": "Chrome",
+            "device": "Mac",
+            "user_agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36",
+            "is_current": false,
+            "created_at": "2026-01-01T00:00:00.000Z",
+            "last_used_at": null,
+            "expires_at": "2026-01-01T00:00:00.000Z"
+          }
+        ],
+        "meta": {
+          "request_id": "9a2caa18-b084-4fec-9a59-8fe016982aae"
+        }
+      },
+      "401": {
+        "error": {
+          "type": "request_error",
+          "code": "unauthorized",
+          "detail": "Missing Authorization header",
+          "documentation_url": "https://example.com/resource"
+        },
+        "meta": {
+          "request_id": "d44acdea-2941-4ccf-9afe-c1a07074160b"
+        }
+      }
+    }
+  },
   "GET /api/v1/auth/me/webauthn/credentials": {
     "responses": {
       "200": {
-        "data": [],
+        "data": [
+          {
+            "id": "wac_example00000000000000",
+            "name": "Passkey",
+            "device_type": "singleDevice",
+            "backed_up": false,
+            "transports": ["internal"],
+            "created_at": "2026-01-01T00:00:00.000Z",
+            "last_used_at": null
+          }
+        ],
         "meta": {
           "request_id": "51611691-e2d1-4fbc-9600-82cc271479af"
         }
@@ -1010,9 +1120,6 @@
           "currency": "USD",
           "is_active": true,
           "features": {},
-          "limits": {
-            "seats": null
-          },
           "created_at": "2026-01-01T00:00:00.000Z",
           "updated_at": "2026-01-01T00:00:00.000Z"
         },
@@ -1065,8 +1172,6 @@
             "canceled_at": null,
             "provider": null,
             "plan_id": "pln_example00000000000000",
-            "seats_total": null,
-            "seats_used": 1,
             "created_at": "2026-01-01T00:00:00.000Z",
             "updated_at": "2026-01-01T00:00:00.000Z"
           }
@@ -1113,8 +1218,6 @@
           "canceled_at": null,
           "provider": null,
           "plan_id": "pln_example00000000000000",
-          "seats_total": null,
-          "seats_used": 1,
           "created_at": "2026-01-01T00:00:00.000Z",
           "updated_at": "2026-01-01T00:00:00.000Z"
         },
@@ -2840,6 +2943,55 @@
       }
     }
   },
+  "PATCH /api/v1/auth/me/webauthn/credentials/:credential_id": {
+    "request_body": {
+      "name": "Work laptop"
+    },
+    "responses": {
+      "200": {
+        "data": {
+          "id": "wac_example00000000000000",
+          "name": "Work laptop",
+          "device_type": "singleDevice",
+          "backed_up": false,
+          "transports": ["internal"],
+          "created_at": "2026-01-01T00:00:00.000Z",
+          "last_used_at": null
+        },
+        "meta": {
+          "request_id": "9654f7c5-3b4c-4f1f-9445-ee428c05292b"
+        }
+      },
+      "400": {
+        "error": {
+          "type": "validation_error",
+          "code": "invalid_field",
+          "detail": "Invalid values for fields in request",
+          "documentation_url": "https://example.com/resource",
+          "errors": [
+            {
+              "field": "body.name",
+              "message": "Too small: expected string to have >=1 characters"
+            }
+          ]
+        },
+        "meta": {
+          "request_id": "4d5ee696-9f31-4dcd-9cf7-acdb59222891"
+        }
+      },
+      "404": {
+        "error": {
+          "type": "request_error",
+          "code": "not_found",
+          "detail": "Passkey not found",
+          "documentation_url": "https://example.com/resource"
+        },
+        "meta": {
+          "request_id": "52b74d6d-76c1-4310-9b1a-dfc915d81875"
+        }
+      }
+    }
+  },
   "PATCH /api/v1/notify/notifications/:notification_id/read": {
     "responses": {
       "200": {
@@ -3219,8 +3371,8 @@
         "error": {
           "type": "request_error",
           "code": "conflict",
-          "reason": "seat_limit_reached",
-          "detail": "Your plan's seat limit (1) has been reached. Upgrade your plan or remove a member before adding another.",
+          "reason": "record_changed",
+          "detail": "This record was changed by usr_example00000000000000 at 2026-01-01T00:00:00.000Z — reload and try again",
           "documentation_url": "https://example.com/resource"
         },
         "meta": {
@@ -3813,6 +3965,124 @@
       }
     }
   },
+  "POST /api/v1/auth/me/email-change": {
+    "request_body": {
+      "email": "user@example.com"
+    },
+    "responses": {
+      "200": {
+        "data": {
+          "email_change_requested": true,
+          "new_email": "user@example.com",
+          "expires_at": "2026-01-01T00:00:00.000Z",
+          "resend_after_seconds": 60
+        },
+        "meta": {
+          "request_id": "cbb279ae-531c-474e-9794-df8a8ca1a21f"
+        }
+      },
+      "400": {
+        "error": {
+          "type": "validation_error",
+          "code": "invalid_field",
+          "reason": "email_unchanged",
+          "detail": "That is already your email address.",
+          "documentation_url": "https://example.com/resource",
+          "errors": [
+            {
+              "field": "email",
+              "message": "That is already your email address."
+            }
+          ]
+        },
+        "meta": {
+          "request_id": "624f08cb-d75e-4ca2-96e2-efa3c869b4cf"
+        }
+      },
+      "403": {
+        "error": {
+          "type": "request_error",
+          "code": "forbidden",
+          "detail": "This action needs a recent confirmation: a passkey, your 2FA code, or an email code when two-factor sign-in is off.",
+          "documentation_url": "https://example.com/resource"
+        },
+        "meta": {
+          "request_id": "4cbbe5e1-1657-43a0-9656-07b636e3bb4c"
+        }
+      },
+      "429": {
+        "error": {
+          "type": "request_error",
+          "code": "rate_limited",
+          "reason": "email_change_resend_too_soon",
+          "detail": "A code was just sent. Wait a moment before asking for a new one.",
+          "retry_after_seconds": 60,
+          "documentation_url": "https://example.com/resource"
+        },
+        "meta": {
+          "request_id": "19da3287-618c-49b4-9101-537825e45858"
+        }
+      }
+    }
+  },
+  "POST /api/v1/auth/me/email-change/confirm": {
+    "request_body": {
+      "code": "585570"
+    },
+    "responses": {
+      "200": {
+        "data": {
+          "email": "user@example.com",
+          "is_email_verified": true
+        },
+        "meta": {
+          "request_id": "afc7cb04-0047-4d56-9856-3f22e023d3d6"
+        }
+      },
+      "400": {
+        "error": {
+          "type": "validation_error",
+          "code": "invalid_field",
+          "detail": "Invalid values for fields in request",
+          "documentation_url": "https://example.com/resource",
+          "errors": [
+            {
+              "field": "body.code",
+              "message": "Invalid input: expected string, received undefined"
+            }
+          ]
+        },
+        "meta": {
+          "request_id": "d5a3e56e-2ef1-4960-973c-4615b3d1c15e"
+        }
+      },
+      "401": {
+        "error": {
+          "type": "request_error",
+          "code": "unauthorized",
+          "reason": "code_wrong",
+          "detail": "That code is not right. Check the latest email we sent and try again.",
+          "tries_left": 4,
+          "documentation_url": "https://example.com/resource"
+        },
+        "meta": {
+          "request_id": "e3a1766f-61f8-4e28-969f-1f264714c1e1"
+        }
+      },
+      "409": {
+        "error": {
+          "type": "request_error",
+          "code": "conflict",
+          "reason": "email_change_address_taken",
+          "detail": "That email address now belongs to another account. Choose another address.",
+          "documentation_url": "https://example.com/resource"
+        },
+        "meta": {
+          "request_id": "a3435c21-6372-4fcb-98fd-f66184fec129"
+        }
+      }
+    }
+  },
   "POST /api/v1/auth/me/mfa/enroll": {
     "request_body": {
       "method_type": "MFA_TOTP"
@@ -3916,6 +4186,70 @@
         },
         "meta": {
           "request_id": "27e6b5a8-cc34-41f5-969f-69f95dbd70f4"
+        }
+      }
+    }
+  },
+  "POST /api/v1/auth/me/mfa/recovery-codes": {
+    "request_body": {},
+    "responses": {
+      "200": {
+        "data": {
+          "recovery_codes": ["<redacted>"]
+        },
+        "meta": {
+          "request_id": "fa407c97-8c55-46fc-9ec4-d8fba8a063a7"
+        }
+      },
+      "400": {
+        "error": {
+          "type": "validation_error",
+          "code": "invalid_field",
+          "detail": "Invalid values for fields in request",
+          "documentation_url": "https://example.com/resource",
+          "errors": [
+            {
+              "field": "body.count",
+              "message": "Unrecognized key: \"count\""
+            }
+          ]
+        },
+        "meta": {
+          "request_id": "53fbf2e7-0261-4ba1-9ed9-af6d89b018a2"
+        }
+      },
+      "401": {
+        "error": {
+          "type": "request_error",
+          "code": "unauthorized",
+          "detail": "Missing Authorization header",
+          "documentation_url": "https://example.com/resource"
+        },
+        "meta": {
+          "request_id": "3e806848-0b6c-4f32-9c22-560ac118bd47"
+        }
+      },
+      "403": {
+        "error": {
+          "type": "request_error",
+          "code": "forbidden",
+          "detail": "This action needs a recent confirmation: a passkey, your 2FA code, or an email code when two-factor sign-in is off.",
+          "documentation_url": "https://example.com/resource"
+        },
+        "meta": {
+          "request_id": "97ebd93a-ed5b-4c06-992d-9104c69dcc20"
+        }
+      },
+      "409": {
+        "error": {
+          "type": "request_error",
+          "code": "conflict",
+          "reason": "mfa_not_enabled",
+          "detail": "MFA is not enabled for this account",
+          "documentation_url": "https://example.com/resource"
+        },
+        "meta": {
+          "request_id": "4d3dc168-5531-400e-9e01-e004a9628b2b"
         }
       }
     }
@@ -4061,12 +4395,15 @@
     "request_body": {
       "challenge_token": "<redacted>",
       "response": {
-        "id": "e2e-test-credential-id",
-        "rawId": "e2e-test-credential-id",
+        "id": "C-eHaxxWZgePL7VxpvNLJchRIGctkMZ1zhhumoWaRcE",
+        "rawId": "C-eHaxxWZgePL7VxpvNLJchRIGctkMZ1zhhumoWaRcE",
         "response": {
-          "clientDataJSON": "dGVzdA",
-          "attestationObject": "dGVzdA"
+          "clientDataJSON": "<redacted>",
+          "attestationObject": "<redacted>",
+          "transports": ["internal"]
         },
+        "authenticatorAttachment": "platform",
+        "clientExtensionResults": {},
         "type": "public-key"
       }
     },
@@ -4074,7 +4411,8 @@
       "200": {
         "data": {
           "verified": true,
-          "credential_id": "wac_k3m9p2x7q4r8t1v6w5y0z"
+          "credential_id": "wac_example00000000000000",
+          "name": "Passkey"
         },
         "meta": {
           "request_id": "ef2fc891-93c7-4eb6-9c15-f052c6e2c945"
@@ -4084,18 +4422,8 @@
         "error": {
           "type": "validation_error",
           "code": "invalid_field",
-          "detail": "Invalid values for fields in request",
-          "documentation_url": "https://example.com/resource",
-          "errors": [
-            {
-              "field": "body.challenge_token",
-              "message": "Invalid input: expected string, received undefined"
-            },
-            {
-              "field": "body.response",
-              "message": "Invalid input: expected object, received undefined"
-            }
-          ]
+          "detail": "Passkey registration failed",
+          "documentation_url": "https://example.com/resource"
         },
         "meta": {
           "request_id": "9aef9569-3fdb-4910-9faf-c486a7123a80"
@@ -4105,7 +4433,7 @@
         "error": {
           "type": "request_error",
           "code": "unauthorized",
-          "detail": "Missing Authorization header",
+          "detail": "Invalid or expired passkey challenge",
           "documentation_url": "https://example.com/resource"
         },
         "meta": {
@@ -4121,6 +4449,85 @@
         },
         "meta": {
           "request_id": "f0bc3a46-e36b-4989-964d-f34798e91126"
+        }
+      }
+    }
+  },
+  "POST /api/v1/auth/me/webauthn/step-up/options": {
+    "request_body": {},
+    "responses": {
+      "200": {
+        "data": {
+          "options": {
+            "rpId": "localhost",
+            "challenge": "Q1Q5RLYMhigshsA12yQb4yPX3ToSdObeKbNPrUvA7Ao",
+            "allowCredentials": [
+              {
+                "id": "1KihrdcsDy5xK00dGxrZl7rIsnEEdX5PFofKua06Yqk",
+                "transports": ["internal"],
+                "type": "public-key"
+              }
+            ],
+            "timeout": 60000,
+            "userVerification": "required"
+          },
+          "challenge_token": "<redacted>"
+        },
+        "meta": {
+          "request_id": "5921da30-5f88-4a91-954d-177b732d3681"
+        }
+      },
+      "409": {
+        "error": {
+          "type": "request_error",
+          "code": "conflict",
+          "reason": "no_passkey",
+          "detail": "You have no passkey to confirm with. Add a passkey or use another way to confirm it's you.",
+          "documentation_url": "https://example.com/resource"
+        },
+        "meta": {
+          "request_id": "aaa806a4-dcce-4fb2-9dcc-5452681e24cd"
+        }
+      }
+    }
+  },
+  "POST /api/v1/auth/me/webauthn/step-up/verify": {
+    "request_body": {
+      "challenge_token": "<redacted>",
+      "response": {
+        "id": "1KihrdcsDy5xK00dGxrZl7rIsnEEdX5PFofKua06Yqk",
+        "rawId": "1KihrdcsDy5xK00dGxrZl7rIsnEEdX5PFofKua06Yqk",
+        "response": {
+          "clientDataJSON": "<redacted>",
+          "authenticatorData": "<redacted>",
+          "signature": "<redacted>",
+          "userHandle": "<redacted>"
+        },
+        "authenticatorAttachment": "platform",
+        "clientExtensionResults": {},
+        "type": "public-key"
+      }
+    },
+    "responses": {
+      "200": {
+        "data": {
+          "stepped_up": true,
+          "factor": "passkey"
+        },
+        "meta": {
+          "request_id": "3d77d6db-3926-46d2-98ab-9807e4d68a43"
+        }
+      },
+      "401": {
+        "error": {
+          "type": "request_error",
+          "code": "unauthorized",
+          "reason": "passkey_challenge_invalid",
+          "detail": "Invalid or expired passkey challenge",
+          "documentation_url": "https://example.com/resource"
+        },
+        "meta": {
+          "request_id": "3caa151c-b1b6-431d-9a9d-116abecbb678"
         }
       }
     }
@@ -4553,8 +4960,6 @@
           "canceled_at": null,
           "provider": "stripe",
           "plan_id": "pln_example00000000000000",
-          "seats_total": null,
-          "seats_used": 1,
           "created_at": "2026-01-01T00:00:00.000Z",
           "updated_at": "2026-01-01T00:00:00.000Z"
         },
@@ -4642,8 +5047,6 @@
           "canceled_at": null,
           "provider": null,
           "plan_id": "pln_example00000000000000",
-          "seats_total": null,
-          "seats_used": 1,
           "created_at": "2026-01-01T00:00:00.000Z",
           "updated_at": "2026-01-01T00:00:00.000Z"
         },
@@ -4724,8 +5127,6 @@
           "canceled_at": null,
           "provider": null,
           "plan_id": "pln_example00000000000000",
-          "seats_total": null,
-          "seats_used": 1,
           "created_at": "2026-01-01T00:00:00.000Z",
           "updated_at": "2026-01-01T00:00:00.000Z"
         },
@@ -4820,8 +5221,6 @@
           "canceled_at": null,
           "provider": null,
           "plan_id": "pln_example00000000000000",
-          "seats_total": null,
-          "seats_used": 1,
           "created_at": "2026-01-01T00:00:00.000Z",
           "updated_at": "2026-01-01T00:00:00.000Z"
         },
@@ -5237,8 +5636,9 @@
   },
   "POST /api/v1/tenancy/organization/api-keys": {
     "request_body": {
-      "name": "legitimate-key",
-      "scopes": ["organization:read", "membership:read"]
+      "name": "Listing Test Key",
+      "scopes": ["api-key:read"],
+      "expires_in_days": 365
     },
     "responses": {
       "200": {
@@ -5246,10 +5646,11 @@
           "api_key": {
             "id": "key_example00000000000000",
             "organization_id": "org_example00000000000000",
-            "name": "legitimate-key",
-            "key_prefix": "ak_47bc1",
+            "name": "Listing Test Key",
+            "key_prefix": "ak_c235a",
+            "scopes": ["api-key:read"],
             "last_used_at": null,
-            "expires_at": null,
+            "expires_at": "2026-01-01T00:00:00.000Z",
             "status": "ACTIVE",
             "created_at": "2026-01-01T00:00:00.000Z",
             "updated_at": "2026-01-01T00:00:00.000Z"
@@ -5270,10 +5671,6 @@
             {
               "field": "body.name",
               "message": "Invalid input: expected string, received undefined"
-            },
-            {
-              "field": "body.scopes",
-              "message": "Invalid input: expected array, received undefined"
             }
           ]
         },
@@ -5285,7 +5682,7 @@
         "error": {
           "type": "request_error",
           "code": "unauthorized",
-          "detail": "Invalid or expired session",
+          "detail": "Missing Authorization header",
           "documentation_url": "https://example.com/resource"
         },
         "meta": {
@@ -5296,7 +5693,8 @@
         "error": {
           "type": "request_error",
           "code": "forbidden",
-          "detail": "You cannot grant a permission you do not hold",
+          "reason": "missing_permission",
+          "detail": "Insufficient organization permissions",
           "documentation_url": "https://example.com/resource"
         },
         "meta": {
@@ -5324,7 +5722,8 @@
             "id": "key_example00000000000000",
             "organization_id": "org_example00000000000000",
             "name": "Rotation Source",
-            "key_prefix": "ak_b5afd",
+            "key_prefix": "ak_80e2d",
+            "scopes": ["api-key:read"],
             "last_used_at": null,
             "expires_at": null,
             "status": "ACTIVE",
@@ -5341,7 +5740,7 @@
         "error": {
           "type": "request_error",
           "code": "unauthorized",
-          "detail": "Invalid or expired session",
+          "detail": "Missing Authorization header",
           "documentation_url": "https://example.com/resource"
         },
         "meta": {
@@ -5352,6 +5751,7 @@
         "error": {
           "type": "request_error",
           "code": "forbidden",
+          "reason": "missing_permission",
           "detail": "Insufficient organization permissions",
           "documentation_url": "https://example.com/resource"
         },
@@ -5368,17 +5768,6 @@
         },
         "meta": {
           "request_id": "8a7e15e8-ac65-4b4c-9055-8f8b8d2deed0"
-        }
-      },
-      "409": {
-        "error": {
-          "type": "request_error",
-          "code": "conflict",
-          "detail": "This API key was already rotated or revoked by a concurrent request; reload and try again",
-          "documentation_url": "https://example.com/resource"
-        },
-        "meta": {
-          "request_id": "39354e47-6256-4d6a-9ad1-7bf7970e873d"
         }
       }
     }

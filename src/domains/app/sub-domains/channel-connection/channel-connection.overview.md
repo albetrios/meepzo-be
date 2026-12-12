@@ -68,7 +68,7 @@ apart (MCC10). Team organizations only: a write on a personal one is `422`, a re
   `ChannelConnectionTrialPort` (R24, not wired yet).
 - `channel-connection.{controller,routes,dto,validator,serializer,constants,types}.ts`,
   `channel-connection-error.util.ts` — the route layer and its reasons (`provider_code_invalid`,
-  `provider_permissions_missing`, `channel_connection_business_mismatch`, `plan_account_limit`,
+  `provider_permissions_missing`, `channel_connection_business_mismatch`,
   `channel_connection_not_connected`, `channel_connection_not_found`, `ad_account_not_found`).
 - `channel-connection-meta-callback.{routes,controller,service,dto,serializer,constants,types}.ts`,
   `channel-connection-meta-callback-ingress.plugin.ts`, `channel-connection-meta-callback-confirmation-code.util.ts` —
@@ -148,9 +148,11 @@ apart (MCC10). Team organizations only: a write on a personal one is `422`, a re
 - **Nothing calls Meta inside a database context** — read, close the unit of work, call Meta, write in a new one.
 - **The pick passes the connection's usage recorder** to its Meta calls (MC19); the callback's reads run before the
   connection exists and keep none. Sub-domain 6 reads `readConnectionUsage` through `InstagramSendAccessService` (R20; the lanes from R42) — the account's and the business's entries (`assetIds`).
-- **The plan's limit under the organization lock** (MC7): the pick takes `pg_advisory_xact_lock` on the organization
-  (`RESOURCE_QUOTA_LOCK_NAMESPACE.CHANNEL_ACCOUNT_LIMIT`), counts the not-revoked accounts and connects the picks in
-  one commit — over `channel_accounts_max` is `409 plan_account_limit`, nothing saved.
+- **The pick connects any number of accounts under the organization lock** (MC7; change-flowdm-no-limits CC1): the
+  pick takes `pg_advisory_xact_lock` on the organization (`RESOURCE_QUOTA_LOCK_NAMESPACE.CHANNEL_ACCOUNT_LIMIT` — the
+  name stays in release 1), re-checks the connection and connects the picks in one commit; no count, no
+  `409 plan_account_limit`, and no `plan_room` in any answer (CC2). The lock keeps a pick and the token check's
+  unpicked clean-up (CN9) apart, so a connection the clean-up revoked is refused, never given an account.
 - **The ad picker reads live, one ad account at a time** (MC13, P57): route 41 lists the ad accounts the login
   reaches (Meta's first 100), route 15 one ad account's ads (`ad_account_id` required, checked against route 41's list
   → `404 ad_account_not_found`; Meta's `limit` / `after` passed through) with the channel account each ad runs as;

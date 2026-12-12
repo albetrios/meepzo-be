@@ -35,7 +35,6 @@ type SubscriptionBody = {
   plan_id: string | null;
   cancel_at_period_end: boolean;
   provider: string | null;
-  seats_used: number;
 };
 
 /** The subscription a billing route answered with. */
@@ -103,7 +102,7 @@ describe('Billing subscription — lifecycle over HTTP', () => {
       stripePriceYearlyId: 'price_growth_yearly',
     });
 
-    // Create — yearly, on the plan's yearly provider price, billed for the one member.
+    // Create — yearly, on the plan's yearly provider price, quantity one (nothing bills per seat).
     const created = await post({
       token,
       path: '/billing/subscriptions',
@@ -118,6 +117,9 @@ describe('Billing subscription — lifecycle over HTTP', () => {
       provider: 'stripe',
     });
     expect(subscription.status.toUpperCase()).toBe('ACTIVE');
+    // No seat counters on the answer (change-flowdm-no-limits SB3).
+    expect(subscription).not.toHaveProperty('seats_total');
+    expect(subscription).not.toHaveProperty('seats_used');
     expect(paymentProviderCalls[0]).toEqual({
       method: 'createSubscription',
       providerPriceId: 'price_starter_yearly',

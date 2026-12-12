@@ -19,9 +19,10 @@ import { subscriptions } from '@/domains/billing/sub-domains/subscription/subscr
  * (feat-instagram-dm-sending routes-final § 8.B.3, BL7, BL18): one row per `instagram_user_id`, ever.
  *
  * @remarks
- * - Written by the trial start (route 102, the organization's not-revoked accounts) and by the pick of an
- *   account during a trial (sub-domain 1, through billing's trial port). Append-only: no `updated_*`,
- *   no soft delete.
+ * - Written by the pick of an account during a trial (sub-domain 1, through billing's trial port);
+ *   route 102's trial start wrote the organization's not-revoked accounts until no new trial started
+ *   (change-flowdm-no-limits SB5, D6). Append-only: no `updated_*`, no soft delete. Dropped in
+ *   release 2 (D17).
  * - The row outlives its organization: `organization_id` and `subscription_id` are nullable with
  *   `ON DELETE SET NULL`, so an account that trialled in a deleted organization still cannot trial again.
  *   A row with no organization matches no request's policy; the cross-organization check is the

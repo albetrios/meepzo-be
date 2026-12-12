@@ -133,7 +133,6 @@ describe('Notification notices — weekly summary, grouped notes, kinds (R53)', 
       },
     ],
     monthUsed: 400,
-    monthLimit: 1000,
   };
 
   it('the sweep adds a summary for an organization at Monday 09:30 in its time zone, and none at 10:00 or for a personal one (AC-14.8)', async () => {
@@ -174,7 +173,6 @@ describe('Notification notices — weekly summary, grouped notes, kinds (R53)', 
             },
           ],
           monthUsed: 400,
-          monthLimit: 1000,
         }),
       },
     });
@@ -188,6 +186,12 @@ describe('Notification notices — weekly summary, grouped notes, kinds (R53)', 
     expect(first).toMatchObject({ outcome: 'sent', recipientCount: 3 });
     expect(await outboxWith(prefix)).toHaveLength(3);
     expect(await inboxOf(organization.id, 'report.weekly_summary')).toHaveLength(0);
+    // change-flowdm-no-limits NT2: the month line names the DMs used, never "of limit".
+    const emails = await operatorQuery<{ html: string; text_body: string | null }[]>`
+      SELECT html, text_body FROM auth.mail_outbox WHERE dedupe_key LIKE ${`${prefix}%`}`;
+    for (const email of emails) {
+      expect(email.text_body ?? email.html).toContain('This month so far: 400 DMs.');
+    }
 
     // A restart runs the job again: with no inbox rows the once-check finds the key in the outbox
     // (NT6) — nothing more is written, and the outbox keeps one email per member.

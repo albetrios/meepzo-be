@@ -37,7 +37,13 @@ export const organizationSchema = {
       example: 'lavender',
     },
     timezone: { type: 'string', example: 'Asia/Kolkata' },
-    currency: { type: 'string', example: 'INR' },
+    currency: {
+      type: 'string',
+      enum: ['INR', 'USD'],
+      description:
+        'The currency it is shown prices and billed in — set by the server once, when it is created, from the country of the address it was created from (India → INR, anywhere else or unknown → USD; a personal organization is USD). Never written by a client and never changed. Possible values: INR | USD',
+      example: 'INR',
+    },
     created_at: { type: 'string', format: 'date-time' },
     updated_at: { type: 'string', format: 'date-time' },
   },
@@ -123,6 +129,12 @@ export const apiKeySchema = {
     organization_id: { type: 'string' },
     name: { type: 'string' },
     key_prefix: { type: 'string' },
+    scopes: {
+      type: 'array',
+      items: { type: 'string' },
+      description:
+        'The permission codes the key was granted. It acts with at most what its creator still holds.',
+    },
     last_used_at: { type: 'string', format: 'date-time', nullable: true },
     expires_at: { type: 'string', format: 'date-time', nullable: true },
     status: {
@@ -147,6 +159,7 @@ export const apiKeyExample = {
   organization_id: 'org_k7x9m2pqr4w8n1v3a1b2c',
   name: 'Production API Key',
   key_prefix: 'ak_redacted',
+  scopes: ['api-key:read', 'organization:read'],
   last_used_at: '2026-02-14T07:45:00.000Z',
   expires_at: '2027-02-14T00:00:00.000Z',
   status: 'ACTIVE',
@@ -154,9 +167,18 @@ export const apiKeyExample = {
   updated_at: '2026-02-10T14:20:00.000Z',
 };
 
-export const apiKeyCreatedExample = {
-  ...apiKeyExample,
-  key: '<api-key-shown-once>',
+/** Create and rotate answer the key beside its raw secret, which is shown this once. */
+export const apiKeyWithSecretSchema = {
+  type: 'object',
+  properties: {
+    api_key: apiKeySchema,
+    raw_key: { type: 'string', description: 'The secret, shown only in this response.' },
+  },
+};
+
+export const apiKeyWithSecretExample = {
+  api_key: apiKeyExample,
+  raw_key: '<api-key-shown-once>',
 };
 
 // ── Organization Notification Policy ──
@@ -225,6 +247,13 @@ export const membershipSchema = {
           type: 'string',
           nullable: true,
           description: 'Presigned read URL (or absolute provider URL); never a raw object key.',
+        },
+        last_active_at: {
+          type: 'string',
+          format: 'date-time',
+          nullable: true,
+          description:
+            'When the user was last active: their last sign-in refresh, written at most once every 5 minutes. Null when never.',
         },
       },
     },
@@ -302,6 +331,7 @@ export const membershipExample = {
     first_name: 'John',
     last_name: 'Doe',
     avatar_url: 'https://cdn.example.com/avatars/john-doe.jpg',
+    last_active_at: '2026-02-10T14:15:00.000Z',
   },
   display_name: 'John Doe',
   ended_at: null,

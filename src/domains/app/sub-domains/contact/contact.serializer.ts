@@ -1,5 +1,10 @@
 import { contactRowChatWindowEndsAt } from './contact-chat-window.util.js';
-import type { ContactDetailOutput, ContactOutput, ContactTagCountOutput } from './contact.types.js';
+import type {
+  ContactDetailOutput,
+  ContactOutput,
+  ContactPropertyValueOutput,
+  ContactTagCountOutput,
+} from './contact.types.js';
 
 /** The columns the Contact object reads: the contact's, its activity row's and two public ids. */
 export interface ContactSerializableRow {
@@ -12,6 +17,8 @@ export interface ContactSerializableRow {
   followers_count: number | null;
   is_following_account: boolean | null;
   follow_checked_at: Date | null;
+  /** The account follows her (feat-audience CT11); `null` = never read. */
+  is_followed_by_account: boolean | null;
   email: string | null;
   email_collected_at: Date | null;
   phone: string | null;
@@ -38,6 +45,10 @@ export interface ContactSerializableRow {
   channel_account_public_id: string;
   /** `aut_…` of her first run's automation, or `null`. */
   first_automation_public_id: string | null;
+  /** `aut_…` of her newest open run's automation, or `null` when she holds none (feat-audience CT8). */
+  current_automation_public_id: string | null;
+  /** That automation's name, or `null`. */
+  current_automation_name: string | null;
 }
 
 /** The detail's extra columns (CT13). */
@@ -46,6 +57,10 @@ export interface ContactDetailSerializableRow extends ContactSerializableRow {
   last_opening_message_at: Date | null;
   first_automation_name: string | null;
   open_run_count: number;
+  /** Messages sent to her (feat-audience CT10) — the inbox's count of its stored rows. */
+  messages_sent: number;
+  /** Her stored runs, every status (feat-audience CT10). */
+  automations_triggered: number;
   instagram_conversation_public_id: string | null;
   instagram_conversation_state: string | null;
   instagram_conversation_taken_by: string | null;
@@ -66,7 +81,10 @@ function isoOrNull(value: Date | null): string | null {
  * - **Algorithm:** names every key (no row spread): `id` from `public_id`, `channel_account_id` the
  *   account's `cha_…`, `first_automation_id` the automation's `aut_…`; the two pauses as a flag and
  *   a time; `is_chat_open` when her last DM, story reply or tap plus 24 h − 15 min is after `now`;
- *   `counts.link_clicks` the caller's batched count (BT3).
+ *   `counts.link_clicks` the caller's batched count (BT3);
+ *   `current_automation` the `{ id, name }` of her newest open run's automation, `null` without one
+ *   (feat-audience CT8); `properties` her set custom property values by key, as read by the caller
+ *   (feat-audience CT15 — `{}` when none is set or none is passed).
  * - **Failure modes:** none — a pure mapping; only live rows reach it, so `instagram_user_id` is set
  *   (an empty string stands in otherwise).
  * - **Side effects:** none.
@@ -76,13 +94,16 @@ function isoOrNull(value: Date | null): string | null {
 export function serializeContact({
   contact,
   now,
-  link_clicks,
+  link_clicks = 0,
+  properties = {},
 }: {
   contact: ContactSerializableRow;
   /** The time `is_chat_open` is judged at. */
   now: Date;
   /** How many of our links she opened (BT3) — the page's batched count; 0 when none. */
-  link_clicks: number;
+  link_clicks?: number;
+  /** Her set custom property values by key (feat-audience CT15); none = `{}`. */
+  properties?: Readonly<Record<string, ContactPropertyValueOutput>> | undefined;
 }): ContactOutput {
   const lastDirect = contact.last_direct_message_received_at;
   return {
@@ -96,6 +117,7 @@ export function serializeContact({
     followers_count: contact.followers_count,
     is_following_account: contact.is_following_account,
     follow_checked_at: isoOrNull(contact.follow_checked_at),
+    is_followed_by_account: contact.is_followed_by_account,
     email: contact.email,
     email_collected_at: isoOrNull(contact.email_collected_at),
     phone: contact.phone,
@@ -119,6 +141,11 @@ export function serializeContact({
     last_broadcast_at: isoOrNull(contact.last_broadcast_at),
     is_chat_open: (contactRowChatWindowEndsAt(contact)?.getTime() ?? 0) > now.getTime(),
     counts: { link_clicks },
+    current_automation:
+      contact.current_automation_public_id === null || contact.current_automation_name === null
+        ? null
+        : { id: contact.current_automation_public_id, name: contact.current_automation_name },
+    properties: { ...properties },
     created_at: contact.created_at.toISOString(),
     updated_at: contact.updated_at.toISOString(),
   };
@@ -130,25 +157,30 @@ export function serializeContact({
  * @remarks
  * - **Algorithm:** {@link serializeContact}, then `note`, `automations_paused_by_user_id` (the
  *   caller-resolved `usr_…`), `last_opening_message_at`, `first_automation` (`{ id, name }` when the
- *   automation row is still there, else `null`), `open_run_count` and her Instagram conversation's
- *   summary (feat-instagram-inbox route 19; `null` before her first message).
+ *   automation row is still there, else `null`), `open_run_count`, `counts` (feat-audience CT10:
+ *   `messages_sent`, `comments` — her `comment_count` again, AU-A23 — and `automations_triggered`,
+ *   always the three integers) and her Instagram conversation's summary (feat-instagram-inbox route
+ *   19; `null` before her first message).
  * - **Failure modes:** none. **Side effects:** none.
  */
 export function serializeContactDetail({
   contact,
   automations_paused_by_user_public_id,
   now,
-  link_clicks,
+  link_clicks = 0,
+  properties = {},
 }: {
   contact: ContactDetailSerializableRow;
   /** `usr_…` of who paused her, or `null`. */
   automations_paused_by_user_public_id: string | null;
   now: Date;
   /** How many of our links she opened (BT3); 0 when none. */
-  link_clicks: number;
+  link_clicks?: number;
+  /** Her set custom property values by key (feat-audience CT15); none = `{}`. */
+  properties?: Readonly<Record<string, ContactPropertyValueOutput>> | undefined;
 }): ContactDetailOutput {
   return {
-    ...serializeContact({ contact, now, link_clicks }),
+    ...serializeContact({ contact, now, link_clicks, properties }),
     note: contact.note,
     automations_paused_by_user_id: automations_paused_by_user_public_id,
     last_opening_message_at: isoOrNull(contact.last_opening_message_at),
@@ -157,6 +189,12 @@ export function serializeContactDetail({
         ? null
         : { id: contact.first_automation_public_id, name: contact.first_automation_name },
     open_run_count: contact.open_run_count,
+    counts: {
+      messages_sent: contact.messages_sent,
+      comments: contact.comment_count,
+      automations_triggered: contact.automations_triggered,
+      link_clicks,
+    },
     instagram_conversation:
       contact.instagram_conversation_public_id === null
         ? null

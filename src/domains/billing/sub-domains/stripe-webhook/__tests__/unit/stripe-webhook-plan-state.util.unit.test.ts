@@ -65,6 +65,17 @@ describe('stripe-webhook-plan-state.util (routes-final § 8.D BL22)', () => {
       ).toBe('moved_down');
     });
 
+    it('a scheduled yearly → monthly move on the same plan announces nothing (change-billing-and-team WC-1)', () => {
+      expect(
+        decideSyncedPlanChange({
+          ...base,
+          before: { status: 'ACTIVE', plan_id: 2 },
+          after: { status: 'ACTIVE', plan_id: 2 },
+          isScheduledMove: true,
+        }),
+      ).toBeNull();
+    });
+
     it.each(['PAST_DUE', 'UNPAID'])('paid again from %s is resumed', (status) => {
       expect(
         decideSyncedPlanChange({
@@ -113,17 +124,68 @@ describe('stripe-webhook-plan-state.util (routes-final § 8.D BL22)', () => {
   });
 
   describe('isScheduledMoveApplied', () => {
+    const scheduledPlanChange = {
+      plan_id: 2,
+      scheduled_plan_id: 1,
+      billing_cycle: 'MONTHLY',
+      scheduled_billing_cycle: 'MONTHLY',
+    };
+
     it("is true only when Stripe's price is now the scheduled plan's", () => {
-      const before = { plan_id: 2, scheduled_plan_id: 1 };
-      expect(isScheduledMoveApplied({ before, resolvedPlanId: 1 })).toBe(true);
-      expect(isScheduledMoveApplied({ before, resolvedPlanId: 2 })).toBe(false);
-      expect(isScheduledMoveApplied({ before, resolvedPlanId: undefined })).toBe(false);
+      const before = scheduledPlanChange;
+      const resolvedBillingCycle = 'MONTHLY';
+      expect(isScheduledMoveApplied({ before, resolvedPlanId: 1, resolvedBillingCycle })).toBe(
+        true,
+      );
+      expect(isScheduledMoveApplied({ before, resolvedPlanId: 2, resolvedBillingCycle })).toBe(
+        false,
+      );
+      expect(
+        isScheduledMoveApplied({ before, resolvedPlanId: undefined, resolvedBillingCycle }),
+      ).toBe(false);
       expect(
         isScheduledMoveApplied({
-          before: { plan_id: 2, scheduled_plan_id: null },
+          before: { ...before, scheduled_plan_id: null, scheduled_billing_cycle: null },
           resolvedPlanId: 1,
+          resolvedBillingCycle,
         }),
       ).toBe(false);
+    });
+
+    it('applies a yearly → monthly move on the same plan once the price is the monthly one (change-billing-and-team D10)', () => {
+      const before = {
+        plan_id: 2,
+        scheduled_plan_id: 2,
+        billing_cycle: 'YEARLY',
+        scheduled_billing_cycle: 'MONTHLY',
+      };
+      // The paid year still runs on the yearly price: nothing applied yet.
+      expect(
+        isScheduledMoveApplied({ before, resolvedPlanId: 2, resolvedBillingCycle: 'YEARLY' }),
+      ).toBe(false);
+      expect(
+        isScheduledMoveApplied({ before, resolvedPlanId: 2, resolvedBillingCycle: 'MONTHLY' }),
+      ).toBe(true);
+    });
+
+    it('waits for the scheduled interval when the plan and interval move together', () => {
+      const before = { ...scheduledPlanChange, billing_cycle: 'YEARLY' };
+      expect(
+        isScheduledMoveApplied({ before, resolvedPlanId: 1, resolvedBillingCycle: 'YEARLY' }),
+      ).toBe(false);
+      expect(
+        isScheduledMoveApplied({ before, resolvedPlanId: 1, resolvedBillingCycle: 'MONTHLY' }),
+      ).toBe(true);
+    });
+
+    it("reads a change scheduled before the interval column on the row's own interval", () => {
+      const before = { ...scheduledPlanChange, scheduled_billing_cycle: null };
+      expect(
+        isScheduledMoveApplied({ before, resolvedPlanId: 1, resolvedBillingCycle: 'MONTHLY' }),
+      ).toBe(true);
+      expect(
+        isScheduledMoveApplied({ before, resolvedPlanId: 1, resolvedBillingCycle: undefined }),
+      ).toBe(true);
     });
   });
 

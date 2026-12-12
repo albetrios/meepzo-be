@@ -28,5 +28,5 @@ rules:
       exclude:
         - tooling/
         - agent-os/
-        - src/tests/
+        - /src/tests/
         - '**/__tests__/**'

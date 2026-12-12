@@ -17,12 +17,18 @@ export interface OrganizationApiKeyRow {
   updated_by_user_id: number | null;
 }
 
-/** Public API-key shape returned by the API — never exposes the hash, scopes, or audit fields. */
+/**
+ * Public API-key shape returned by the API — never exposes the hash or the audit fields.
+ *
+ * @remarks `scopes` are the stored permission codes (change-sign-in AK5): not a secret, and what
+ * the key screen shows. A key still acts with at most what its creator holds now (trimmed at sign-in).
+ */
 export interface OrganizationApiKeyOutput {
   id: string;
   organization_id: string;
   name: string;
   key_prefix: string;
+  scopes: string[];
   last_used_at: string | null;
   expires_at: string | null;
   status: string;
@@ -30,10 +36,17 @@ export interface OrganizationApiKeyOutput {
   updated_at: string;
 }
 
-/** Result of `OrganizationApiKeyService.create` / `rotate` — pairs the public output with the one-time raw secret. */
+/**
+ * Result of `OrganizationApiKeyService.create` / `rotate` — pairs the public output with the
+ * one-time raw secret.
+ *
+ * @remarks `scopes_defaulted` is true when the create left `scopes` out and got everything the
+ * creator may grant (change-sign-in AK4); it feeds the create audit row and is never sent back.
+ */
 export interface CreateOrganizationApiKeyResult {
   api_key: OrganizationApiKeyOutput;
   raw_key: string;
+  scopes_defaulted: boolean;
 }
 
 /** Successful authentication match returned by `OrganizationApiKeyService.authenticate` (carries the organization and granted scopes). */

@@ -11,6 +11,19 @@ vi.mock('@/infrastructure/database/contexts/database-context.js', async (importO
   };
 });
 
+// The service builds the account repository inline (the last-event and silent-webhooks writes):
+// stand it in, so the write path never opens a Postgres connection.
+const accountRepository = vi.hoisted(() => ({
+  recordEventReceived: vi.fn(async () => undefined),
+  recordWebhooksSilent: vi.fn(async () => undefined),
+}));
+vi.mock('@/domains/app/sub-domains/instagram-account/instagram-account.repository.js', () => ({
+  InstagramAccountRepository: class {
+    recordEventReceived = accountRepository.recordEventReceived;
+    recordWebhooksSilent = accountRepository.recordWebhooksSilent;
+  },
+}));
+
 import {
   PRINCIPAL_SCOPE,
   type OrganizationPrincipalDatabaseScope,
@@ -190,6 +203,8 @@ describe('InstagramWebhookEventService', () => {
         requestId: 'req-1',
         events: [fresh, timeless],
       });
+      // feat-automation-health AH3, AH4: a webhook delivery that stored events stamps the account.
+      expect(accountRepository.recordEventReceived).toHaveBeenCalledWith(channelAccount);
     });
 
     it('looks for the keys on the days ±2 around them first, and drops a key saved on a nearby day (WH20, P254)', async () => {

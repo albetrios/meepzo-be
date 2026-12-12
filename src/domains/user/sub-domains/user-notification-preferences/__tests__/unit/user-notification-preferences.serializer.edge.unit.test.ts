@@ -12,11 +12,10 @@ function channelOf(
 }
 
 describe('serializeNotificationPreferences (route 135, UN9, UN10)', () => {
-  it('answers the nine kinds in the screen order, each with EMAIL, IN_APP, WEB_PUSH', () => {
+  it('answers the eight kinds in the screen order, each with EMAIL, IN_APP, WEB_PUSH', () => {
     const output = serializeNotificationPreferences([]);
     expect(output.kinds.map((entry) => entry.kind)).toEqual([
       'automation_problem',
-      'direct_message_limit',
       'contact_details_left',
       'team_change',
       'billing',

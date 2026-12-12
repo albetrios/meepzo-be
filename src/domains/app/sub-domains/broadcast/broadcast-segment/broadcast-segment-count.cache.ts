@@ -25,10 +25,11 @@ export const SEGMENT_COUNT_LEASE_SECONDS = 5;
 /** Metric label and log-event namespace for this cache. */
 const SEGMENT_COUNT_CACHE_NAME = 'app_segment_count';
 
-/** The JSON-safe stored shape — the time as ISO text. */
+/** The JSON-safe stored shape — the time as ISO text; `skipped_in_automation` since feat-audience BS5. */
 interface StoredSegmentCount {
   matched: number;
   can_receive_now: number;
+  skipped_in_automation: number;
   counted_at: string;
 }
 
@@ -61,7 +62,11 @@ function buildSegmentCountCacheKey({
   return `${SEGMENT_COUNT_CACHE_PREFIX}:${organizationPublicId}:${channelAccountPublicId}:${conditionsHash}`;
 }
 
-/** The cached count, or `null` when the payload is not what {@link setCachedSegmentCount} wrote. */
+/**
+ * The cached count, or `null` when the payload is not what {@link setCachedSegmentCount} wrote — an
+ * older payload without `skipped_in_automation` included (a miss, so it is counted again —
+ * feat-audience BS5).
+ */
 function parseCachedCount(cached: string): SegmentAudienceCount | null {
   try {
     const parsed = JSON.parse(cached) as Partial<StoredSegmentCount> | null;
@@ -70,6 +75,7 @@ function parseCachedCount(cached: string): SegmentAudienceCount | null {
       typeof parsed !== 'object' ||
       typeof parsed.matched !== 'number' ||
       typeof parsed.can_receive_now !== 'number' ||
+      typeof parsed.skipped_in_automation !== 'number' ||
       typeof parsed.counted_at !== 'string'
     ) {
       return null;
@@ -77,6 +83,7 @@ function parseCachedCount(cached: string): SegmentAudienceCount | null {
     return {
       matched: parsed.matched,
       canReceiveNow: parsed.can_receive_now,
+      skippedInAutomation: parsed.skipped_in_automation,
       countedAt: new Date(parsed.counted_at),
     };
   } catch {
@@ -89,7 +96,7 @@ function parseCachedCount(cached: string): SegmentAudienceCount | null {
  *
  * @remarks
  * - **Algorithm:** one Redis `GET` through the tombstone protocol; a payload that does not parse is
- *   a miss, never trusted.
+ *   a miss, never trusted — one written before `skipped_in_automation` (feat-audience BS5) too.
  * - **Failure modes:** Redis errors surface as a miss (logged by the shared util) — route 82 then
  *   counts inline in Postgres (fail open). Never throws.
  * - **Side effects:** increments `read_cache_requests_total{cache="app_segment_count"}`.
@@ -137,6 +144,7 @@ export async function setCachedSegmentCount({
   const stored: StoredSegmentCount = {
     matched: count.matched,
     can_receive_now: count.canReceiveNow,
+    skipped_in_automation: count.skippedInAutomation,
     counted_at: count.countedAt.toISOString(),
   };
   await populateTombstonedCacheEntry({

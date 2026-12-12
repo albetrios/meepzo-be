@@ -24,7 +24,12 @@ import { TrackedLinkService } from '@/domains/app/sub-domains/tracked-link/track
 /** A contact as the list and the detail answer it — only the keys this suite reads. */
 interface ContactAnswer {
   id: string;
-  counts: { link_clicks: number };
+  counts: {
+    link_clicks: number;
+    messages_sent?: number;
+    comments?: number;
+    automations_triggered?: number;
+  };
 }
 
 /**
@@ -120,13 +125,23 @@ describe('Contact routes — counts.link_clicks', () => {
       token: team.ownerToken,
     });
     expect(opened.statusCode).toBe(200);
-    expect((opened.json() as { data: ContactAnswer }).data.counts).toEqual({ link_clicks: 2 });
+    expect((opened.json() as { data: ContactAnswer }).data.counts).toEqual({
+      messages_sent: 0,
+      comments: 0,
+      automations_triggered: 0,
+      link_clicks: 2,
+    });
     const none = await injectAuthenticated(app, {
       method: 'GET',
       url: contactPath(casey.public_id),
       token: team.ownerToken,
     });
-    expect((none.json() as { data: ContactAnswer }).data.counts).toEqual({ link_clicks: 0 });
+    expect((none.json() as { data: ContactAnswer }).data.counts).toEqual({
+      messages_sent: 0,
+      comments: 0,
+      automations_triggered: 0,
+      link_clicks: 0,
+    });
   });
 
   it("never counts another organization's links", async () => {
@@ -150,12 +165,22 @@ describe('Contact routes — counts.link_clicks', () => {
       url: contactPath(blake.public_id),
       token: team.ownerToken,
     });
-    expect((opened.json() as { data: ContactAnswer }).data.counts).toEqual({ link_clicks: 0 });
+    expect((opened.json() as { data: ContactAnswer }).data.counts).toEqual({
+      messages_sent: 0,
+      comments: 0,
+      automations_triggered: 0,
+      link_clicks: 0,
+    });
     const theirs = await injectAuthenticated(app, {
       method: 'GET',
       url: contactPath(otherContact.public_id),
       token: otherTeam.ownerToken,
     });
-    expect((theirs.json() as { data: ContactAnswer }).data.counts).toEqual({ link_clicks: 1 });
+    expect((theirs.json() as { data: ContactAnswer }).data.counts).toEqual({
+      messages_sent: 0,
+      comments: 0,
+      automations_triggered: 0,
+      link_clicks: 1,
+    });
   });
 });

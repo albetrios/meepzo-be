@@ -3,13 +3,18 @@ import { ConflictError, ForbiddenError, NotFoundError } from '@/shared/errors/in
 import {
   assertCallerCanGrantPermissionCodes,
   assertCallerHoldsMemberPermissionCodes,
+  resolveGrantablePermissionCodes,
 } from '@/domains/tenancy/sub-domains/permission/assert-grantable-permissions.util.js';
+
+/** What the creator may grant now — the default a create without `scopes` gets (AK4). */
+const GRANTABLE_CODES = ['api-key:manage', 'api-key:read', 'organization:read'];
 
 // The grant-permission and role-ordering guards have their own tests; here they are no-ops so we
 // focus on lifecycle flow (and on which guard runs with what).
 vi.mock('@/domains/tenancy/sub-domains/permission/assert-grantable-permissions.util.js', () => ({
   assertCallerCanGrantPermissionCodes: vi.fn().mockResolvedValue(undefined),
   assertCallerHoldsMemberPermissionCodes: vi.fn().mockResolvedValue(undefined),
+  resolveGrantablePermissionCodes: vi.fn(),
 }));
 
 vi.mock('@/infrastructure/database/contexts/database-context.js', async (importOriginal) => {
@@ -97,7 +102,10 @@ const asScope = (organizationPublicId: string) =>
   }) as OrganizationPrincipalDatabaseScope;
 
 describe('OrganizationApiKeyService lifecycle', () => {
-  beforeEach(() => vi.clearAllMocks());
+  beforeEach(() => {
+    vi.clearAllMocks();
+    vi.mocked(resolveGrantablePermissionCodes).mockResolvedValue(GRANTABLE_CODES);
+  });
 
   describe('list', () => {
     it('throws NotFoundError when the organization is missing', async () => {
@@ -207,6 +215,61 @@ describe('OrganizationApiKeyService lifecycle', () => {
       const daysOut = (createArg.expires_at!.getTime() - Date.now()) / 86_400_000;
       expect(daysOut).toBeGreaterThan(29);
       expect(daysOut).toBeLessThan(31);
+    });
+
+    describe('scopes left out (change-sign-in AK4)', () => {
+      it('stores everything the creator may grant, runs the grant check on it, and says it defaulted', async () => {
+        const { service, apiKeyRepository } = buildService();
+        const result = await service.create({
+          scope: asScope('org_public'),
+          body: { name: 'Default Key' },
+          created_by_user_public_id: 'user_public',
+        });
+
+        expect(resolveGrantablePermissionCodes).toHaveBeenCalledWith(
+          expect.objectContaining({
+            callerUserPublicId: 'user_public',
+            organizationPublicId: 'org_public',
+          }),
+        );
+        const createArg = apiKeyRepository.create.mock.calls[0]![0] as { scopes: string[] };
+        expect(createArg.scopes).toEqual(GRANTABLE_CODES);
+        // The grant check still runs on the final list.
+        expect(assertCallerCanGrantPermissionCodes).toHaveBeenCalledWith(
+          expect.objectContaining({ requestedPermissionCodes: GRANTABLE_CODES }),
+        );
+        expect(result.scopes_defaulted).toBe(true);
+      });
+
+      it('refuses (403, no key) when the default comes out empty — never a key without scopes', async () => {
+        const { service, apiKeyRepository } = buildService();
+        vi.mocked(resolveGrantablePermissionCodes).mockResolvedValueOnce([]);
+
+        const attempt = service.create({
+          scope: asScope('org_public'),
+          body: { name: 'Empty Default Key' },
+          created_by_user_public_id: 'user_public',
+        });
+        await expect(attempt).rejects.toBeInstanceOf(ForbiddenError);
+        await expect(attempt).rejects.toMatchObject({
+          messageKey: 'errors:cannotGrantPermissionNotHeld',
+        });
+        expect(apiKeyRepository.create).not.toHaveBeenCalled();
+      });
+
+      it('does not resolve a default when scopes are sent', async () => {
+        const { service, apiKeyRepository } = buildService();
+        const result = await service.create({
+          scope: asScope('org_public'),
+          body,
+          created_by_user_public_id: 'user_public',
+        });
+
+        expect(resolveGrantablePermissionCodes).not.toHaveBeenCalled();
+        const createArg = apiKeyRepository.create.mock.calls[0]![0] as { scopes: string[] };
+        expect(createArg.scopes).toEqual(['api-key:read']);
+        expect(result.scopes_defaulted).toBe(false);
+      });
     });
   });
 
@@ -459,6 +522,11 @@ describe('OrganizationApiKeyService lifecycle', () => {
       expect(apiKeyRepository.softDelete).toHaveBeenCalledWith('apikey_public', ORG.id);
       expect(apiKeyRepository.create).toHaveBeenCalledTimes(1);
       expect(result.raw_key).toMatch(/^ak_/);
+      // Rotation copies the old key's scopes (AK6); it never falls back to the default.
+      const createArg = apiKeyRepository.create.mock.calls[0]![0] as { scopes: string[] };
+      expect(createArg.scopes).toEqual(KEY_ROW.scopes);
+      expect(resolveGrantablePermissionCodes).not.toHaveBeenCalled();
+      expect(result.scopes_defaulted).toBe(false);
     });
 
     it('carries the replaced key expiry forward so a time-boxed key stays time-boxed', async () => {

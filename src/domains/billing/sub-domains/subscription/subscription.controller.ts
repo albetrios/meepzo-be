@@ -13,7 +13,7 @@ import {
   recordScopedAuditEvent,
 } from '@/shared/utils/infrastructure/audit-request-context.util.js';
 import type { SubscriptionService } from './subscription.service.js';
-import { SubscriptionSerializer } from './subscription.serializer.js';
+import { SubscriptionSerializer, serializeChangePlanPreview } from './subscription.serializer.js';
 
 function readIdempotencyKey(request: FastifyRequest): string | undefined {
   return typeof request.headers['x-idempotency-key'] === 'string'
@@ -31,7 +31,6 @@ async function recordSubscriptionAuditEvent(options: {
   organizationPublicId: string;
   action: string;
   subscription: { id: string; plan_id: string | null };
-  severity?: 'WARNING';
   metadata?: Record<string, unknown>;
 }): Promise<void> {
   await recordScopedAuditEvent({
@@ -41,7 +40,6 @@ async function recordSubscriptionAuditEvent(options: {
       action: options.action,
       resource_type: 'subscription',
       organizationPublicId: options.organizationPublicId,
-      ...(options.severity ? { severity: options.severity } : {}),
       metadata: {
         subscription_public_id: options.subscription.id,
         plan_public_id: options.subscription.plan_id,
@@ -80,7 +78,7 @@ async function recordPaymentMethodAuditEvent(options: {
 
 /**
  * Builds organization-scoped subscription handlers (list / get / create /
- * update / change-plan / cancel / resume). The active organization is resolved
+ * update / change-plan and its preview / cancel / resume). The active organization is resolved
  * from the signed `org` token claim via `requireOrganizationScope(request)`; handlers
  * that take a `subscription_id` path param validate it (sec-B10); externally
  * mutating routes also require the `X-Idempotency-Key` header before delegating
@@ -134,19 +132,13 @@ export function createSubscriptionController(service: SubscriptionService) {
         idempotencyKey,
       });
       const subscription = SubscriptionSerializer.one(created);
-      // BL10: a trial start is its own WARNING entry with the accounts it covers.
+      // Always a plain start: no new trial starts (change-flowdm-no-limits SB8, D20).
       await recordSubscriptionAuditEvent({
         request,
         auth,
         organizationPublicId: scope.organizationPublicId,
+        action: 'billing.subscription.create',
         subscription,
-        ...(subscription.is_trial
-          ? {
-              action: 'billing.subscription.trial_start',
-              severity: 'WARNING' as const,
-              metadata: { channel_account_count: created.trial_channel_account_count },
-            }
-          : { action: 'billing.subscription.create' }),
       });
       return successResponse({ data: subscription, request_id: getRequestIdentifier(request) });
     },
@@ -167,7 +159,7 @@ export function createSubscriptionController(service: SubscriptionService) {
           idempotencyKey: readIdempotencyKey(request),
         }),
       );
-      // BL10: a move down names when it applies and how many accounts the owner kept.
+      // BL10: a move down names when it applies (no kept accounts — change-flowdm-no-limits SB1).
       await recordSubscriptionAuditEvent({
         request,
         auth,
@@ -177,11 +169,28 @@ export function createSubscriptionController(service: SubscriptionService) {
         metadata: {
           is_scheduled: subscription.scheduled_change !== null,
           scheduled_change_at: subscription.scheduled_change?.change_at ?? null,
-          kept_channel_account_count:
-            subscription.scheduled_change?.keep_channel_account_ids.length ?? 0,
         },
       });
       return successResponse({ data: subscription, request_id: getRequestIdentifier(request) });
+    },
+    // Route SB3 (change-billing-and-team D9): a read — no idempotency key, no audit event.
+    previewChangePlan: async (
+      request: FastifyRequest<{ Params: { subscription_id: string } }>,
+      _reply: FastifyReply,
+    ) => {
+      requirePrincipal(request);
+      const preview = await service.previewChangePlan({
+        scope: requireOrganizationScope(request),
+        subscription_public_id: validatePublicIdParam({
+          value: request.params.subscription_id,
+          fieldName: 'subscription_id',
+        }),
+        query: request.query,
+      });
+      return successResponse({
+        data: serializeChangePlanPreview(preview),
+        request_id: getRequestIdentifier(request),
+      });
     },
     cancelSubscription: async (
       request: FastifyRequest<{ Params: { subscription_id: string } }>,

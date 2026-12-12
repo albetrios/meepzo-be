@@ -2,9 +2,7 @@ import type { FastifyInstance } from 'fastify';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { env } from '@/shared/config/env.config.js';
 import { PRINCIPAL_SCOPE } from '@/infrastructure/database/contexts/database-context.js';
-import { createTestSubscription } from '@/domains/billing/__tests__/factories/subscription.factory.js';
 import { seedAllPermissions } from '@/domains/tenancy/__tests__/factories/permission.factory.js';
-import { createTestPlan } from '@/tests/factories/plan.factory.js';
 import { operatorQuery } from '@/tests/helpers/operator-database.js';
 import { readNotificationEmails } from '@/tests/helpers/notification-email.helper.js';
 import { createTestApp } from '@/tests/helpers/test-app.js';
@@ -18,26 +16,24 @@ import {
   insertContact,
   insertInstagramAccount,
 } from '@/domains/app/sub-domains/contact/__tests__/factories/contact.factory.js';
-import { setMonthCount } from '@/domains/app/sub-domains/instagram-sending/__tests__/factories/instagram-sending.factory.js';
 import { runInstagramOwnerProblemEmailJob } from '@/domains/app/sub-domains/instagram-sending/workers/instagram-owner-problem-email.processor.js';
-import { runMessageMonthNoticeCheckJob } from '@/domains/app/sub-domains/instagram-sending/workers/message-month-notice-check.processor.js';
 
 vi.setConfig({ testTimeout: 60_000, hookTimeout: 60_000 });
 
 const MINUTE = 60 * 1000;
 
 /**
- * The app's notices against Postgres (feat-instagram-dm-sending WC-56, WC-57, UN1, ROUTE row R53 —
- * AC-10.3–AC-10.6, AC-14.8, AC-14.9): the month's 80 % and 100 % notices once per organization,
- * month and line — two at once still one email each —, the every-minute backup check, the owners'
- * problem emails once per kind and account in 6 hours (a stop that ended before its email was due
- * sends none), and the two app reads notify's weekly summary and grouped note take.
+ * The app's notices against Postgres (feat-instagram-dm-sending WC-57, UN1, ROUTE row R53 —
+ * AC-10.6, AC-14.8, AC-14.9): the owners' problem emails once per kind and account in 6 hours (a
+ * stop that ended before its email was due sends none), and the two app reads notify's weekly
+ * summary and grouped note take. The month's 80 % and 100 % notices are gone
+ * (change-flowdm-no-limits IS4, NT3): the month is counted, never limited.
  */
 describe('Instagram sending notices (R53)', () => {
   let app: FastifyInstance;
   let team: InstagramTeamFixture;
 
-  // The notices are driven by calendar-month count rows (the factory); the billing-period count has
+  // The weekly summary's month count reads calendar-month count rows; the billing-period count has
   // its own tests (fix-dm-engine-hardening R4).
   const billingPeriodCounters = env.BILLING_PERIOD_COUNTERS_ENABLED;
 
@@ -59,21 +55,6 @@ describe('Instagram sending notices (R53)', () => {
 
   const scope = () => PRINCIPAL_SCOPE.JOB({ organizationPublicId: team.organization.public_id });
 
-  async function onFreePlan() {
-    // A Free plan subscription: 1,000 messages a month (P37).
-    const free = await createTestPlan({ name: 'Free', priceMonthly: '0.00', priceYearly: '0.00' });
-    await createTestSubscription({
-      organizationId: team.organization.id,
-      planId: free.id,
-      status: 'ACTIVE',
-    });
-  }
-
-  /**
-   * The notices of a type, one per person — email only since feat-notifications-links-tags-and-inbox
-   * NT1, so read from the outbox. The facts the inbox row's `data` held come from the emitter key:
-   * `month-limit:<month start>:<line>` and `owner-problem:<cha_…>:<problem>:<due ms>`.
-   */
   async function inboxOf(type: string) {
     return (await readNotificationEmails({ type })).map((email) => {
       const parts = email.dedupeKey.split(':');
@@ -87,49 +68,6 @@ describe('Instagram sending notices (R53)', () => {
   }
 
   const editorIds = () => [team.owner.id, team.editor.id];
-
-  it('80 % sends one notice and one email per person that month, again nothing; 100 % one more — two at once still once (AC-10.3–AC-10.5)', async () => {
-    await onFreePlan();
-    await insertChannelAccount({
-      organizationId: team.organization.id,
-      providerAccountId: '17841499000000101',
-    });
-    const service = app.appDomain.messageMonthNoticeService;
-
-    await setMonthCount({ organizationId: team.organization.id, count: 799 });
-    expect(await service.tellMonthLine({ scope: scope() })).toEqual({
-      line: null,
-      notifiedCount: 0,
-    });
-
-    await setMonthCount({ organizationId: team.organization.id, count: 800 });
-    const nearly = await service.tellMonthLine({ scope: scope() });
-    expect(nearly.line).toBe(80);
-    expect(nearly.notifiedCount).toBeGreaterThanOrEqual(2);
-    const firstRows = await inboxOf('billing.usage_threshold');
-    expect(firstRows.map((row) => row.user_id)).toEqual(expect.arrayContaining(editorIds()));
-    expect(firstRows.map((row) => row.user_id)).not.toContain(team.viewer.id);
-    // Email on by default and the only channel: one email per person, keyed by the line.
-    expect(firstRows.every((row) => row.percent === 80)).toBe(true);
-
-    // Crossing again the same month: nothing more.
-    await setMonthCount({ organizationId: team.organization.id, count: 850 });
-    expect((await service.tellMonthLine({ scope: scope() })).notifiedCount).toBe(0);
-    expect(await inboxOf('billing.usage_threshold')).toHaveLength(firstRows.length);
-
-    // Two servers reach 100 % at once: one notice and one email per person.
-    await setMonthCount({ organizationId: team.organization.id, count: 1000 });
-    await Promise.all([
-      service.tellMonthLine({ scope: scope() }),
-      service.tellMonthLine({ scope: scope() }),
-    ]);
-    const allRows = await inboxOf('billing.usage_threshold');
-    expect(allRows).toHaveLength(2 * firstRows.length);
-    expect(allRows.filter((row) => row.percent === 100)).toHaveLength(firstRows.length);
-    // The every-minute backup check finds the organization counted lately and tells nothing new.
-    const checked = await runMessageMonthNoticeCheckJob({ monthNotice: service });
-    expect(checked).toMatchObject({ checkedCount: 1, notifiedCount: 0, failedCount: 0 });
-  });
 
   it('owner problem emails: a block is told once to Owner, Admin and Editor; a long stop only after an hour and never after it ended (AC-10.6)', async () => {
     const blocked = await insertChannelAccount({

@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import { describe, it, expect, beforeAll, afterAll, beforeEach } from 'vitest';
 import { createTestApp } from '@/tests/helpers/test-app.js';
 import {
@@ -7,16 +8,24 @@ import {
 import { cleanupDatabase } from '@/tests/helpers/test-database.js';
 import { createTestUser } from '@/tests/factories/user.factory.js';
 import { createTestOrganization } from '@/tests/factories/organization.factory.js';
-import { generateTestToken } from '@/tests/helpers/test-auth.js';
+import { generateTestToken, generateTestTokenAndSession } from '@/tests/helpers/test-auth.js';
+import { seedRecentStepUpForTestUser } from '@/tests/helpers/test-step-up.helper.js';
 import {
   seedPermissions,
   createRoleWithPermissions,
   createMembership,
 } from '@/domains/tenancy/__tests__/factories/permission.factory.js';
 import { TENANCY_PERMISSIONS } from '@/domains/tenancy/tenancy.permissions.js';
+import type { StepUpFactor } from '@/shared/utils/auth/recent-step-up.util.js';
+import enErrors from '@/shared/locales/en/errors.json' with { type: 'json' };
 import type { FastifyInstance } from 'fastify';
 
 const TENANCY_PERMISSION_CODES = Object.values(TENANCY_PERMISSIONS);
+
+type ErrorBody = { error: { reason?: string; detail?: string } };
+type ApiKeyWithSecretBody = {
+  data: { api_key: { id: string; scopes: string[] }; raw_key: string };
+};
 
 /** Permissions needed to create API keys whose scopes include `api-key:read`. */
 const API_KEY_MANAGER_WITH_READ_GRANT = [
@@ -41,7 +50,17 @@ describe('Tenancy Organization API Key Sub-Domain — Integration', () => {
     await seedPermissions(TENANCY_PERMISSION_CODES);
   });
 
-  async function createAuthorizedOrganizationContext(permissionCodes: string[]) {
+  /**
+   * A member holding `permissionCodes`, signed in on one session. `stepUpFactor` opens that
+   * session's re-sign-in window with the factor (`undefined` leaves it closed).
+   */
+  async function createOrganizationContext({
+    permissionCodes,
+    stepUpFactor,
+  }: {
+    permissionCodes: string[];
+    stepUpFactor: StepUpFactor | undefined;
+  }) {
     const uniqueSuffix = `${Date.now()}-${Math.random().toString(36).slice(2, 9)}`;
     const user = await createTestUser({ email: `api-key-${uniqueSuffix}@test.com` });
     const organization = await createTestOrganization({ ownerUserId: user.id });
@@ -55,11 +74,19 @@ describe('Tenancy Organization API Key Sub-Domain — Integration', () => {
       roleId: role.id,
     });
     // Flat tenancy routes resolve the organization from the JWT `org` claim.
-    const token = await generateTestToken({
+    const { token, sessionPublicId } = await generateTestTokenAndSession({
       userId: user.public_id,
       organizationPublicId: organization.public_id,
     });
-    return { user, organization, role, token };
+    if (stepUpFactor) {
+      await seedRecentStepUpForTestUser(user.public_id, sessionPublicId, stepUpFactor);
+    }
+    return { user, organization, role, token, sessionPublicId };
+  }
+
+  /** A member holding `permissionCodes`, with a strong re-sign-in (`mfa`) on this session — create and rotate need one (AK1). */
+  async function createAuthorizedOrganizationContext(permissionCodes: string[]) {
+    return createOrganizationContext({ permissionCodes, stepUpFactor: 'mfa' });
   }
 
   const API_KEYS_COLLECTION_PATH = '/api/v1/tenancy/organization/api-keys';
@@ -618,6 +645,298 @@ describe('Tenancy Organization API Key Sub-Domain — Integration', () => {
       const activeKeys = (listAfter.json() as { data: Array<{ id: string }> }).data;
       expect(activeKeys).toHaveLength(1);
       expect(activeKeys[0]?.id).not.toBe(apiKeyPublicId);
+    });
+  });
+
+  // change-sign-in § 6 (AC-9): creating or rotating a key needs a strong re-sign-in on this session.
+  describe('strong re-sign-in on create and rotate (AK1–AK3)', () => {
+    /** The refusal every strong route gives: the strongStepUpRequired detail and no `reason`. */
+    function expectStrongStepUpRefusal(response: { statusCode: number; body: string }) {
+      expect(response.statusCode, response.body).toBe(403);
+      const error = (JSON.parse(response.body) as ErrorBody).error;
+      expect(['errors:strongStepUpRequired', enErrors.strongStepUpRequired]).toContain(
+        error.detail,
+      );
+      expect(error.reason).toBeUndefined();
+    }
+
+    it('refuses a create without any re-sign-in (403 strongStepUpRequired, no reason)', async () => {
+      const { token } = await createOrganizationContext({
+        permissionCodes: [TENANCY_PERMISSIONS.API_KEY_MANAGE],
+        stepUpFactor: undefined,
+      });
+
+      const response = await injectAuthenticated(app, {
+        method: 'POST',
+        url: API_KEYS_COLLECTION_PATH,
+        token,
+        payload: { name: 'No Re-sign-in', scopes: ['api-key:manage'] },
+      });
+      expectStrongStepUpRefusal(response);
+    });
+
+    it.each(['provisional_mfa', 'provisional_passkey'] as const)(
+      'refuses a create under a weak %s window',
+      async (stepUpFactor) => {
+        const { token } = await createOrganizationContext({
+          permissionCodes: [TENANCY_PERMISSIONS.API_KEY_MANAGE],
+          stepUpFactor,
+        });
+
+        const response = await injectAuthenticated(app, {
+          method: 'POST',
+          url: API_KEYS_COLLECTION_PATH,
+          token,
+          payload: { name: 'Weak Re-sign-in', scopes: ['api-key:manage'] },
+        });
+        expectStrongStepUpRefusal(response);
+      },
+    );
+
+    it.each(['mfa', 'passkey', 'email_code'] as const)(
+      'creates as before under a strong %s window',
+      async (stepUpFactor) => {
+        const { token } = await createOrganizationContext({
+          permissionCodes: [TENANCY_PERMISSIONS.API_KEY_MANAGE],
+          stepUpFactor,
+        });
+
+        const response = await injectAuthenticated(app, {
+          method: 'POST',
+          url: API_KEYS_COLLECTION_PATH,
+          token,
+          payload: { name: 'Strong Re-sign-in', scopes: ['api-key:manage'] },
+        });
+        expect(response.statusCode, response.body).toBe(200);
+        const body = response.json() as ApiKeyWithSecretBody;
+        expect(body.data.raw_key).toMatch(/^ak_/);
+        expect(body.data.api_key.scopes).toEqual(['api-key:manage']);
+      },
+    );
+
+    it('answers missing_permission before asking for a re-sign-in', async () => {
+      const { token } = await createOrganizationContext({
+        permissionCodes: [TENANCY_PERMISSIONS.API_KEY_READ],
+        stepUpFactor: undefined,
+      });
+
+      const create = await injectAuthenticated(app, {
+        method: 'POST',
+        url: API_KEYS_COLLECTION_PATH,
+        token,
+        payload: { name: 'No Permission', scopes: ['api-key:read'] },
+      });
+      const rotate = await injectAuthenticated(app, {
+        method: 'POST',
+        url: `${apiKeysResourcePath('key_yyyyyyyyyyyyyyyyyyyyy')}/rotate`,
+        token,
+      });
+      for (const response of [create, rotate]) {
+        expect(response.statusCode, response.body).toBe(403);
+        expect((response.json() as ErrorBody).error.reason).toBe('missing_permission');
+      }
+    });
+
+    it('keeps the same X-Idempotency-Key usable after a refused re-sign-in', async () => {
+      const { user, token, sessionPublicId } = await createOrganizationContext({
+        permissionCodes: [TENANCY_PERMISSIONS.API_KEY_MANAGE],
+        stepUpFactor: undefined,
+      });
+      const idempotencyKey = `api-key-retry-${randomUUID()}`;
+      const createWithKey = () =>
+        injectAuthenticated(app, {
+          method: 'POST',
+          url: API_KEYS_COLLECTION_PATH,
+          token,
+          headers: { 'x-idempotency-key': idempotencyKey },
+          payload: { name: 'Retried Key', scopes: ['api-key:manage'] },
+        });
+
+      expectStrongStepUpRefusal(await createWithKey());
+
+      await seedRecentStepUpForTestUser(user.public_id, sessionPublicId, 'mfa');
+      const retried = await createWithKey();
+      expect(retried.statusCode, retried.body).toBe(200);
+      expect(retried.headers['x-idempotency-replay']).toBeUndefined();
+      expect((retried.json() as ApiKeyWithSecretBody).data.raw_key).toMatch(/^ak_/);
+    });
+
+    it('refuses a rotate without a re-sign-in or under a weak window; a strong one rotates', async () => {
+      const owner = await createAuthorizedOrganizationContext([
+        TENANCY_PERMISSIONS.API_KEY_READ,
+        TENANCY_PERMISSIONS.API_KEY_MANAGE,
+      ]);
+      const created = await injectAuthenticated(app, {
+        method: 'POST',
+        url: API_KEYS_COLLECTION_PATH,
+        token: owner.token,
+        payload: { name: 'Rotate Target', scopes: ['api-key:read'] },
+      });
+      expect(created.statusCode, created.body).toBe(200);
+      const { api_key: apiKey, raw_key: firstRawKey } = (created.json() as ApiKeyWithSecretBody)
+        .data;
+
+      // A second session of the same person: the window is per session, and this one has none yet.
+      const other = await generateTestTokenAndSession({
+        userId: owner.user.public_id,
+        organizationPublicId: owner.organization.public_id,
+      });
+      const rotate = () =>
+        injectAuthenticated(app, {
+          method: 'POST',
+          url: `${apiKeysResourcePath(apiKey.id)}/rotate`,
+          token: other.token,
+        });
+
+      expectStrongStepUpRefusal(await rotate());
+      await seedRecentStepUpForTestUser(
+        owner.user.public_id,
+        other.sessionPublicId,
+        'provisional_passkey',
+      );
+      expectStrongStepUpRefusal(await rotate());
+
+      await seedRecentStepUpForTestUser(owner.user.public_id, other.sessionPublicId, 'passkey');
+      const rotated = await rotate();
+      expect(rotated.statusCode, rotated.body).toBe(200);
+      const rotatedBody = (rotated.json() as ApiKeyWithSecretBody).data;
+      expect(rotatedBody.raw_key).not.toBe(firstRawKey);
+      // Rotation keeps the old key's scopes (AK6).
+      expect(rotatedBody.api_key.scopes).toEqual(['api-key:read']);
+    });
+
+    it('refuses an API-key caller on create and rotate with 401, even holding api-key:manage', async () => {
+      const { token } = await createAuthorizedOrganizationContext([
+        TENANCY_PERMISSIONS.API_KEY_READ,
+        TENANCY_PERMISSIONS.API_KEY_MANAGE,
+      ]);
+      const managerKey = await injectAuthenticated(app, {
+        method: 'POST',
+        url: API_KEYS_COLLECTION_PATH,
+        token,
+        payload: {
+          name: 'Manager Key',
+          scopes: [TENANCY_PERMISSIONS.API_KEY_READ, TENANCY_PERMISSIONS.API_KEY_MANAGE],
+        },
+      });
+      expect(managerKey.statusCode, managerKey.body).toBe(200);
+      const { api_key: apiKey, raw_key: rawKey } = (managerKey.json() as ApiKeyWithSecretBody).data;
+
+      const create = await app.inject({
+        method: 'POST',
+        url: API_KEYS_COLLECTION_PATH,
+        headers: { 'x-api-key': rawKey, 'x-idempotency-key': `api-key-caller-${randomUUID()}` },
+        payload: { name: 'Minted By A Key', scopes: [TENANCY_PERMISSIONS.API_KEY_READ] },
+      });
+      expect(create.statusCode, create.body).toBe(401);
+
+      const rotate = await app.inject({
+        method: 'POST',
+        url: `${apiKeysResourcePath(apiKey.id)}/rotate`,
+        headers: { 'x-api-key': rawKey },
+      });
+      expect(rotate.statusCode, rotate.body).toBe(401);
+    });
+  });
+
+  // change-sign-in § 6 (AC-10): `scopes` left out → everything the creator may grant now.
+  describe('default scopes on create (AK4, AK5)', () => {
+    async function createWithoutScopes(token: string) {
+      return injectAuthenticated(app, {
+        method: 'POST',
+        url: API_KEYS_COLLECTION_PATH,
+        token,
+        payload: { name: 'Default Scopes Key' },
+      });
+    }
+
+    it('gives a creator holding every tenancy permission exactly those codes, and returns them', async () => {
+      const { token } = await createAuthorizedOrganizationContext(TENANCY_PERMISSION_CODES);
+
+      const response = await createWithoutScopes(token);
+      expect(response.statusCode, response.body).toBe(200);
+      const { api_key: apiKey } = (response.json() as ApiKeyWithSecretBody).data;
+      const expectedScopes = [...new Set(TENANCY_PERMISSION_CODES)].sort((left, right) =>
+        left.localeCompare(right),
+      );
+      expect(apiKey.scopes).toEqual(expectedScopes);
+
+      // What was stored is what was returned: the read route serves the stored codes.
+      const stored = await injectAuthenticated(app, { url: apiKeysResourcePath(apiKey.id), token });
+      expect(stored.statusCode).toBe(200);
+      expect((stored.json() as { data: { scopes: string[] } }).data.scopes).toEqual(expectedScopes);
+    });
+
+    it('gives a narrower role only what it holds — never a code the creator lacks', async () => {
+      const heldCodes = [
+        TENANCY_PERMISSIONS.API_KEY_MANAGE,
+        TENANCY_PERMISSIONS.API_KEY_READ,
+        TENANCY_PERMISSIONS.ORGANIZATION_READ,
+      ];
+      const { token } = await createAuthorizedOrganizationContext(heldCodes);
+
+      const response = await createWithoutScopes(token);
+      expect(response.statusCode, response.body).toBe(200);
+      const { api_key: apiKey } = (response.json() as ApiKeyWithSecretBody).data;
+      expect(apiKey.scopes).toEqual(
+        [...heldCodes].sort((left, right) => left.localeCompare(right)),
+      );
+      expect(apiKey.scopes).not.toContain(TENANCY_PERMISSIONS.ORGANIZATION_DELETE);
+    });
+
+    it.each([
+      ['an empty list', []],
+      ['null', null],
+    ])('refuses scopes sent as %s (400)', async (_label, scopes) => {
+      const { token } = await createAuthorizedOrganizationContext([
+        TENANCY_PERMISSIONS.API_KEY_MANAGE,
+      ]);
+
+      const response = await injectAuthenticated(app, {
+        method: 'POST',
+        url: API_KEYS_COLLECTION_PATH,
+        token,
+        payload: { name: 'Invalid Scopes', scopes },
+      });
+      expect(response.statusCode, response.body).toBe(400);
+    });
+
+    it('returns scopes on every API-key answer (list, get, update, rotate)', async () => {
+      const { token } = await createAuthorizedOrganizationContext([
+        TENANCY_PERMISSIONS.API_KEY_READ,
+        TENANCY_PERMISSIONS.API_KEY_MANAGE,
+      ]);
+      const created = await injectAuthenticated(app, {
+        method: 'POST',
+        url: API_KEYS_COLLECTION_PATH,
+        token,
+        payload: { name: 'Scoped Key', scopes: ['api-key:read'] },
+      });
+      expect(created.statusCode, created.body).toBe(200);
+      const apiKeyPublicId = (created.json() as ApiKeyWithSecretBody).data.api_key.id;
+
+      const listed = await injectAuthenticated(app, { url: API_KEYS_COLLECTION_PATH, token });
+      expect((listed.json() as { data: Array<{ scopes: string[] }> }).data[0]?.scopes).toEqual([
+        'api-key:read',
+      ]);
+      const updated = await injectAuthenticated(app, {
+        method: 'PATCH',
+        url: apiKeysResourcePath(apiKeyPublicId),
+        token,
+        payload: { name: 'Scoped Key Renamed' },
+      });
+      expect((updated.json() as { data: { scopes: string[] } }).data.scopes).toEqual([
+        'api-key:read',
+      ]);
+      const rotated = await injectAuthenticated(app, {
+        method: 'POST',
+        url: `${apiKeysResourcePath(apiKeyPublicId)}/rotate`,
+        token,
+      });
+      expect(rotated.statusCode, rotated.body).toBe(200);
+      expect((rotated.json() as ApiKeyWithSecretBody).data.api_key.scopes).toEqual([
+        'api-key:read',
+      ]);
     });
   });
 });

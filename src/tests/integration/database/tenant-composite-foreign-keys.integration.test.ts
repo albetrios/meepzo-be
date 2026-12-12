@@ -411,6 +411,30 @@ const CONVERSIONS: readonly Conversion[] = [
     'restrict',
     'instagram_story_insights_channel_account_fk',
   ),
+  // feat-audience R7, R11 (CPC1, CEC1, AU-D36): a custom property and a contact export name their
+  // account, a property value its contact — each CASCADE. The value's property key is three columns
+  // (organization_id, id, property_type), checked below.
+  link(
+    'app.contact_properties',
+    'channel_account_id',
+    'app.channel_accounts',
+    'cascade',
+    'contact_properties_channel_account_fk',
+  ),
+  link(
+    'app.contact_exports',
+    'channel_account_id',
+    'app.channel_accounts',
+    'cascade',
+    'contact_exports_channel_account_fk',
+  ),
+  link(
+    'app.contact_property_values',
+    'contact_id',
+    'app.contacts',
+    'cascade',
+    'contact_property_values_contact_fk',
+  ),
 ];
 
 /** `pg_constraint.confdeltype` → the `ON DELETE` clause the migration writes. */
@@ -568,6 +592,35 @@ async function seedOrganizationWithLinks(): Promise<{ id: number }> {
     `INSERT INTO app.contact_tags (public_id, organization_id, channel_account_id, name)
      VALUES ($1, $2, $3, 'vip')`,
     [generatePublicId('contactTag'), organization.id, Number(channelAccount?.id)],
+  );
+  // One custom property of the account, the contact's value of it, and one pending contact export of
+  // the account (feat-audience R7, R11).
+  const [contactProperty] = rowsOf<{ id: string }>(
+    await operatorQuery.unsafe(
+      `INSERT INTO app.contact_properties (public_id, organization_id, channel_account_id, property_key, label, property_type)
+       VALUES ($1, $2, $3, 'shoe_size', 'Shoe size', 'number') RETURNING id`,
+      [
+        `cprop_${String(organization.id).padStart(21, '0')}`,
+        organization.id,
+        Number(channelAccount?.id),
+      ],
+    ),
+  );
+  await operatorQuery.unsafe(
+    `INSERT INTO app.contact_property_values (organization_id, contact_id, contact_property_id, property_type, value_number)
+     VALUES ($1, $2, $3, 'number', 42)`,
+    [organization.id, Number(contact?.id), Number(contactProperty?.id)],
+  );
+  const contactExportPublicId = `cexp_${String(organization.id).padStart(21, '0')}`;
+  await operatorQuery.unsafe(
+    `INSERT INTO app.contact_exports (public_id, organization_id, channel_account_id, selection, s3_key, expires_at)
+     VALUES ($1, $2, $3, '{}'::jsonb, $4, now() + interval '24 hours')`,
+    [
+      contactExportPublicId,
+      organization.id,
+      Number(channelAccount?.id),
+      `contact-export/org_${String(organization.id).padStart(21, '0')}/${contactExportPublicId}.csv`,
+    ],
   );
   // One segment of the account (R21).
   await operatorQuery.unsafe(
@@ -873,6 +926,86 @@ describe('Integration: tenant composite foreign keys (B2-5)', () => {
         parent_columns: 'organization_id,id,started_at',
       },
     ]);
+  });
+
+  it("names a property value's property by (organization_id, id, property_type), refusing another organization's property and another type (CPC1)", async () => {
+    const rows = rowsOf<{
+      constraint_name: string;
+      child_table: string;
+      child_columns: string;
+      parent_table: string;
+      parent_columns: string;
+      delete_action: string;
+      is_validated: boolean;
+    }>(
+      await operatorQuery.unsafe(
+        `
+        SELECT c.conname AS constraint_name,
+               c.conrelid::regclass::text AS child_table,
+               (SELECT string_agg(a.attname, ',' ORDER BY k.ord)
+                  FROM unnest(c.conkey) WITH ORDINALITY AS k(attnum, ord)
+                  JOIN pg_attribute a ON a.attrelid = c.conrelid AND a.attnum = k.attnum) AS child_columns,
+               c.confrelid::regclass::text AS parent_table,
+               (SELECT string_agg(a.attname, ',' ORDER BY k.ord)
+                  FROM unnest(c.confkey) WITH ORDINALITY AS k(attnum, ord)
+                  JOIN pg_attribute a ON a.attrelid = c.confrelid AND a.attnum = k.attnum) AS parent_columns,
+               c.confdeltype::text AS delete_action,
+               c.convalidated AS is_validated
+          FROM pg_constraint c
+         WHERE c.contype = 'f' AND c.conparentid = 0 AND c.conname = $1
+        `,
+        ['contact_property_values_contact_property_fk'],
+      ),
+    );
+    expect(
+      rows.map((row) => ({ ...row, delete_action: DELETE_ACTION_BY_CODE[row.delete_action] })),
+    ).toEqual([
+      {
+        constraint_name: 'contact_property_values_contact_property_fk',
+        child_table: 'app.contact_property_values',
+        child_columns: 'organization_id,contact_property_id,property_type',
+        parent_table: 'app.contact_properties',
+        parent_columns: 'organization_id,id,property_type',
+        delete_action: 'cascade',
+        is_validated: true,
+      },
+    ]);
+
+    const [foreignProperty] = rowsOf<{ id: number }>(
+      await operatorQuery.unsafe(
+        `SELECT id FROM app.contact_properties WHERE organization_id = $1 ORDER BY id LIMIT 1`,
+        [other.id],
+      ),
+    );
+    expect(foreignProperty, 'the seed creates no property in the other organization').toBeDefined();
+
+    // Another organization's property of the same type.
+    const crossOrganization = await operatorQuery
+      .unsafe(
+        `UPDATE app.contact_property_values SET contact_property_id = $1 WHERE organization_id = $2`,
+        [foreignProperty?.id, victim.id],
+      )
+      .then(
+        () => null,
+        (error: unknown) => error as { code?: string; constraint?: string; message?: string },
+      );
+    expect(crossOrganization?.code, crossOrganization?.message).toBe('23503');
+    expect(crossOrganization?.constraint).toBe('contact_property_values_contact_property_fk');
+
+    // Its own property read as another type: the value fits the text CHECK, so only the key refuses.
+    const otherType = await operatorQuery
+      .unsafe(
+        `UPDATE app.contact_property_values
+            SET property_type = 'text', value_number = NULL, value_text = 'forty-two'
+          WHERE organization_id = $1`,
+        [victim.id],
+      )
+      .then(
+        () => null,
+        (error: unknown) => error as { code?: string; constraint?: string; message?: string },
+      );
+    expect(otherType?.code, otherType?.message).toBe('23503');
+    expect(otherType?.constraint).toBe('contact_property_values_contact_property_fk');
   });
 
   it.each(

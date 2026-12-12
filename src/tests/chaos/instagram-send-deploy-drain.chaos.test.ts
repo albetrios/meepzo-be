@@ -28,9 +28,6 @@ import {
 } from '@/domains/app/sub-domains/instagram-sending/instagram-outgoing-message/__tests__/factories/instagram-outgoing-message.factory.js';
 import type { InstagramOutgoingMessageService } from '@/domains/app/sub-domains/instagram-sending/instagram-outgoing-message/instagram-outgoing-message.service.js';
 import { InstagramSendGateService } from '@/domains/app/sub-domains/instagram-sending/instagram-send-gate.service.js';
-import { InstagramSendLaneRepository } from '@/domains/app/sub-domains/instagram-sending/instagram-send-lane.repository.js';
-import { InstagramSendLaneService } from '@/domains/app/sub-domains/instagram-sending/instagram-send-lane.service.js';
-import { InstagramSendStopRepository } from '@/domains/app/sub-domains/instagram-sending/instagram-send-stop.repository.js';
 import { InstagramSendingRepairService } from '@/domains/app/sub-domains/instagram-sending/instagram-sending-repair.service.js';
 import type { InstagramLaneTurnWork } from '@/domains/app/sub-domains/instagram-sending/instagram-sending.types.js';
 import { addMissingInstagramSendFastMessages } from '@/domains/app/sub-domains/instagram-sending/queues/instagram-send-fast.queue.js';
@@ -207,11 +204,7 @@ describe('Chaos resilience: a deploy mid-send drains the send worker without an 
     const sends = [finished, claimedOnly, stillComposing, queuedOnly, cut];
 
     // One real send core per account (each with its own send access), behind one worker.
-    const laneService = new InstagramSendLaneService(
-      new InstagramSendLaneRepository(),
-      new InstagramSendStopRepository(),
-    );
-    const realGate = new InstagramSendGateService({ laneService });
+    const realGate = new InstagramSendGateService({});
     let messageService: InstagramOutgoingMessageService | null = null;
     // B's claim is held once, in the old deploy; the next deploy's claim goes straight on.
     let isClaimHeldOnce = true;

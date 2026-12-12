@@ -45,4 +45,40 @@ describe('auth.routes — DELETE /me/sessions requires recent step-up (sec-A7)',
     expect(match).not.toBeNull();
     expect(match?.[0]).toContain('requireStrongRecentStepUpPreHandler');
   });
+
+  // change-sign-in TD4, K3: a borrowed session must not quietly clear the owner's trusted devices
+  // either, so revoking one takes the same strong gate.
+  it('DELETE /me/trusted-devices/:trusted_device_id registration includes requireStrongRecentStepUpPreHandler', () => {
+    const blockPattern =
+      /zodApplication\.delete[^(]*\(\s*'\/me\/trusted-devices\/:trusted_device_id'\s*,\s*\{[\s\S]*?\}\s*,\s*controller\.revokeTrustedDevice/;
+    const match = blockPattern.exec(routesSource);
+    expect(match).not.toBeNull();
+    expect(match?.[0]).toContain('requireStrongRecentStepUpPreHandler');
+  });
+
+  // change-sign-in K3, D-B4: asking to move the sign-in address takes a strong re-sign-in; the
+  // confirm (the code is the proof) and the cancel do not.
+  it('POST /me/email-change registration includes requireStrongRecentStepUpPreHandler', () => {
+    const blockPattern =
+      /zodApplication\.post\(\s*'\/me\/email-change'\s*,\s*\{[\s\S]*?\}\s*,\s*controller\.requestEmailChange/;
+    const match = blockPattern.exec(routesSource);
+    expect(match).not.toBeNull();
+    expect(match?.[0]).toContain('requireStrongRecentStepUpPreHandler');
+  });
+
+  it('POST /me/email-change/confirm carries no step-up preHandler', () => {
+    const blockPattern =
+      /zodApplication\.post\(\s*'\/me\/email-change\/confirm'\s*,\s*\{[\s\S]*?\}\s*,\s*controller\.confirmEmailChange/;
+    const match = blockPattern.exec(routesSource);
+    expect(match).not.toBeNull();
+    expect(match?.[0]).not.toContain('StepUp');
+  });
+
+  it('DELETE /me/email-change carries no step-up preHandler', () => {
+    const blockPattern =
+      /zodApplication\.delete\(\s*'\/me\/email-change'\s*,\s*\{[\s\S]*?\}\s*,\s*controller\.cancelEmailChange/;
+    const match = blockPattern.exec(routesSource);
+    expect(match).not.toBeNull();
+    expect(match?.[0]).not.toContain('StepUp');
+  });
 });

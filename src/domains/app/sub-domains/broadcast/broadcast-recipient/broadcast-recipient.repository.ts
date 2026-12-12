@@ -13,21 +13,22 @@ import {
 import { contacts } from '@/domains/app/sub-domains/contact/contact.schema.js';
 import { contact_activities } from '@/domains/app/sub-domains/contact/contact-activity.schema.js';
 import { contactChatWindowOpenSql } from '@/domains/app/sub-domains/contact/contact-chat-window.repository.js';
+import { contactHoldsOpenRunSql } from '@/domains/app/sub-domains/contact/contact-open-run.repository.js';
 import { broadcasts } from '@/domains/app/sub-domains/broadcast/broadcast.schema.js';
-import { automation_run_open_keys } from '@/domains/app/sub-domains/automation/automation-run/automation-run-open-key.schema.js';
 import { automations } from '@/domains/app/sub-domains/automation/automation.schema.js';
-import {
-  buildSegmentAudienceCondition,
-  type SegmentAutomationIds,
-} from '@/domains/app/sub-domains/broadcast/broadcast-segment/broadcast-segment.repository.js';
-import type { SegmentConditions } from '@/domains/app/sub-domains/broadcast/broadcast-segment/broadcast-segment.dto.js';
-import type { BroadcastRecipientStatus } from './broadcast-recipient.constants.js';
+import type {
+  BroadcastRecipientReason,
+  BroadcastRecipientStatus,
+} from './broadcast-recipient.constants.js';
 import { broadcast_recipients } from './broadcast-recipient.schema.js';
 
 /** One `app.broadcast_recipients` row as Drizzle reads it. */
 export type BroadcastRecipientRow = typeof broadcast_recipients.$inferSelect;
 
-/** What the recipients read of their broadcast: its account, channel, status, audience copy and messages. */
+/**
+ * What the recipients read of their broadcast: its account, channel, status, audience copy, messages
+ * and whether the audience build skips people in an automation (feat-audience BR1).
+ */
 export type BroadcastRecipientParentRow = Pick<
   typeof broadcasts.$inferSelect,
   | 'id'
@@ -38,7 +39,16 @@ export type BroadcastRecipientParentRow = Pick<
   | 'status'
   | 'conditions'
   | 'messages'
+  | 'skip_in_automation'
 >;
+
+/** One contact of an audience piece: her ids and whether she holds an open run (feat-audience BR1). */
+export interface BroadcastAudienceContactRow {
+  id: number;
+  public_id: string;
+  /** She holds an open automation run now — the one definition, `contactHoldsOpenRunSql`. */
+  is_in_automation: boolean;
+}
 
 /** The broadcast's numbers a recipient move adds to (BC8 — moved in the result's commit). */
 export interface BroadcastNumbersChange {
@@ -60,6 +70,7 @@ const PARENT_COLUMNS = {
   status: broadcasts.status,
   conditions: broadcasts.conditions,
   messages: broadcasts.messages,
+  skip_in_automation: broadcasts.skip_in_automation,
 };
 
 /** A recipient's once-per-person key in SQL. */
@@ -87,12 +98,14 @@ function recipientKey({
  * @remarks
  * - **Algorithm:** every statement names `organization_id` (tenant isolation does not rest on RLS
  *   alone); the status moves are `UPDATE … WHERE status = <from>`, so a repeat changes nothing. The
- *   audience piece reads 500 contacts by id after a cursor over BC13's audience expression
- *   (`buildSegmentAudienceCondition`) plus "her chat is open now" (24 hours less 15 minutes).
+ *   audience piece reads 500 contacts by id after a cursor over BC13's audience expression (built by
+ *   the condition service, feat-audience BRC1) plus "her chat is open now" (24 hours less 15
+ *   minutes), each contact with whether she holds an open run (feat-audience BR1).
  * - **Failure modes:** none of its own; database errors roll the caller's commit back.
  * - **Side effects:** writes `app.broadcast_recipients` and the parent's numbers on
- *   `app.broadcasts` (its aggregate child, 7.C BC17); reads `app.contacts` and
- *   `app.contact_activities` (the audience) — join-only uses inside the app domain.
+ *   `app.broadcasts` (its aggregate child, 7.C BC17); reads `app.contacts`,
+ *   `app.contact_activities` (the audience) and `app.automation_run_open_keys` (through the contact
+ *   folder's open-run fragment) — join-only uses inside the app domain.
  * - **Notes:** an HTTP path runs inside the caller's `withAppDatabaseContext`; a worker passes its
  *   job's handle.
  */
@@ -261,7 +274,9 @@ export class BroadcastRecipientRepository {
 
   /**
    * Whether she holds an open run of any automation (BC17: a "when her chat opens" row waits until
-   * her runs finished) — the open-run keys (AU37).
+   * her runs finished) — the open-run keys (AU37), read through the one definition of "in a flow"
+   * (`contactHoldsOpenRunSql`, feat-audience BR4), so the hold, the list, the condition, the count
+   * and the build skip never disagree.
    */
   async hasOpenRun({
     organizationId,
@@ -270,17 +285,10 @@ export class BroadcastRecipientRepository {
     organizationId: number;
     contactId: number;
   }): Promise<boolean> {
-    const [row] = await this.db()
-      .select({ contactId: automation_run_open_keys.contact_id })
-      .from(automation_run_open_keys)
-      .where(
-        and(
-          eq(automation_run_open_keys.organization_id, organizationId),
-          eq(automation_run_open_keys.contact_id, contactId),
-        ),
-      )
-      .limit(1);
-    return row !== undefined;
+    const result = await this.db().execute(
+      sql`SELECT ${contactHoldsOpenRunSql({ organizationId, contactId })} AS holds_open_run`,
+    );
+    return result.rows[0]?.holds_open_run === true;
   }
 
   /**
@@ -310,31 +318,35 @@ export class BroadcastRecipientRepository {
 
   /**
    * One piece of a broadcast's audience (WC-40): up to `limit` contacts (id and public id) after
-   * `afterContactId`, in id order, that match the copy of its conditions, are not left out (BC13, 7.10) and whose chat
-   * is open now.
+   * `afterContactId`, in id order, that `where` matches — the audience SQL the condition service
+   * built from the copy of its conditions, its exclusions included (BC13, 7.10; feat-audience BRC1) —
+   * and whose chat is open now; each with `is_in_automation`, whether she holds an open run now
+   * (feat-audience BR1 — a column only, the WHERE is unchanged).
    */
   async listAudiencePiece({
-    organizationId,
-    channelAccountId,
-    conditions,
-    automationIds,
+    where,
     afterContactId,
     limit,
   }: {
-    organizationId: number;
-    channelAccountId: number;
-    conditions: SegmentConditions;
-    automationIds: SegmentAutomationIds;
+    /** `BroadcastSegmentConditionService.buildAudienceSql` — the account, the exclusions and the tree. */
+    where: SQL | undefined;
     afterContactId: number;
     limit: number;
-  }): Promise<Array<{ id: number; public_id: string }>> {
+  }): Promise<BroadcastAudienceContactRow[]> {
     // Her window open now (feat-automation-health AW3 — the one rule, 24 h or an ad's 7 days).
     const chatOpen = contactChatWindowOpenSql({
       lastDirectMessageReceivedAt: sql`${contact_activities.last_direct_message_received_at}`,
       adConversationStartedAt: sql`${contact_activities.ad_conversation_started_at}`,
     });
     return this.db()
-      .select({ id: contacts.id, public_id: contacts.public_id })
+      .select({
+        id: contacts.id,
+        public_id: contacts.public_id,
+        is_in_automation: sql<boolean>`${contactHoldsOpenRunSql({
+          organizationId: contacts.organization_id,
+          contactId: contacts.id,
+        })}`,
+      })
       .from(contacts)
       .innerJoin(
         contact_activities,
@@ -343,18 +355,7 @@ export class BroadcastRecipientRepository {
           eq(contact_activities.contact_id, contacts.id),
         ),
       )
-      .where(
-        and(
-          buildSegmentAudienceCondition({
-            organizationId,
-            channelAccountId,
-            conditions,
-            automationIds,
-          }),
-          gt(contacts.id, afterContactId),
-          chatOpen,
-        ),
-      )
+      .where(and(where, gt(contacts.id, afterContactId), chatOpen))
       .orderBy(asc(contacts.id))
       .limit(limit);
   }
@@ -381,6 +382,62 @@ export class BroadcastRecipientRepository {
     contactIds: readonly number[];
     versionNumbers?: ReadonlyMap<number, number> | undefined;
   }): Promise<BroadcastRecipientRow[]> {
+    return this.insertOncePerPerson({
+      organizationId,
+      channelAccountId,
+      broadcastId,
+      contactIds,
+      skippedReason: null,
+      versionNumbers,
+    });
+  }
+
+  /**
+   * `skipped` rows with `reason` for the contacts, no message (feat-audience BR1 — the audience
+   * build's `in_automation`): the same once-per-person `INSERT … ON CONFLICT DO NOTHING` and split
+   * key as {@link insertWaiting}, so a re-run piece adds nothing. Answers the rows made.
+   */
+  async insertSkipped({
+    organizationId,
+    channelAccountId,
+    broadcastId,
+    contactIds,
+    reason,
+  }: {
+    organizationId: number;
+    channelAccountId: number;
+    broadcastId: number;
+    contactIds: readonly number[];
+    reason: BroadcastRecipientReason;
+  }): Promise<BroadcastRecipientRow[]> {
+    return this.insertOncePerPerson({
+      organizationId,
+      channelAccountId,
+      broadcastId,
+      contactIds,
+      skippedReason: reason,
+    });
+  }
+
+  /**
+   * The once-per-person insert behind {@link insertWaiting} (`skippedReason` `null` → `waiting`) and
+   * {@link insertSkipped} (→ `skipped` with that reason).
+   */
+  private async insertOncePerPerson({
+    organizationId,
+    channelAccountId,
+    broadcastId,
+    contactIds,
+    skippedReason,
+    versionNumbers,
+  }: {
+    organizationId: number;
+    channelAccountId: number;
+    broadcastId: number;
+    contactIds: readonly number[];
+    skippedReason: string | null;
+    versionNumbers?: ReadonlyMap<number, number> | undefined;
+  }): Promise<BroadcastRecipientRow[]> {
     if (contactIds.length === 0) return [];
     const [parent] = await this.db()
       .select({
@@ -401,6 +458,8 @@ export class BroadcastRecipientRepository {
           contact_id: contactId,
           broadcast_started_at: broadcastStartedAt,
           version_number: versionNumbers?.get(contactId) ?? null,
+          status: skippedReason === null ? 'waiting' : 'skipped',
+          reason: skippedReason,
         })),
       )
       .onConflictDoNothing({

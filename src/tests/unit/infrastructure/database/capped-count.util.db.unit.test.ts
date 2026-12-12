@@ -4,6 +4,7 @@ import { countWithCap } from '@/infrastructure/database/utils/capped-count.util.
 import { getRequestDatabase } from '@/infrastructure/database/contexts/database-context-runtime.js';
 import { NotificationRepository } from '@/domains/notify/sub-domains/notification/notification.repository.js';
 import { notifications } from '@/domains/notify/sub-domains/notification/notification.schema.js';
+import { users } from '@/domains/user/user.schema.js';
 import { createTestUser } from '@/tests/factories/user.factory.js';
 import { cleanupDatabase } from '@/tests/helpers/test-database.js';
 
@@ -51,5 +52,28 @@ describe('countWithCap (database)', () => {
     });
 
     expect(result).toBe(2);
+  });
+
+  it('counts over inner joins the where reads, still capped (feat-audience CT13)', async () => {
+    const counted = await createTestUser({ email: 'capped-count-joined@example.com' });
+    const other = await createTestUser({ email: 'capped-count-other@example.com' });
+    await seedNotifications(counted.id, 3);
+    await seedNotifications(other.id, 2);
+    const joins = [{ table: users, on: eq(users.id, notifications.user_id) }];
+    // The where reads the joined table only: the join is what scopes the count.
+    const where = eq(users.email, 'capped-count-joined@example.com');
+
+    expect(
+      await countWithCap({ database: getRequestDatabase(), table: notifications, where, joins }),
+    ).toBe(3);
+    expect(
+      await countWithCap({
+        database: getRequestDatabase(),
+        table: notifications,
+        where,
+        joins,
+        cap: 2,
+      }),
+    ).toBe(2);
   });
 });

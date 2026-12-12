@@ -6,7 +6,6 @@ import { USER_DATA_EXPORT_QUEUE_NAME } from '@/domains/user/sub-domains/user-dat
 import { WEBHOOK_DELIVERY_QUEUE_NAME } from '@/domains/notify/sub-domains/webhook/webhook-delivery/queues/webhook-delivery.queue.js';
 import { WEBHOOK_DELIVERY_RECLAIM_QUEUE_NAME } from '@/domains/notify/sub-domains/webhook/webhook-delivery/workers/webhook-delivery-reclaim.constants.js';
 import { STRIPE_WEBHOOK_QUEUE_NAME } from '@/domains/billing/sub-domains/stripe-webhook/queues/stripe-webhook.queue.js';
-import { SUBSCRIPTION_SEAT_SYNC_QUEUE_NAME } from '@/domains/billing/sub-domains/subscription/queues/subscription-seat-sync.queue.js';
 import { SUBSCRIPTION_PLAN_STATE_CHECK_QUEUE_NAME } from '@/domains/billing/sub-domains/subscription/queues/subscription-plan-state-check.queue.js';
 import { INSTAGRAM_SENDING_REPAIR_QUEUE_NAME } from '@/domains/app/sub-domains/instagram-sending/workers/instagram-sending-repair.constants.js';
 import { STRIPE_WEBHOOK_EVENT_RETENTION_QUEUE_NAME } from '@/domains/billing/sub-domains/stripe-webhook/workers/stripe-webhook-event-retention.constants.js';
@@ -68,7 +67,6 @@ export const WORKER_QUEUE_NAMES = [
   WEBHOOK_DELIVERY_QUEUE_NAME,
   WEBHOOK_DELIVERY_RECLAIM_QUEUE_NAME,
   STRIPE_WEBHOOK_QUEUE_NAME,
-  SUBSCRIPTION_SEAT_SYNC_QUEUE_NAME,
   STRIPE_WEBHOOK_EVENT_RETENTION_QUEUE_NAME,
   STRIPE_WEBHOOK_EVENT_RECLAIM_QUEUE_NAME,
   STRIPE_WEBHOOK_EVENT_CATCHUP_QUEUE_NAME,
@@ -124,7 +122,6 @@ export const WORKER_THROUGHPUT_QUEUE_NAMES = [
   USER_DATA_EXPORT_QUEUE_NAME,
   WEBHOOK_DELIVERY_QUEUE_NAME,
   STRIPE_WEBHOOK_QUEUE_NAME,
-  SUBSCRIPTION_SEAT_SYNC_QUEUE_NAME,
   INSTAGRAM_WEBHOOK_QUEUE_NAME,
   INSTAGRAM_TASKS_QUEUE_NAME,
   INSTAGRAM_DATABASE_TASKS_QUEUE_NAME,

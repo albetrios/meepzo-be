@@ -76,8 +76,14 @@ const TENANT_CRUD_EXCLUDED_POLICY_SHAPES = new Set([
   // No `id` column — keyed counter rows (feat-automation-health § 1.3, R1): their isolation is
   // proven in `instagram-sending-rls.security.test.ts`.
   'app.automation_outcome_day_counts',
+  // No `id` column — a contact's custom property values, keyed (organization, contact, property)
+  // (feat-audience R7): their isolation is proven in `contact-rls.security.test.ts`.
+  'app.contact_property_values',
   'app.message_month_counts',
   'app.sending_states',
+  // Global reference data like billing.plans (change-billing-and-team D1): its two policies are
+  // proven in `system-tables-rls.security.test.ts`.
+  'billing.plan_prices',
   'billing.plans',
   'billing.stripe_subscription_tombstones',
   'billing.stripe_webhook_events',
